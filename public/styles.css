@@ -2758,7 +2758,7 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
 .casino-provider-tile.active { border-color: var(--casino-red); background: color-mix(in srgb,var(--casino-red) 12%,var(--panel)); color: var(--text); box-shadow: 0 0 0 1px color-mix(in srgb,var(--casino-red) 35%,transparent); }
 .casino-provider-tile .casino-provider-mark { width: 58px; height: 34px; }
 .casino-provider-tile > span:last-child { max-width: 100%; overflow: hidden; font-size: 10px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
-/* ---- Weekly rewards: scratch card, ratchet reel ("catraca") and the won-value reveal ---- */
+/* ---- Weekly rewards: scratch card, round lucky wheel and the won-value reveal ---- */
 .scratch-wrap { display: grid; gap: 12px; justify-items: center; }
 .scratch-card { position: relative; width: min(86vw, 330px); height: 188px; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 28px #0006, inset 0 0 0 1px #0002; background: linear-gradient(135deg, #2a3140, #161b24); }
 .scratch-reveal { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 14px; }
@@ -2769,19 +2769,13 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
 .scratch-canvas.cleared { opacity: 0; pointer-events: none; }
 .scratch-hint { margin: 0; font-size: 12.5px; font-weight: 700; color: var(--text-3); text-align: center; }
 
-.reel-wrap { display: grid; gap: 14px; justify-items: center; }
-.reel { position: relative; width: min(84vw, 320px); }
-.reel-window { height: 180px; overflow: hidden; border-radius: 14px; background: linear-gradient(180deg, #1a2029, #232b36 50%, #1a2029); box-shadow: inset 0 10px 18px #0007, inset 0 -10px 18px #0007, 0 10px 26px #0006; -webkit-mask-image: linear-gradient(180deg, transparent, #000 22%, #000 78%, transparent); mask-image: linear-gradient(180deg, transparent, #000 22%, #000 78%, transparent); }
-.reel-strip { will-change: transform; }
-.reel-item { display: flex; align-items: center; justify-content: center; height: 60px; padding: 0 14px; font-size: 16px; font-weight: 800; color: #eef2f7; text-align: center; border-bottom: 1px solid #ffffff10; }
-.reel-item.reel-teaser { font-size: 26px; }
-.reel-band { position: absolute; z-index: 2; left: 6px; right: 6px; top: 60px; height: 60px; border: 2px solid #f2d785; border-radius: 10px; box-shadow: 0 0 0 9999px #0000, 0 0 16px #f2d78566; pointer-events: none; }
-.reel-pointer { position: absolute; z-index: 3; top: 78px; right: -6px; width: 0; height: 0; border-top: 12px solid transparent; border-bottom: 12px solid transparent; border-right: 18px solid #ffd964; filter: drop-shadow(0 2px 3px #0008); }
-.reel.spinning .reel-band { animation: reel-pulse .35s ease-in-out infinite alternate; }
-.reel-reveal { min-height: 44px; width: 100%; text-align: center; }
-.reel-actions { display: grid; }
-.reel-go { min-width: 160px; font-size: 16px; font-weight: 900; letter-spacing: .04em; }
-@keyframes reel-pulse { from { box-shadow: 0 0 10px #f2d78544; } to { box-shadow: 0 0 22px #f2d785aa; } }
+.wheel-wrap { display: grid; gap: 14px; justify-items: center; }
+.wheel-stage { width: min(84vw, 320px); filter: drop-shadow(0 12px 28px #0007); }
+.wheel-svg { display: block; width: 100%; height: auto; }
+.wheel-rot { transform-box: fill-box; transform-origin: center; }
+.wheel-reveal { min-height: 44px; width: 100%; text-align: center; }
+.wheel-actions { display: grid; }
+.wheel-go { min-width: 160px; font-size: 16px; font-weight: 900; letter-spacing: .04em; }
 
 .rw-win { display: grid; gap: 8px; justify-items: center; padding: 14px 10px; opacity: 0; transform: scale(.82); transition: opacity .35s ease, transform .45s cubic-bezier(.2,1.3,.4,1); }
 .rw-win.show { opacity: 1; transform: none; }
@@ -2813,7 +2807,6 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
   .casino-provider-tile { flex-basis: 88px; min-height: 68px; border-radius: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .reel-strip { transition-duration: .4s !important; }
-  .reel.spinning .reel-band { animation: none; }
+  .wheel-rot { transition-duration: 1s !important; }
   .rw-win, .rw-win-badge { transition-duration: .15s; animation: none; }
 }

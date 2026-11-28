@@ -253,6 +253,8 @@ export function casinoRewardSummary(db, userId, now = nowIso()) {
       eligible: wheelMet && !wheelRow && !wheelReason && !spinsInProgress,
       reason: wheelRow ? 'já utilizado esta semana' : !wheelMet ? 'depósito semanal mínimo de €15' : wheelReason || (spinsInProgress ? 'termine primeiro as Free Spins ativas' : null),
       reward: exposeReward(wheelRow),
+      // The prize labels only (no weights/probabilities) so the wheel can draw the real segments.
+      display: wheelConfigured ? rewards.wheel.prizes.map((p) => ({ name: p.name, type: p.type, amountCents: p.amountCents })) : [],
       scratchAvailable: wheelScratch?.status === 'issued',
       scratchReward: exposeReward(wheelScratch),
     },

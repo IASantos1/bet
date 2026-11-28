@@ -4560,7 +4560,7 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
-// ---- Weekly rewards: real scratch card + ratchet reel ("catraca"), with a won-value animation ----
+// ---- Weekly rewards: real scratch card + round lucky wheel, with a won-value animation ----
 function rewardHeadline(reward) {
   if (!reward) return 'Prémio';
   if (reward.type === 'free_spins') { const s = reward.details?.spins || reward.details?.grant?.spins; return s ? `${s} Free Spins` : 'Free Spins'; }
@@ -4674,53 +4674,71 @@ async function openScratchGame(source = 'weekly') {
   else playWinReveal(box, reward);
 }
 
-// --- Ratchet reel ("catraca"): a vertical strip that spins and clicks onto the won prize ---
-const REEL_ITEM = 60; // px — must match .reel-item height in the CSS
-function reelMarkup() {
-  const teaser = ['🎰', '🎟️', '✦', '💰', '⭐', '🎲', '🍀', '🎁', '🔔'];
-  return `<div class="reel-wrap">
-      <div class="reel"><span class="reel-pointer" aria-hidden="true"></span>
-        <div class="reel-window"><div class="reel-strip">${teaser.map((t) => `<div class="reel-item reel-teaser">${t}</div>`).join('')}</div></div>
-        <span class="reel-band" aria-hidden="true"></span>
-      </div>
-      <div class="reel-reveal"><p class="muted">Carrega em GIRAR para rodar a catraca.</p></div>
-      <div class="reel-actions"><button class="primary-btn reel-go" data-action="casino-wheel-spin-center">GIRAR</button></div>
+// --- Lucky wheel: a round, gold-framed roulette (SVG) that spins and lands on the won segment ---
+const WHEEL_COLORS = ['#2f7fd6', '#35a94b', '#e8509b', '#e0322f', '#e9b43a', '#f06eb0', '#7a3f9e', '#3b3f9e', '#1f9c8a', '#d6762e', '#9c3f6b', '#5f8f3a'];
+function wheelShortLabel(p) {
+  if (!p) return '';
+  if (p.type === 'freebet') return `€${Math.round((p.amountCents || 0) / 100)}`;
+  if (p.type === 'scratch') return '✦';
+  const m = String(p.name || '').match(/\d+/); // the spin count from the name, else from the value (€0,10/spin)
+  return m ? m[0] : String(Math.round((p.amountCents || 0) / 10));
+}
+function wheelSvg(prizes) {
+  const n = Math.max(1, prizes.length);
+  const seg = 360 / n;
+  const cx = 150, cy = 150, R = 132;
+  const rad = (d) => (d * Math.PI) / 180;
+  const slices = prizes.map((p, i) => {
+    const a0 = -90 + i * seg, a1 = -90 + (i + 1) * seg, mid = a0 + seg / 2;
+    const x0 = (cx + R * Math.cos(rad(a0))).toFixed(1), y0 = (cy + R * Math.sin(rad(a0))).toFixed(1);
+    const x1 = (cx + R * Math.cos(rad(a1))).toFixed(1), y1 = (cy + R * Math.sin(rad(a1))).toFixed(1);
+    const lx = (cx + R * 0.66 * Math.cos(rad(mid))).toFixed(1), ly = (cy + R * 0.66 * Math.sin(rad(mid))).toFixed(1);
+    const label = wheelShortLabel(p);
+    const fs = label.length <= 2 ? 30 : label.length === 3 ? 23 : 18;
+    return `<path d="M${cx} ${cy} L${x0} ${y0} A${R} ${R} 0 ${seg > 180 ? 1 : 0} 1 ${x1} ${y1} Z" fill="${WHEEL_COLORS[i % WHEEL_COLORS.length]}" stroke="#f6e3a8" stroke-width="1.5"/>
+      <text x="${lx}" y="${ly}" transform="rotate(${(mid + 90).toFixed(1)} ${lx} ${ly})" text-anchor="middle" dominant-baseline="central" font-size="${fs}" font-weight="900" fill="#ffffff" stroke="#0003" stroke-width="0.7" paint-order="stroke">${esc(label)}</text>`;
+  }).join('');
+  return `<svg class="wheel-svg" viewBox="0 0 300 300" role="img" aria-label="Roleta de prémios">
+      <defs><radialGradient id="whub" cx="50%" cy="38%" r="62%"><stop offset="0" stop-color="#ffeaa8"/><stop offset="1" stop-color="#c6983c"/></radialGradient></defs>
+      <circle cx="150" cy="150" r="147" fill="#2a1840"/>
+      <circle cx="150" cy="150" r="147" fill="none" stroke="#caa63f" stroke-width="8"/>
+      <circle cx="150" cy="150" r="138" fill="none" stroke="#f6e3a8" stroke-width="2.5" stroke-dasharray="1.5 5.5"/>
+      <g class="wheel-rot">${slices}</g>
+      <circle cx="150" cy="150" r="30" fill="url(#whub)" stroke="#8a6b22" stroke-width="2"/>
+      <circle cx="150" cy="150" r="9" fill="#fff6d8" stroke="#b9912f" stroke-width="1.5"/>
+      <path d="M150 40 L133 6 L167 6 Z" fill="#ffd964" stroke="#b9912f" stroke-width="2"/>
+    </svg>`;
+}
+function wheelMarkup(prizes) {
+  const list = (prizes && prizes.length) ? prizes
+    : [{ name: '20' }, { name: '5' }, { name: '10' }, { name: '15' }, { name: '20' }, { name: '5' }, { name: '10' }, { name: '15' }];
+  return `<div class="wheel-wrap">
+      <div class="wheel-stage">${wheelSvg(list)}</div>
+      <div class="wheel-reveal"><p class="muted">Carrega em GIRAR para rodar a roleta.</p></div>
+      <div class="wheel-actions"><button class="primary-btn wheel-go" data-action="casino-wheel-spin-center">GIRAR</button></div>
     </div>`;
 }
-function openReelGame() {
+function openWheelGame() {
   if (!state.user) { openAuth('login'); return; }
-  openModal('Giro da sorte', reelMarkup());
+  openModal('Giro da sorte', wheelMarkup(state.casinoRewards?.wheel?.display || []));
 }
-function runReel(prizes, wonIndex, reward) {
-  const reel = document.querySelector('#modal .reel');
-  const strip = document.querySelector('#modal .reel-strip');
-  const box = document.querySelector('#modal .reel-reveal');
-  const list = prizes.length ? prizes : [{ name: reward.details?.name || 'Prémio' }];
-  if (!reel || !strip) { playWinReveal(box, reward, { scratchFollow: reward.type === 'scratch' }); return; }
-  const idx = Math.max(0, wonIndex);
-  const loops = 6;
-  const items = [];
-  for (let c = 0; c < loops; c++) for (const p of list) items.push(p);
-  for (let i = 0; i <= idx; i++) items.push(list[i]);
-  const target = items.length - 1; // the won prize is the last item pushed
-  strip.innerHTML = items.map((p) => `<div class="reel-item">${esc(p.name || 'Prémio')}</div>`).join('');
-  const center = REEL_ITEM; // 3-item window: centre is one item down
-  strip.style.transition = 'none';
-  strip.style.transform = 'translateY(0px)';
-  void strip.offsetHeight; // reflow so the transition runs from the top
-  strip.style.transition = 'transform 3.8s cubic-bezier(.11,.68,.15,1)';
-  strip.style.transform = `translateY(${-(target * REEL_ITEM - center)}px)`;
-  reel.classList.add('spinning');
-  try { navigator.vibrate?.([0, 30, 40, 30, 55, 30, 75, 40, 110]); } catch { /* ignore */ }
-  const done = () => {
-    strip.removeEventListener('transitionend', done);
-    reel.classList.remove('spinning');
-    reel.classList.add('landed');
-    playWinReveal(box, reward, { scratchFollow: reward.type === 'scratch' });
-  };
-  strip.addEventListener('transitionend', done);
+function runWheel(i, n, reward) {
+  const g = document.querySelector('#modal .wheel-rot');
+  const box = document.querySelector('#modal .wheel-reveal');
+  if (!g) { playWinReveal(box, reward, { scratchFollow: reward.type === 'scratch' }); return; }
+  const seg = 360 / Math.max(1, n);
+  const jitter = (Math.random() - 0.5) * seg * 0.6; // stop a little off-centre, within the segment
+  const deg = 360 * 6 - (i * seg + seg / 2) + jitter; // bring the won segment under the top pointer
+  g.style.transition = 'none';
+  g.style.transform = 'rotate(0deg)';
+  void g.getBoundingClientRect(); // reflow so the spin runs from zero
+  g.style.transition = 'transform 4.4s cubic-bezier(.08,.62,.12,1)';
+  g.style.transform = `rotate(${deg}deg)`;
+  try { navigator.vibrate?.([0, 30, 40, 30, 55, 30, 80, 40, 120]); } catch { /* ignore */ }
+  const done = () => { g.removeEventListener('transitionend', done); playWinReveal(box, reward, { scratchFollow: reward.type === 'scratch' }); };
+  g.addEventListener('transitionend', done);
 }
-async function spinReel(btn) {
+async function spinWheel(btn) {
   if (btn) { btn.disabled = true; btn.textContent = '…'; }
   let result;
   try { result = await api('/api/me/casino-rewards/wheel', { method: 'POST', body: {} }); }
@@ -4730,12 +4748,13 @@ async function spinReel(btn) {
   updateHeader();
   loadFreeSpins();
   render({ keepScroll: true });
-  const actions = document.querySelector('#modal .reel-actions');
+  const actions = document.querySelector('#modal .wheel-actions');
   if (actions) actions.remove();
   const reward = result.reward;
-  const prizes = reward.details?.prizes || [];
-  const wonIndex = prizes.findIndex((p) => p.name === reward.details?.name);
-  runReel(prizes, wonIndex, reward);
+  const display = state.casinoRewards?.wheel?.display?.length ? state.casinoRewards.wheel.display : (reward.details?.prizes || []);
+  const n = Math.max(1, display.length);
+  const i = Math.max(0, display.findIndex((p) => p.name === reward.details?.name));
+  runWheel(i, n, reward);
 }
 
 document.addEventListener('click', async (e) => {
@@ -4941,8 +4960,8 @@ document.addEventListener('click', async (e) => {
     location.hash = '#/perfil/carteira';
   }
   else if (action === 'casino-weekly-scratch') { if (!state.user) { openAuth('login'); return; } await openScratchGame('weekly'); }
-  else if (action === 'casino-weekly-wheel') openReelGame();
-  else if (action === 'casino-wheel-spin-center') await spinReel(actionEl);
+  else if (action === 'casino-weekly-wheel') openWheelGame();
+  else if (action === 'casino-wheel-spin-center') await spinWheel(actionEl);
   else if (action === 'casino-wheel-scratch') await openScratchGame('wheel');
   else if (action === 'push-yes') pushYes(actionEl.dataset.promos === '1');
   else if (action === 'install-guide') window.bet62InstallGuide?.();
