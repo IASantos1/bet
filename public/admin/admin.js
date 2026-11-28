@@ -317,7 +317,7 @@ function adminPromos(d) {
     </form>
     <form class="panel" data-form="casino-reward-config">
       <h3>Giro da sorte semanal</h3>
-      <p class="muted">Exige €15 em depósitos confirmados na semana de Lisboa. A roleta fica desligada até os prémios estarem configurados; os pesos ativos têm de somar exatamente 100%. Tipos aceites: <code>free_spins</code>, <code>freebet</code> e <code>scratch</code>. Valores em cêntimos.</p>
+      <p class="muted">Exige €15 em depósitos confirmados na semana de Lisboa. A roleta fica desligada até os prémios estarem configurados; os pesos ativos têm de somar exatamente 100% (e as fatias ficam do tamanho da probabilidade). Tipos aceites: <code>free_spins</code>, <code>freebet</code>, <code>scratch</code> e <code>none</code> (campo "sem prémio", onde o jogador não ganha). Valores em cêntimos.</p>
       <label class="adm-switch"><input type="checkbox" name="active"${wheel.active ? ' checked' : ''}> Ativar roleta para os jogadores elegíveis</label>
       <label class="adm-switch"><input type="checkbox" name="testOnly"${rewardsTestOnly ? ' checked' : ''}> Pré-lançamento: Raspadinha e Giro da sorte só para administradores (para testar antes de abrir a todos)</label>
       <label class="field wide">Prémios JSON<textarea name="prizes" rows="9" spellcheck="false" required>${esc(JSON.stringify(wheel.prizes || [], null, 2))}</textarea></label>

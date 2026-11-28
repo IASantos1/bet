@@ -211,3 +211,21 @@ test('a Free Spins prize may be below €1 (e.g. 5 spins = €0,50); a Free Bet 
     db.close();
   }
 });
+
+test('wheel "none" segment: the player can land on it and win nothing (no grant), with the message type', () => {
+  const { db, id } = setup({ welcome: false });
+  try {
+    saveCasinoRewardsConfig(db, { testOnly: true, wheel: { active: true, prizes: [
+      { type: 'none', name: 'Sem prémio', weight: 100 },
+    ] } });
+    db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(id);
+    const r = tx(db, () => spinWeeklyWheel(db, id));
+    assert.equal(r.type, 'none');
+    assert.equal(r.amountCents, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM casino_spins WHERE user_id = ?').get(id).n, 0); // nothing granted
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM freebets WHERE user_id = ?").get(id).n, 0);
+    assert.equal(casinoRewardSummary(db, id).wheel.used, true); // the week's spin is spent
+  } finally {
+    db.close();
+  }
+});

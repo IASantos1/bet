@@ -30,7 +30,7 @@ import { settleBetbyLegs } from './betting.js';
 import { gradePlayerMarket } from './playermarkets.js';
 import { expireDue, runCashback, seedFsGames, retireWelcome, simplifyPromos2026, enableBoost2026, restoreFirstBetProtection2026 } from './promotions.js';
 import { createBigBang } from './bigbang.js';
-import { seedWheelRewards2026, rewardsAdminOnly2026, wheelPrizes5And10First } from './casinorewards.js';
+import { seedWheelRewards2026, rewardsAdminOnly2026, wheelPrizes5And10First, wheelAddNoPrize } from './casinorewards.js';
 import { createTelegram } from './telegram.js';
 import { startLoopDelay } from './loopdelay.js';
 import { createBackups } from './backups.js';
@@ -45,6 +45,7 @@ if (restoreFirstBetProtection2026(db)) console.log('[promoções] 1.º depósito
 if (seedWheelRewards2026(db)) console.log('[promoções] Giro da sorte ativado com tabela de prémios por omissão (o admin pode alterar)');
 if (rewardsAdminOnly2026(db)) console.log('[promoções] Raspadinha e Giro da sorte em pré-lançamento: visíveis/jogáveis só para administradores');
 if (wheelPrizes5And10First(db)) console.log('[promoções] Giro da sorte: prémios 5/10/15/20 Free Spins (5 e 10 mais prováveis), fatias proporcionais');
+if (wheelAddNoPrize(db)) console.log('[promoções] Giro da sorte: adicionado o campo "Sem prémio" (o jogador pode não ganhar), 5 e 10 continuam os mais prováveis');
 startLoopDelay();
 if (!config.dbPersistent) {
   console.warn(`ATENÇÃO: a base de dados (${config.dbPath}) está no disco do contentor e é apagada em cada deploy. `

@@ -4563,6 +4563,7 @@ document.addEventListener('submit', async (e) => {
 // ---- Weekly rewards: real scratch card + round lucky wheel, with a won-value animation ----
 function rewardHeadline(reward) {
   if (!reward) return 'Prémio';
+  if (reward.type === 'none') return 'Não foi desta vez';
   if (reward.type === 'free_spins') { const s = reward.details?.spins || reward.details?.grant?.spins; return s ? `${s} Free Spins` : 'Free Spins'; }
   if (reward.type === 'freebet') return `Free Bet ${money((reward.amountCents || 0) / 100)}`;
   if (reward.type === 'scratch') return reward.details?.name || 'Raspadinha extra';
@@ -4577,6 +4578,7 @@ function rewardSub(reward) {
 }
 function rewardNote(reward) {
   if (!reward) return '';
+  if (reward.type === 'none') return 'Infelizmente não ganhaste bónus. Tenta outra vez na próxima semana.';
   if (reward.type === 'free_spins') return 'Rodadas grátis creditadas — sujeitas às regras do casino.';
   if (reward.type === 'freebet') return 'Free Bet creditada na tua conta.';
   if (reward.type === 'scratch') return 'Ganhaste uma raspadinha extra. Raspa para revelar o prémio.';
@@ -4600,17 +4602,18 @@ function countUpWin(el, reward, ms = 1000) {
 }
 function playWinReveal(box, reward, { scratchFollow = false } = {}) {
   if (!box) return;
-  box.innerHTML = `<div class="rw-win">
+  const lose = reward.type === 'none';
+  box.innerHTML = `<div class="rw-win${lose ? ' rw-lose' : ''}">
       <div class="rw-win-rays" aria-hidden="true"></div>
-      <div class="rw-win-badge" aria-hidden="true">🎉</div>
+      <div class="rw-win-badge" aria-hidden="true">${lose ? '😔' : '🎉'}</div>
       <div class="rw-win-value">${esc(rewardHeadline(reward))}</div>
       <div class="rw-win-note">${esc(rewardNote(reward))}</div>
       ${scratchFollow ? '<button class="primary-btn rw-win-btn" data-action="casino-wheel-scratch">Raspar prémio</button>' : ''}
     </div>`;
   const win = box.querySelector('.rw-win');
   requestAnimationFrame(() => win && win.classList.add('show'));
-  if (!scratchFollow) countUpWin(box.querySelector('.rw-win-value'), reward);
-  try { navigator.vibrate?.(reward.type === 'scratch' ? 20 : [12, 40, 60]); } catch { /* ignore */ }
+  if (!scratchFollow && !lose) countUpWin(box.querySelector('.rw-win-value'), reward);
+  try { navigator.vibrate?.(lose ? 60 : reward.type === 'scratch' ? 20 : [12, 40, 60]); } catch { /* ignore */ }
 }
 
 // --- Scratch card: a silver cover on a canvas the player rubs off with a finger ---
@@ -4678,6 +4681,7 @@ async function openScratchGame(source = 'weekly') {
 const WHEEL_COLORS = ['#2f7fd6', '#35a94b', '#e8509b', '#e0322f', '#e9b43a', '#f06eb0', '#7a3f9e', '#3b3f9e', '#1f9c8a', '#d6762e', '#9c3f6b', '#5f8f3a'];
 function wheelShortLabel(p) {
   if (!p) return '';
+  if (p.type === 'none') return '0';
   if (p.type === 'freebet') return `€${Math.round((p.amountCents || 0) / 100)}`;
   if (p.type === 'scratch') return '✦';
   const m = String(p.name || '').match(/\d+/); // the spin count from the name, else from the value (€0,10/spin)
@@ -4709,7 +4713,8 @@ function wheelSvg(prizes) {
     const lx = (cx + R * lr * Math.cos(rad(mid))).toFixed(1), ly = (cy + R * lr * Math.sin(rad(mid))).toFixed(1);
     const label = wheelShortLabel(p);
     const fs = (label.length <= 2 ? 30 : label.length === 3 ? 23 : 18) * (span < 28 ? 0.8 : 1);
-    return `<path d="M${cx} ${cy} L${x0} ${y0} A${R} ${R} 0 ${span > 180 ? 1 : 0} 1 ${x1} ${y1} Z" fill="${WHEEL_COLORS[i % WHEEL_COLORS.length]}" stroke="#f6e3a8" stroke-width="1.5"/>
+    const fill = p.type === 'none' ? '#55606e' : WHEEL_COLORS[i % WHEEL_COLORS.length]; // losing slice: muted grey
+    return `<path d="M${cx} ${cy} L${x0} ${y0} A${R} ${R} 0 ${span > 180 ? 1 : 0} 1 ${x1} ${y1} Z" fill="${fill}" stroke="#f6e3a8" stroke-width="1.5"/>
       <text x="${lx}" y="${ly}" transform="rotate(${(mid + 90).toFixed(1)} ${lx} ${ly})" text-anchor="middle" dominant-baseline="central" font-size="${fs.toFixed(0)}" font-weight="900" fill="#ffffff" stroke="#0003" stroke-width="0.7" paint-order="stroke">${esc(label)}</text>`;
   }).join('');
   return `<svg class="wheel-svg" viewBox="0 0 300 300" role="img" aria-label="Roleta de prémios">

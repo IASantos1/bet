@@ -48,15 +48,16 @@ export function saveCasinoRewardsConfig(db, input) {
     const name = String(p?.name || '').trim().slice(0, 80);
     const weight = Number(p?.weight);
     const amountCents = Number(p?.amountCents || 0);
-    if (!['free_spins', 'freebet', 'scratch'].includes(type) || !name
+    if (!['free_spins', 'freebet', 'scratch', 'none'].includes(type) || !name
       || !Number.isInteger(weight) || weight < 1 || weight > 100) {
       throw new HttpError(400, 'Cada prémio precisa de tipo, nome e peso inteiro entre 1 e 100.');
     }
+    const noValue = type === 'scratch' || type === 'none'; // 'none' is a losing segment: no prize
     const min = type === 'free_spins' ? 10 : 100; // Free Spins from €0,10 (one spin); Free Bets from €1
-    if (type !== 'scratch' && (!Number.isInteger(amountCents) || amountCents < min || amountCents > 100_000)) {
+    if (!noValue && (!Number.isInteger(amountCents) || amountCents < min || amountCents > 100_000)) {
       throw new HttpError(400, 'Free Spins precisam de pelo menos €0,10 e Free Bets de €1 (até €1.000).');
     }
-    return { type, name, weight, amountCents: type === 'scratch' ? 0 : amountCents };
+    return { type, name, weight, amountCents: noValue ? 0 : amountCents };
   });
   if (active && (!normalized.length || normalized.reduce((n, p) => n + p.weight, 0) !== 100)) {
     throw new HttpError(400, 'Para ativar a roleta, os pesos dos prémios têm de somar 100%.');
@@ -109,6 +110,23 @@ export function wheelPrizes5And10First(db) {
     { type: 'free_spins', name: '20 Free Spins', amountCents: 200, weight: 12 },
   ] } });
   setSetting(db, 'casino.wheelPrizesV2', nowIso());
+  return true;
+}
+
+/**
+ * Once: adds a "no prize" segment to the wheel (the player can land on it and win nothing), keeping 5 and 10
+ * Free Spins the most likely. Only while the wheel still holds the V2 table, so an admin's own edit is kept.
+ */
+export function wheelAddNoPrize(db) {
+  if (getSetting(db, 'casino.wheelPrizesV3', null)) return false;
+  saveCasinoRewardsConfig(db, { wheel: { active: true, prizes: [
+    { type: 'free_spins', name: '5 Free Spins', amountCents: 50, weight: 35 },
+    { type: 'free_spins', name: '10 Free Spins', amountCents: 100, weight: 25 },
+    { type: 'none', name: 'Sem prémio', weight: 20 },
+    { type: 'free_spins', name: '15 Free Spins', amountCents: 150, weight: 12 },
+    { type: 'free_spins', name: '20 Free Spins', amountCents: 200, weight: 8 },
+  ] } });
+  setSetting(db, 'casino.wheelPrizesV3', nowIso());
   return true;
 }
 
@@ -326,11 +344,11 @@ export function spinWeeklyWheel(db, userId, now = nowIso()) {
     const fb = grantFreebet(db, userId, { amountCents: prize.amountCents, source: 'casino_wheel',
       ref: `casino-wheel:${userId}:${week.key}`, validityDays: 7, minOdds: 1.5, now, description: prize.name });
     details.grant = fb ? { freebetId: fb.id, amountCents: prize.amountCents } : null;
-  } else {
+  } else if (prize.type === 'scratch') {
     saveReward(db, { userId, kind: 'wheel_scratch', weekKey: week.key, depositsCents: deposited,
       type: 'scratch', weight: prize.weight, roll, status: 'issued', details: { source: 'wheel', name: prize.name } });
     details.scratchAvailable = true;
-  }
+  } // type 'none' grants nothing — a losing segment (the player used the week's spin and won no prize)
   db.prepare('UPDATE casino_weekly_rewards SET details_json = ? WHERE id = ?').run(JSON.stringify(details), saved.id);
   log(db, userId, 'casinoWheel', `casino-wheel:${userId}:${week.key}`, 'granted', `${prize.type}:${prize.amountCents}; peso ${prize.weight}/100; sorteio ${roll}`);
   return exposeReward(rewardRow(db, userId, 'wheel', week.key));

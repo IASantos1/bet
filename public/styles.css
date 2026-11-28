@@ -2781,6 +2781,7 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
 .rw-win.show { opacity: 1; transform: none; }
 .rw-win-badge { font-size: 34px; animation: rw-pop .5s cubic-bezier(.2,1.5,.4,1) both; }
 .rw-win-value { font-size: 32px; font-weight: 900; color: #ffd964; text-shadow: 0 2px 12px #0007; line-height: 1.05; }
+.rw-lose .rw-win-value { font-size: 23px; color: var(--text-2); text-shadow: none; }
 .rw-win-note { margin: 0; font-size: 13px; color: var(--text-3); max-width: 280px; }
 .rw-win-btn { margin-top: 6px; }
 .rw-win-rays { position: absolute; width: 1px; height: 1px; }
