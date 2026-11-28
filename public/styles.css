@@ -2760,7 +2760,7 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
 .casino-provider-tile > span:last-child { max-width: 100%; overflow: hidden; font-size: 10px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
 /* ---- Weekly rewards: scratch card, round lucky wheel and the won-value reveal ---- */
 .scratch-wrap { display: grid; gap: 12px; justify-items: center; }
-.scratch-card { position: relative; width: min(86vw, 330px); height: 188px; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 28px #0006, inset 0 0 0 1px #0002; background: linear-gradient(135deg, #2a3140, #161b24); }
+.scratch-card { position: relative; width: min(90vw, 360px); aspect-ratio: 900 / 544; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 28px #0006, inset 0 0 0 1px #0002; background: radial-gradient(circle at 50% 42%, #1e7a39, #0e3d1e 78%); }
 .scratch-reveal { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 14px; }
 .scratch-prize { display: grid; gap: 6px; }
 .scratch-prize-name { font-size: 26px; font-weight: 900; color: #ffd964; text-shadow: 0 2px 10px #0008; }

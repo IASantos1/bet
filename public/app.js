@@ -4632,16 +4632,16 @@ function initScratchCanvas(canvas, onDone) {
   const w = canvas.width = Math.max(1, Math.round(card.offsetWidth * dpr));
   const h = canvas.height = Math.max(1, Math.round(card.offsetHeight * dpr));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  // Silver fallback until the "Boa Sorte" cover image loads.
   const g = ctx.createLinearGradient(0, 0, w, h);
   g.addColorStop(0, '#c3cad6'); g.addColorStop(0.5, '#949cab'); g.addColorStop(1, '#b4bcc9');
   ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = 'rgba(255,255,255,.55)';
-  ctx.font = `bold ${Math.round(20 * dpr)}px Inter, sans-serif`;
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('RASPE AQUI', w / 2, h / 2);
+  let drawing = false, done = false, last = 0, touched = false;
+  const img = new Image();
+  img.onload = () => { if (touched || done) return; ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(img, 0, 0, w, h); ctx.restore(); };
+  img.src = '/scratch-boasorte.webp';
   ctx.globalCompositeOperation = 'destination-out';
-  const r = Math.round(20 * dpr);
-  let drawing = false, done = false, last = 0;
+  const r = Math.round(22 * dpr);
   const at = (e) => { const b = canvas.getBoundingClientRect(); return [(e.clientX - b.left) * (w / b.width), (e.clientY - b.top) * (h / b.height)]; };
   const rub = (x, y) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
   const cleared = () => {
@@ -4651,7 +4651,7 @@ function initScratchCanvas(canvas, onDone) {
     return n ? gone / n : 0;
   };
   const finish = () => { done = true; canvas.classList.add('cleared'); setTimeout(() => { canvas.remove(); onDone(); }, 320); };
-  const down = (e) => { if (done) return; drawing = true; const [x, y] = at(e); rub(x, y); try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ } e.preventDefault(); };
+  const down = (e) => { if (done) return; drawing = true; touched = true; const [x, y] = at(e); rub(x, y); try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ } e.preventDefault(); };
   const move = (e) => { if (!drawing || done) return; const [x, y] = at(e); rub(x, y); if (performance.now() - last > 120) { last = performance.now(); if (cleared() > 0.5) finish(); } e.preventDefault(); };
   const up = () => { if (!drawing || done) return; drawing = false; if (cleared() > 0.45) finish(); };
   canvas.addEventListener('pointerdown', down);

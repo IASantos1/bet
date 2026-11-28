@@ -6,11 +6,13 @@ import {
 } from './promotions.js';
 
 const DAY = 86_400_000;
+// Scratch prizes in Free Spins (at €0,10 a spin): 5/10/15/20/25 rodadas, the small ones far more likely.
 const SCRATCH_PRIZES = [
-  { amountCents: 500, weight: 70 },
-  { amountCents: 1000, weight: 20 },
-  { amountCents: 1500, weight: 9 },
-  { amountCents: 2000, weight: 1 },
+  { amountCents: 50, weight: 57 },   // 5 rodadas
+  { amountCents: 100, weight: 25 },  // 10 rodadas
+  { amountCents: 150, weight: 15 },  // 15 rodadas
+  { amountCents: 200, weight: 2 },   // 20 rodadas
+  { amountCents: 250, weight: 1 },   // 25 rodadas
 ];
 const DEFAULT_REWARDS = {
   wheel: { active: false, prizes: [] },
@@ -127,6 +129,24 @@ export function wheelAddNoPrize(db) {
     { type: 'free_spins', name: '20 Free Spins', amountCents: 200, weight: 8 },
   ] } });
   setSetting(db, 'casino.wheelPrizesV3', nowIso());
+  return true;
+}
+
+/**
+ * Once: the wheel prizes become 5/10/15/20/25 Free Spins plus a "no prize" segment, with the small amounts far
+ * more likely (25 the rarest). Only while the wheel still holds the V3 table, so an admin's own edit is kept.
+ */
+export function wheelPrizesRodadas(db) {
+  if (getSetting(db, 'casino.wheelPrizesV4', null)) return false;
+  saveCasinoRewardsConfig(db, { wheel: { active: true, prizes: [
+    { type: 'free_spins', name: '5 Free Spins', amountCents: 50, weight: 35 },
+    { type: 'free_spins', name: '10 Free Spins', amountCents: 100, weight: 24 },
+    { type: 'none', name: 'Sem prémio', weight: 18 },
+    { type: 'free_spins', name: '15 Free Spins', amountCents: 150, weight: 12 },
+    { type: 'free_spins', name: '20 Free Spins', amountCents: 200, weight: 7 },
+    { type: 'free_spins', name: '25 Free Spins', amountCents: 250, weight: 4 },
+  ] } });
+  setSetting(db, 'casino.wheelPrizesV4', nowIso());
   return true;
 }
 

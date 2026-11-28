@@ -28,11 +28,11 @@ test('casino rewards require weekly deposits, grant the scratch value as free sp
     deposit(db, id, 10);
     const result = tx(db, () => scratchWeekly(db, id));
     assert.equal(result.type, 'free_spins');
-    assert.ok([500, 1000, 1500, 2000].includes(result.amountCents));
-    assert.ok(result.details.spins > 0);
+    assert.ok([50, 100, 150, 200, 250].includes(result.amountCents)); // 5/10/15/20/25 rodadas
+    assert.ok([5, 10, 15, 20, 25].includes(result.details.spins));
     const row = db.prepare("SELECT * FROM casino_weekly_rewards WHERE user_id = ? AND kind = 'scratch'").get(id);
     assert.equal(row.status, 'revealed');
-    assert.ok([1, 9, 20, 70].includes(row.weight));
+    assert.ok([57, 25, 15, 2, 1].includes(row.weight));
     assert.ok(row.roll >= 0 && row.roll < 100);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM casino_spins WHERE user_id = ?").get(id).n, 1);
     assert.equal(casinoRewardSummary(db, id).scratch.used, true);
