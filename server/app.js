@@ -97,6 +97,43 @@ const SPORTS = ['futebol', 'basquetebol', 'tenis', 'hoquei', 'dardos', 'voleibol
 const BETBY_SIZE_DEFAULTS = { tenis: 76, tenismesa: 80, badminton: 84, voleibol: 88 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
+// IANA-reserved / non-routable domains that no real customer can use — only bots and scanners register with
+// them (e.g. the "Test User" <sec_...@example.com> accounts). Used to block them at sign-up and to clean up.
+const RESERVED_EMAIL_DOMAINS = new Set(['example.com', 'example.org', 'example.net', 'test', 'invalid', 'localhost']);
+export function isReservedEmail(email) {
+  const s = String(email || '').toLowerCase();
+  const at = s.lastIndexOf('@');
+  if (at < 0) return false;
+  const domain = s.slice(at + 1);
+  return RESERVED_EMAIL_DOMAINS.has(domain) || /\.(test|invalid|example|localhost)$/.test(domain);
+}
+// Accounts safe to purge: a plain user, €0 balance, and no financial footprint at all (no transactions, bets
+// or casino moves), that look like bot/scanner sign-ups (a reserved email domain, or the name "Test User").
+const JUNK_ACCOUNT_SQL = `FROM users u WHERE u.role = 'user' AND COALESCE(u.balance_cents, 0) = 0 AND u.banned_at IS NULL
+  AND (u.name = 'Test User'
+    OR u.email LIKE '%@example.com' OR u.email LIKE '%@example.org' OR u.email LIKE '%@example.net'
+    OR u.email LIKE '%@test' OR u.email LIKE '%@invalid' OR u.email LIKE '%@localhost'
+    OR u.email LIKE '%.test' OR u.email LIKE '%.invalid' OR u.email LIKE '%.example')
+  AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM bets b WHERE b.user_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM casino_moves c WHERE c.user_id = u.id)`;
+export function junkAccounts(db) {
+  return db.prepare(`SELECT u.id, u.name, u.email, u.created_at ${JUNK_ACCOUNT_SQL} ORDER BY u.id`).all();
+}
+// Deletes the junk accounts and every row that references them, across all tables with a user_id column.
+export function purgeJunkAccounts(db) {
+  const ids = junkAccounts(db).map((u) => u.id);
+  if (!ids.length) return { deleted: 0 };
+  const ph = ids.map(() => '?').join(',');
+  for (const { name: table } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all()) {
+    if (table === 'users') continue;
+    const hasUser = db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === 'user_id');
+    if (hasUser) db.prepare(`DELETE FROM ${table} WHERE user_id IN (${ph})`).run(...ids);
+  }
+  db.prepare(`DELETE FROM users WHERE id IN (${ph})`).run(...ids);
+  return { deleted: ids.length };
+}
+
 /**
  * A NIF must be 9 digits and must not be an obvious placeholder: a single digit repeated
  * (111111111, 222222222…) or a run of consecutive digits (123456789, 987654321).
@@ -216,7 +253,7 @@ const parseJson = (v) => { try { return v ? JSON.parse(v) : null; } catch { retu
 // ---------- app ----------
 
 export function createApp(db, {
-  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betby = null, betbyCollector = null, betbyBets = null, boardCacheMs = 0, settlement = createSettlementEngine(db),
+  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betby = null, betbyCollector = null, betbyBets = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -1575,6 +1612,7 @@ export function createApp(db, {
     const password = typeof req.body.password === 'string' ? req.body.password : '';
     if (name.length < 2) throw new HttpError(400, 'Indique o seu nome.');
     if (!EMAIL_RE.test(email)) throw new HttpError(400, 'Email inválido.');
+    if (blockReservedEmails && isReservedEmail(email)) throw new HttpError(400, 'Email inválido: use um endereço de email real.');
     if (nationality.length < 2) throw new HttpError(400, 'Indique a sua nacionalidade.');
     if (profession.length < 2) throw new HttpError(400, 'Indique a sua profissão.');
     if (country.length < 2) throw new HttpError(400, 'Indique o país de residência.');
@@ -2953,8 +2991,11 @@ export function createApp(db, {
     res.json({
       users: rows.map((u) => ({ ...userOut(u), bets: u.bets, freeSpins: u.fs_spins || 0 })),
       kycPending: kycPending.map((u) => ({ ...userOut(u), bets: u.bets, freeSpins: u.fs_spins || 0, kycSentAt: u.sent_at })),
+      junk: junkAccounts(db).map((u) => ({ id: u.id, name: u.name, email: u.email, createdAt: u.created_at })),
     });
   });
+  // Clean up bot/scanner sign-ups: empty accounts with a reserved email domain or the name "Test User".
+  admin.post('/users/purge-junk', (req, res) => res.json(tx(db, () => purgeJunkAccounts(db))));
 
   // ---------- one player: wallet, free bets, ban, details and identity documents ----------
   const playerRow = (id) => {

@@ -694,6 +694,19 @@ function kycPendingPanel(list = []) {
     </tbody></table></div></div>`;
 }
 
+// Bot/scanner sign-ups with no activity (reserved email domain or name "Test User") — safe to remove.
+function junkPanel(list = []) {
+  if (!list.length) return '';
+  const sample = list.slice(0, 8);
+  return `<div class="panel"><h3>Contas de teste sem atividade <span class="pill pending">${list.length}</span></h3>
+    <p class="muted">Contas vazias (saldo €0, sem depósitos, apostas ou jogadas) com email de domínio reservado (ex.: <code>@example.com</code>) ou nome "Test User" — criadas por bots/scanners no registo. Apagar não afeta nenhum cliente real.</p>
+    <div class="table-wrap"><table><thead><tr><th>ID</th><th>Nome</th><th>Email</th><th>Criada</th></tr></thead><tbody>
+    ${sample.map((u) => `<tr><td>${u.id}</td><td>${esc(u.name || '')}</td><td>${esc(u.email || '')}</td><td>${esc(fmtDateTime(u.createdAt))}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${list.length > sample.length ? `<p class="muted">… e mais ${list.length - sample.length}.</p>` : ''}
+    <div class="form-actions"><button class="ghost-btn" data-action="purge-junk" data-n="${list.length}">🧹 Apagar ${list.length} conta(s) de teste</button></div></div>`;
+}
+
 /** One identity document: its picture (or the PDF to open), and Validar / Rejeitar. */
 function kycDocCard(x) {
   const file = `/api/admin/kyc/${x.id}/file`;
@@ -1068,8 +1081,8 @@ async function loadTab() {
       if (state.userDetail) {
         main.innerHTML = userDetailView(await api(`/api/admin/users/${state.userDetail}`));
       } else {
-        const { users, kycPending } = await api('/api/admin/users');
-        main.innerHTML = kycPendingPanel(kycPending) + usersTable(users) + novoPanel();
+        const { users, kycPending, junk } = await api('/api/admin/users');
+        main.innerHTML = kycPendingPanel(kycPending) + junkPanel(junk) + usersTable(users) + novoPanel();
       }
     } else {
       const { events } = await api('/api/admin/events');
@@ -3256,6 +3269,15 @@ document.addEventListener('click', async (e) => {
       loadTab();
     } catch (err) { toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
+  } else if (action === 'purge-junk') {
+    const n = actionEl.dataset.n;
+    if (!confirm(`Apagar ${n} conta(s) de teste sem atividade?\n\nSão contas vazias (saldo €0, sem depósitos/apostas) com email reservado ou nome "Test User". Nenhum cliente real é afetado.`)) return;
+    actionEl.disabled = true;
+    try {
+      const r = await api('/api/admin/users/purge-junk', { method: 'POST', body: {} });
+      toast('Limpeza concluída', `${r.deleted} conta(s) de teste apagada(s).`);
+      loadTab();
+    } catch (err) { toast('Erro', err.message, 'error'); actionEl.disabled = false; }
   } else if (action === 'casino-reset-test') {
     if (!confirm('Repor o teste da Raspadinha e do Giro da sorte na tua conta?\n\nLimpa o resultado desta semana e as Free Spins/Free Bets geradas pelos testes, para poderes jogar outra vez.')) return;
     actionEl.disabled = true;
