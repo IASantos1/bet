@@ -18,20 +18,30 @@ const SCRATCH_PRIZES = [
 ];
 const SCRATCH_LABELS = SCRATCH_PRIZES.filter((p) => !p.lose).map((p) => p.label);
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
-// A 3×3 grid of 9 symbols (match-3 lottery style): on a win the won label appears exactly 3 times and no other
-// label reaches 3; on a loss no label appears 3 times. Filler labels are varied, so many values are shown.
+// The 8 straight lines of a 3×3 grid (rows, columns, diagonals): the winning trio must never sit on one of
+// these, so it looks scattered (not "5 5 5" down a column) like a real scratch card.
+const GRID_LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+const isLine = (pos) => GRID_LINES.some((l) => l[0] === pos[0] && l[1] === pos[1] && l[2] === pos[2]);
+// Three scattered positions (0–8) for the winning symbols — never forming a straight line.
+function scatteredWinPositions() {
+  let pos;
+  do { pos = shuffle([0, 1, 2, 3, 4, 5, 6, 7, 8]).slice(0, 3).sort((a, b) => a - b); } while (isLine(pos));
+  return pos;
+}
+// A 3×3 grid of 9 symbols (match-3 lottery style): on a win the won label appears exactly 3 times (scattered,
+// never in a line) and no other label reaches 3; on a loss no label appears 3 times. Filler labels are varied.
 function scratchGrid(winLabel) {
-  const grid = [];
+  const grid = new Array(9).fill(null);
   const counts = {};
-  if (winLabel) { grid.push(winLabel, winLabel, winLabel); counts[winLabel] = 3; }
-  while (grid.length < 9) {
-    const c = SCRATCH_LABELS[randomInt(SCRATCH_LABELS.length)];
-    if (c === winLabel) continue;          // the win keeps exactly three of its label
-    if ((counts[c] || 0) >= 2) continue;   // never let a filler reach three
+  if (winLabel) { for (const p of scatteredWinPositions()) grid[p] = winLabel; counts[winLabel] = 3; }
+  for (let i = 0; i < 9; i++) {
+    if (grid[i] !== null) continue;
+    let c;
+    do { c = SCRATCH_LABELS[randomInt(SCRATCH_LABELS.length)]; } while (c === winLabel || (counts[c] || 0) >= 2);
     counts[c] = (counts[c] || 0) + 1;
-    grid.push(c);
+    grid[i] = c;
   }
-  return shuffle(grid);
+  return grid;
 }
 const DEFAULT_REWARDS = {
   wheel: { active: false, prizes: [] },

@@ -161,7 +161,8 @@ test('preview mode: an administrator can try the scratch even without the weekly
     // No deposits at all, but as admin in preview the scratch is still playable.
     assert.equal(casinoRewardSummary(db, id).scratch.eligible, true);
     const result = tx(db, () => scratchWeekly(db, id));
-    assert.equal(result.type, 'free_spins');
+    assert.ok(['free_spins', 'none'].includes(result.type)); // win or lose, the admin could play it
+    assert.equal(result.details.panels.length, 9);
   } finally {
     db.close();
   }
@@ -253,7 +254,16 @@ test('scratch match-3 grid: over many draws both win and loss happen; the 9-cell
       assert.equal(p.length, 9);
       const t = p.reduce((m, v) => (m[v] = (m[v] || 0) + 1, m), {});
       const triples = Object.values(t).filter((n) => n >= 3).length;
-      if (r.type === 'free_spins') { wins++; assert.equal(triples, 1); assert.equal(t[String(r.details.spins)], 3); } else { losses++; assert.equal(triples, 0); }
+      if (r.type === 'free_spins') {
+        wins++;
+        assert.equal(triples, 1);
+        assert.equal(t[String(r.details.spins)], 3);
+        // The winning trio must be scattered — never a straight row, column or diagonal.
+        const lines = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
+        const won = String(r.details.spins);
+        const pos = p.map((v, i) => (v === won ? i : -1)).filter((i) => i >= 0);
+        assert.ok(!lines.some((l) => l[0] === pos[0] && l[1] === pos[1] && l[2] === pos[2]), `winning trio in a line: ${pos}`);
+      } else { losses++; assert.equal(triples, 0); }
     } finally { db.close(); }
   }
   assert.ok(wins > 0, 'expected some wins');
