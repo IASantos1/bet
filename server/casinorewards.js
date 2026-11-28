@@ -52,8 +52,9 @@ export function saveCasinoRewardsConfig(db, input) {
       || !Number.isInteger(weight) || weight < 1 || weight > 100) {
       throw new HttpError(400, 'Cada prémio precisa de tipo, nome e peso inteiro entre 1 e 100.');
     }
-    if (type !== 'scratch' && (!Number.isInteger(amountCents) || amountCents < 100 || amountCents > 100_000)) {
-      throw new HttpError(400, 'Free Spins e Free Bets precisam de um valor entre €1 e €1.000.');
+    const min = type === 'free_spins' ? 10 : 100; // Free Spins from €0,10 (one spin); Free Bets from €1
+    if (type !== 'scratch' && (!Number.isInteger(amountCents) || amountCents < min || amountCents > 100_000)) {
+      throw new HttpError(400, 'Free Spins precisam de pelo menos €0,10 e Free Bets de €1 (até €1.000).');
     }
     return { type, name, weight, amountCents: type === 'scratch' ? 0 : amountCents };
   });
@@ -92,6 +93,22 @@ export function seedWheelRewards2026(db) {
     { type: 'free_spins', name: '100 Free Spins', amountCents: 1000, weight: 2 },
   ] } });
   setSetting(db, 'casino.wheelSeeded2026', nowIso());
+  return true;
+}
+
+/**
+ * Once: sets the wheel prizes to Free Spins (5, 10, 15, 20) with 5 and 10 the most likely, so the slices are
+ * sized to their real chance. Only when the wheel still holds the first seeded table (never over an admin edit).
+ */
+export function wheelPrizes5And10First(db) {
+  if (getSetting(db, 'casino.wheelPrizesV2', null)) return false;
+  saveCasinoRewardsConfig(db, { wheel: { active: true, prizes: [
+    { type: 'free_spins', name: '5 Free Spins', amountCents: 50, weight: 40 },
+    { type: 'free_spins', name: '10 Free Spins', amountCents: 100, weight: 30 },
+    { type: 'free_spins', name: '15 Free Spins', amountCents: 150, weight: 18 },
+    { type: 'free_spins', name: '20 Free Spins', amountCents: 200, weight: 12 },
+  ] } });
+  setSetting(db, 'casino.wheelPrizesV2', nowIso());
   return true;
 }
 
@@ -253,8 +270,8 @@ export function casinoRewardSummary(db, userId, now = nowIso()) {
       eligible: wheelMet && !wheelRow && !wheelReason && !spinsInProgress,
       reason: wheelRow ? 'já utilizado esta semana' : !wheelMet ? 'depósito semanal mínimo de €15' : wheelReason || (spinsInProgress ? 'termine primeiro as Free Spins ativas' : null),
       reward: exposeReward(wheelRow),
-      // The prize labels only (no weights/probabilities) so the wheel can draw the real segments.
-      display: wheelConfigured ? rewards.wheel.prizes.map((p) => ({ name: p.name, type: p.type, amountCents: p.amountCents })) : [],
+      // The prizes to draw the real segments; the weight sizes each slice to its chance on the wheel.
+      display: wheelConfigured ? rewards.wheel.prizes.map((p) => ({ name: p.name, type: p.type, amountCents: p.amountCents, weight: p.weight })) : [],
       scratchAvailable: wheelScratch?.status === 'issued',
       scratchReward: exposeReward(wheelScratch),
     },

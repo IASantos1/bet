@@ -4683,20 +4683,34 @@ function wheelShortLabel(p) {
   const m = String(p.name || '').match(/\d+/); // the spin count from the name, else from the value (€0,10/spin)
   return m ? m[0] : String(Math.round((p.amountCents || 0) / 10));
 }
+// Segments sized by weight (so a bigger chance is a bigger slice); equal when no weights are given.
+function wheelSegments(prizes) {
+  const ws = prizes.map((p) => (Number(p.weight) > 0 ? Number(p.weight) : 0));
+  const sum = ws.reduce((a, b) => a + b, 0);
+  const eq = sum <= 0;
+  const total = eq ? Math.max(1, prizes.length) : sum;
+  let acc = 0;
+  return prizes.map((p, i) => {
+    const a0 = -90 + 360 * acc / total;
+    acc += eq ? 1 : ws[i];
+    const a1 = -90 + 360 * acc / total;
+    return { a0, a1, mid: (a0 + a1) / 2, span: a1 - a0 };
+  });
+}
 function wheelSvg(prizes) {
-  const n = Math.max(1, prizes.length);
-  const seg = 360 / n;
   const cx = 150, cy = 150, R = 132;
   const rad = (d) => (d * Math.PI) / 180;
+  const segs = wheelSegments(prizes);
   const slices = prizes.map((p, i) => {
-    const a0 = -90 + i * seg, a1 = -90 + (i + 1) * seg, mid = a0 + seg / 2;
+    const { a0, a1, mid, span } = segs[i];
     const x0 = (cx + R * Math.cos(rad(a0))).toFixed(1), y0 = (cy + R * Math.sin(rad(a0))).toFixed(1);
     const x1 = (cx + R * Math.cos(rad(a1))).toFixed(1), y1 = (cy + R * Math.sin(rad(a1))).toFixed(1);
-    const lx = (cx + R * 0.66 * Math.cos(rad(mid))).toFixed(1), ly = (cy + R * 0.66 * Math.sin(rad(mid))).toFixed(1);
+    const lr = span < 34 ? 0.78 : 0.66; // push the label outward on a thin slice
+    const lx = (cx + R * lr * Math.cos(rad(mid))).toFixed(1), ly = (cy + R * lr * Math.sin(rad(mid))).toFixed(1);
     const label = wheelShortLabel(p);
-    const fs = label.length <= 2 ? 30 : label.length === 3 ? 23 : 18;
-    return `<path d="M${cx} ${cy} L${x0} ${y0} A${R} ${R} 0 ${seg > 180 ? 1 : 0} 1 ${x1} ${y1} Z" fill="${WHEEL_COLORS[i % WHEEL_COLORS.length]}" stroke="#f6e3a8" stroke-width="1.5"/>
-      <text x="${lx}" y="${ly}" transform="rotate(${(mid + 90).toFixed(1)} ${lx} ${ly})" text-anchor="middle" dominant-baseline="central" font-size="${fs}" font-weight="900" fill="#ffffff" stroke="#0003" stroke-width="0.7" paint-order="stroke">${esc(label)}</text>`;
+    const fs = (label.length <= 2 ? 30 : label.length === 3 ? 23 : 18) * (span < 28 ? 0.8 : 1);
+    return `<path d="M${cx} ${cy} L${x0} ${y0} A${R} ${R} 0 ${span > 180 ? 1 : 0} 1 ${x1} ${y1} Z" fill="${WHEEL_COLORS[i % WHEEL_COLORS.length]}" stroke="#f6e3a8" stroke-width="1.5"/>
+      <text x="${lx}" y="${ly}" transform="rotate(${(mid + 90).toFixed(1)} ${lx} ${ly})" text-anchor="middle" dominant-baseline="central" font-size="${fs.toFixed(0)}" font-weight="900" fill="#ffffff" stroke="#0003" stroke-width="0.7" paint-order="stroke">${esc(label)}</text>`;
   }).join('');
   return `<svg class="wheel-svg" viewBox="0 0 300 300" role="img" aria-label="Roleta de prémios">
       <defs><radialGradient id="whub" cx="50%" cy="38%" r="62%"><stop offset="0" stop-color="#ffeaa8"/><stop offset="1" stop-color="#c6983c"/></radialGradient></defs>
@@ -4722,13 +4736,13 @@ function openWheelGame() {
   if (!state.user) { openAuth('login'); return; }
   openModal('Giro da sorte', wheelMarkup(state.casinoRewards?.wheel?.display || []));
 }
-function runWheel(i, n, reward) {
+function runWheel(display, i, reward) {
   const g = document.querySelector('#modal .wheel-rot');
   const box = document.querySelector('#modal .wheel-reveal');
   if (!g) { playWinReveal(box, reward, { scratchFollow: reward.type === 'scratch' }); return; }
-  const seg = 360 / Math.max(1, n);
-  const jitter = (Math.random() - 0.5) * seg * 0.6; // stop a little off-centre, within the segment
-  const deg = 360 * 6 - (i * seg + seg / 2) + jitter; // bring the won segment under the top pointer
+  const seg = wheelSegments(display)[i] || { mid: 0, span: 360 / Math.max(1, display.length) };
+  const jitter = (Math.random() - 0.5) * seg.span * 0.6; // stop a little off-centre, within the segment
+  const deg = 360 * 6 - (seg.mid + 90) + jitter; // bring the won segment under the top pointer
   g.style.transition = 'none';
   g.style.transform = 'rotate(0deg)';
   void g.getBoundingClientRect(); // reflow so the spin runs from zero
@@ -4752,9 +4766,8 @@ async function spinWheel(btn) {
   if (actions) actions.remove();
   const reward = result.reward;
   const display = state.casinoRewards?.wheel?.display?.length ? state.casinoRewards.wheel.display : (reward.details?.prizes || []);
-  const n = Math.max(1, display.length);
   const i = Math.max(0, display.findIndex((p) => p.name === reward.details?.name));
-  runWheel(i, n, reward);
+  runWheel(display, i, reward);
 }
 
 document.addEventListener('click', async (e) => {

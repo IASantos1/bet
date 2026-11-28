@@ -4,7 +4,7 @@ import { openDb, nowIso, tx } from '../server/db.js';
 import { postTransaction } from '../server/wallet.js';
 import { savePromoConfig } from '../server/promotions.js';
 import {
-  casinoRewardSummary, saveCasinoRewardsConfig, scratchWeekly, spinWeeklyWheel, seedWheelRewards2026, resetWeeklyRewardTest,
+  casinoRewardSummary, saveCasinoRewardsConfig, scratchWeekly, spinWeeklyWheel, seedWheelRewards2026, resetWeeklyRewardTest, wheelPrizes5And10First,
 } from '../server/casinorewards.js';
 
 function setup({ welcome = true } = {}) {
@@ -177,6 +177,36 @@ test('reset test (preview): clears this week and removes the test grants so it c
     assert.equal(s.used, false);
     assert.equal(s.eligible, true);
     assert.equal(tx(db, () => spinWeeklyWheel(db, id)).type, 'free_spins');
+  } finally {
+    db.close();
+  }
+});
+
+test('wheel prizes 5/10 first: once, sets 5/10/15/20 Free Spins with 5 & 10 heaviest; display carries the weights', () => {
+  const { db, id } = setup({ welcome: false });
+  try {
+    assert.equal(wheelPrizes5And10First(db), true);
+    db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(id);
+    const w = casinoRewardSummary(db, id).wheel;
+    assert.deepEqual(w.display.map((p) => p.name), ['5 Free Spins', '10 Free Spins', '15 Free Spins', '20 Free Spins']);
+    assert.deepEqual(w.display.map((p) => p.weight), [40, 30, 18, 12]); // slices sized to the real chance
+    assert.deepEqual(w.display.map((p) => p.amountCents), [50, 100, 150, 200]);
+    assert.equal(wheelPrizes5And10First(db), false); // runs once
+  } finally {
+    db.close();
+  }
+});
+
+test('a Free Spins prize may be below €1 (e.g. 5 spins = €0,50); a Free Bet may not', () => {
+  const { db } = setup();
+  try {
+    const ok = saveCasinoRewardsConfig(db, { wheel: { active: true, prizes: [
+      { type: 'free_spins', name: '5 Free Spins', amountCents: 50, weight: 100 },
+    ] } });
+    assert.equal(ok.wheel.active, true);
+    assert.throws(() => saveCasinoRewardsConfig(db, { wheel: { active: true, prizes: [
+      { type: 'freebet', name: 'Free Bet', amountCents: 50, weight: 100 },
+    ] } }), /Free Bets de €1/);
   } finally {
     db.close();
   }
