@@ -17,13 +17,21 @@ const SCRATCH_PRIZES = [
   { amountCents: 0, weight: 20, lose: true },    // sem prémio (3 painéis não iguais)
 ];
 const SCRATCH_LABELS = SCRATCH_PRIZES.filter((p) => !p.lose).map((p) => p.label);
-// Three panel labels: the won label three times on a win; on a loss, never all three the same (a near-miss).
-function scratchPanels(winLabel) {
-  if (winLabel) return [winLabel, winLabel, winLabel];
-  const pick = () => SCRATCH_LABELS[randomInt(SCRATCH_LABELS.length)];
-  let p;
-  do { p = [pick(), pick(), pick()]; } while (p[0] === p[1] && p[1] === p[2]);
-  return p;
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+// A 3×3 grid of 9 symbols (match-3 lottery style): on a win the won label appears exactly 3 times and no other
+// label reaches 3; on a loss no label appears 3 times. Filler labels are varied, so many values are shown.
+function scratchGrid(winLabel) {
+  const grid = [];
+  const counts = {};
+  if (winLabel) { grid.push(winLabel, winLabel, winLabel); counts[winLabel] = 3; }
+  while (grid.length < 9) {
+    const c = SCRATCH_LABELS[randomInt(SCRATCH_LABELS.length)];
+    if (c === winLabel) continue;          // the win keeps exactly three of its label
+    if ((counts[c] || 0) >= 2) continue;   // never let a filler reach three
+    counts[c] = (counts[c] || 0) + 1;
+    grid.push(c);
+  }
+  return shuffle(grid);
 }
 const DEFAULT_REWARDS = {
   wheel: { active: false, prizes: [] },
@@ -259,7 +267,7 @@ function scratchPrize(db, userId, week, depositsCents, kind = 'scratch') {
   const ref = `casino-${kind}:${userId}:${week.key}`;
   const win = !prize.lose;
   const type = win ? 'free_spins' : 'none';
-  const panels = scratchPanels(win ? prize.label : null); // 3 equal on a win, not all equal on a loss
+  const panels = scratchGrid(win ? prize.label : null); // 9 cells: exactly 3 equal on a win, no triple on a loss
   const spins = win ? issueFreeSpins(db, userId, prize.amountCents, ref, `raspadinha semanal ${week.key}`, now) : null;
   const details = win
     ? { roll, panels, spinsId: spins.spinsId, spins: spins.spins, spinValueCents: spins.spinValueCents }
