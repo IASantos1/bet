@@ -4690,19 +4690,12 @@ function wheelShortLabel(p) {
   const m = String(p.name || '').match(/\d+/); // the spin count from the name, else from the value (€0,10/spin)
   return m ? m[0] : String(Math.round((p.amountCents || 0) / 10));
 }
-// Segments sized by weight (so a bigger chance is a bigger slice); equal when no weights are given.
+// All slices the same size (equal spacing). The real chance stays in the weights (the server picks the prize);
+// the wheel just stops on the won slice, so a low-probability value simply lands rarely, not on a thin slice.
 function wheelSegments(prizes) {
-  const ws = prizes.map((p) => (Number(p.weight) > 0 ? Number(p.weight) : 0));
-  const sum = ws.reduce((a, b) => a + b, 0);
-  const eq = sum <= 0;
-  const total = eq ? Math.max(1, prizes.length) : sum;
-  let acc = 0;
-  return prizes.map((p, i) => {
-    const a0 = -90 + 360 * acc / total;
-    acc += eq ? 1 : ws[i];
-    const a1 = -90 + 360 * acc / total;
-    return { a0, a1, mid: (a0 + a1) / 2, span: a1 - a0 };
-  });
+  const n = Math.max(1, prizes.length);
+  const seg = 360 / n;
+  return prizes.map((p, i) => { const a0 = -90 + i * seg; return { a0, a1: a0 + seg, mid: a0 + seg / 2, span: seg }; });
 }
 function wheelSvg(prizes) {
   const cx = 150, cy = 150, R = 132;
