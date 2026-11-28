@@ -2760,14 +2760,17 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
 .casino-provider-tile > span:last-child { max-width: 100%; overflow: hidden; font-size: 10px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
 /* ---- Weekly rewards: scratch card, round lucky wheel and the won-value reveal ---- */
 .scratch-wrap { display: grid; gap: 12px; justify-items: center; }
-.scratch-card { position: relative; width: min(90vw, 360px); aspect-ratio: 900 / 544; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 28px #0006, inset 0 0 0 1px #0002; background: radial-gradient(circle at 50% 42%, #1e7a39, #0e3d1e 78%); }
-.scratch-reveal { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 14px; }
-.scratch-prize { display: grid; gap: 6px; }
-.scratch-prize-name { font-size: 26px; font-weight: 900; color: #ffd964; text-shadow: 0 2px 10px #0008; }
-.scratch-prize-sub { font-size: 13px; font-weight: 700; color: #e8edf4; opacity: .85; }
-.scratch-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; transition: opacity .32s ease; }
-.scratch-canvas.cleared { opacity: 0; pointer-events: none; }
+.scratch-card { position: relative; width: min(92vw, 380px); aspect-ratio: 900 / 544; border-radius: 14px; overflow: hidden; box-shadow: 0 10px 28px #0006; background: #0e3d1e url(/scratch-boasorte.webp) center/cover no-repeat; }
+/* The three match-3 panels, placed over the silver areas of the Boa Sorte art. */
+.sc-panel { position: absolute; top: 24.5%; height: 54%; border-radius: 10px; overflow: hidden; }
+.sc-panel.p0 { left: 7.5%; width: 25.5%; }
+.sc-panel.p1 { left: 35.5%; width: 29%; }
+.sc-panel.p2 { left: 67%; width: 25.5%; }
+.sc-val { position: absolute; inset: 0; display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, #fff7df, #f0d98a); color: #156b2e; font-size: clamp(26px, 8vw, 46px); font-weight: 900; text-shadow: 0 1px 0 #fff9; }
+.sc-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; transition: opacity .26s ease; }
+.sc-canvas.cleared { opacity: 0; pointer-events: none; }
 .scratch-hint { margin: 0; font-size: 12.5px; font-weight: 700; color: var(--text-3); text-align: center; }
+.scratch-reveal { min-height: 44px; width: 100%; text-align: center; }
 
 .wheel-wrap { display: grid; gap: 14px; justify-items: center; }
 .wheel-stage { width: min(84vw, 320px); filter: drop-shadow(0 12px 28px #0007); }

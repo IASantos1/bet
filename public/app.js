@@ -4616,48 +4616,63 @@ function playWinReveal(box, reward, { scratchFollow = false } = {}) {
   try { navigator.vibrate?.(lose ? 60 : reward.type === 'scratch' ? 20 : [12, 40, 60]); } catch { /* ignore */ }
 }
 
-// --- Scratch card: a silver cover on a canvas the player rubs off with a finger ---
+// --- Scratch card (match-3): three panels on the "Boa Sorte" art; 3 equal = win, else lose ---
+// Panel crop rects over the art, as fractions of the image — must match the .sc-panel CSS positions.
+const SC_PANELS = [
+  { l: 0.075, t: 0.245, w: 0.255, h: 0.54 },
+  { l: 0.355, t: 0.245, w: 0.29, h: 0.54 },
+  { l: 0.67, t: 0.245, w: 0.255, h: 0.54 },
+];
 function scratchCardMarkup(reward) {
+  const panels = (reward.details?.panels || ['5', '5', '5']).slice(0, 3);
+  while (panels.length < 3) panels.push('5');
+  const cells = panels.map((v, i) => `<div class="sc-panel p${i}"><span class="sc-val">${esc(String(v))}</span><canvas class="sc-canvas" data-i="${i}" aria-label="Painel ${i + 1}"></canvas></div>`).join('');
   return `<div class="scratch-wrap">
-      <div class="scratch-card">
-        <div class="scratch-reveal"><div class="scratch-prize"><span class="scratch-prize-name">${esc(rewardHeadline(reward))}</span><span class="scratch-prize-sub">${esc(rewardSub(reward))}</span></div></div>
-        <canvas class="scratch-canvas" aria-label="Raspadinha"></canvas>
-      </div>
-      <p class="scratch-hint">Raspa com o dedo para revelar o prémio</p>
+      <div class="scratch-card">${cells}</div>
+      <p class="scratch-hint">Raspa os 3 painéis — se saírem 3 iguais, ganhas!</p>
+      <div class="scratch-reveal"></div>
     </div>`;
 }
-function initScratchCanvas(canvas, onDone) {
-  const card = canvas.parentElement;
+function initScratchPanel(canvas, img, src, onCleared) {
+  const cell = canvas.parentElement;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = canvas.width = Math.max(1, Math.round(card.offsetWidth * dpr));
-  const h = canvas.height = Math.max(1, Math.round(card.offsetHeight * dpr));
+  const w = canvas.width = Math.max(1, Math.round(cell.offsetWidth * dpr));
+  const h = canvas.height = Math.max(1, Math.round(cell.offsetHeight * dpr));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  // Silver fallback until the "Boa Sorte" cover image loads.
-  const g = ctx.createLinearGradient(0, 0, w, h);
-  g.addColorStop(0, '#c3cad6'); g.addColorStop(0.5, '#949cab'); g.addColorStop(1, '#b4bcc9');
+  const g = ctx.createLinearGradient(0, 0, w, h); // silver fallback until the art loads
+  g.addColorStop(0, '#c7cedb'); g.addColorStop(0.5, '#9aa2b1'); g.addColorStop(1, '#bcc4d1');
   ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
   let drawing = false, done = false, last = 0, touched = false;
-  const img = new Image();
-  img.onload = () => { if (touched || done) return; ctx.save(); ctx.globalCompositeOperation = 'source-over'; ctx.drawImage(img, 0, 0, w, h); ctx.restore(); };
-  img.src = '/scratch-boasorte.webp';
+  const cover = () => {
+    if (!img.naturalWidth) return;
+    const iw = img.naturalWidth, ih = img.naturalHeight;
+    ctx.save(); ctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(img, src.l * iw, src.t * ih, src.w * iw, src.h * ih, 0, 0, w, h);
+    ctx.restore();
+  };
+  if (img.complete && img.naturalWidth) cover();
+  else img.addEventListener('load', () => { if (!touched && !done) cover(); }, { once: true });
   ctx.globalCompositeOperation = 'destination-out';
-  const r = Math.round(22 * dpr);
+  const r = Math.round(16 * dpr);
   const at = (e) => { const b = canvas.getBoundingClientRect(); return [(e.clientX - b.left) * (w / b.width), (e.clientY - b.top) * (h / b.height)]; };
   const rub = (x, y) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
-  const cleared = () => {
-    const d = ctx.getImageData(0, 0, w, h).data;
-    let gone = 0, n = 0;
-    for (let i = 3; i < d.length; i += 160) { n++; if (d[i] === 0) gone++; }
-    return n ? gone / n : 0;
-  };
-  const finish = () => { done = true; canvas.classList.add('cleared'); setTimeout(() => { canvas.remove(); onDone(); }, 320); };
+  const cleared = () => { const d = ctx.getImageData(0, 0, w, h).data; let gone = 0, n = 0; for (let i = 3; i < d.length; i += 120) { n++; if (d[i] === 0) gone++; } return n ? gone / n : 0; };
+  const finish = () => { done = true; canvas.classList.add('cleared'); setTimeout(() => { canvas.remove(); onCleared(); }, 260); };
   const down = (e) => { if (done) return; drawing = true; touched = true; const [x, y] = at(e); rub(x, y); try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ } e.preventDefault(); };
-  const move = (e) => { if (!drawing || done) return; const [x, y] = at(e); rub(x, y); if (performance.now() - last > 120) { last = performance.now(); if (cleared() > 0.5) finish(); } e.preventDefault(); };
-  const up = () => { if (!drawing || done) return; drawing = false; if (cleared() > 0.45) finish(); };
+  const move = (e) => { if (!drawing || done) return; const [x, y] = at(e); rub(x, y); if (performance.now() - last > 110) { last = performance.now(); if (cleared() > 0.55) finish(); } e.preventDefault(); };
+  const up = () => { if (!drawing || done) return; drawing = false; if (cleared() > 0.5) finish(); };
   canvas.addEventListener('pointerdown', down);
   canvas.addEventListener('pointermove', move);
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
+}
+function initScratchCard(card, onAllDone) {
+  const img = new Image();
+  img.src = '/scratch-boasorte.webp';
+  const canvases = Array.from(card.querySelectorAll('.sc-canvas'));
+  if (!canvases.length) { onAllDone(); return; }
+  let remaining = canvases.length;
+  canvases.forEach((c) => initScratchPanel(c, img, SC_PANELS[Number(c.dataset.i)] || SC_PANELS[0], () => { remaining -= 1; if (remaining === 0) onAllDone(); }));
 }
 async function openScratchGame(source = 'weekly') {
   if (!state.user) { openAuth('login'); return; }
@@ -4671,9 +4686,9 @@ async function openScratchGame(source = 'weekly') {
   render({ keepScroll: true });
   const reward = result.reward;
   openModal(source === 'wheel' ? 'Raspadinha do Giro' : 'Raspadinha da semana', scratchCardMarkup(reward));
-  const canvas = document.querySelector('#modal .scratch-canvas');
+  const card = document.querySelector('#modal .scratch-card');
   const box = document.querySelector('#modal .scratch-reveal');
-  if (canvas) initScratchCanvas(canvas, () => playWinReveal(box, reward));
+  if (card) initScratchCard(card, () => playWinReveal(box, reward));
   else playWinReveal(box, reward);
 }
 

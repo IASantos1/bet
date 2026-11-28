@@ -6,14 +6,25 @@ import {
 } from './promotions.js';
 
 const DAY = 86_400_000;
-// Scratch prizes in Free Spins (at €0,10 a spin): 5/10/15/20/25 rodadas, the small ones far more likely.
+// Scratch outcomes (match-3 card): win a Free Spins amount (3 equal panels) or lose (panels not all equal).
+// Free Spins at €0,10 a spin: 5/10/15/20/25 rodadas, the small ones far more likely; 25 the rarest.
 const SCRATCH_PRIZES = [
-  { amountCents: 50, weight: 57 },   // 5 rodadas
-  { amountCents: 100, weight: 25 },  // 10 rodadas
-  { amountCents: 150, weight: 15 },  // 15 rodadas
-  { amountCents: 200, weight: 2 },   // 20 rodadas
-  { amountCents: 250, weight: 1 },   // 25 rodadas
+  { amountCents: 50, weight: 45, label: '5' },   // 5 rodadas
+  { amountCents: 100, weight: 22, label: '10' }, // 10 rodadas
+  { amountCents: 150, weight: 10, label: '15' }, // 15 rodadas
+  { amountCents: 200, weight: 2, label: '20' },  // 20 rodadas
+  { amountCents: 250, weight: 1, label: '25' },  // 25 rodadas
+  { amountCents: 0, weight: 20, lose: true },    // sem prémio (3 painéis não iguais)
 ];
+const SCRATCH_LABELS = SCRATCH_PRIZES.filter((p) => !p.lose).map((p) => p.label);
+// Three panel labels: the won label three times on a win; on a loss, never all three the same (a near-miss).
+function scratchPanels(winLabel) {
+  if (winLabel) return [winLabel, winLabel, winLabel];
+  const pick = () => SCRATCH_LABELS[randomInt(SCRATCH_LABELS.length)];
+  let p;
+  do { p = [pick(), pick(), pick()]; } while (p[0] === p[1] && p[1] === p[2]);
+  return p;
+}
 const DEFAULT_REWARDS = {
   wheel: { active: false, prizes: [] },
 };
@@ -246,21 +257,24 @@ function scratchPrize(db, userId, week, depositsCents, kind = 'scratch') {
   const { prize, roll } = roundResult(SCRATCH_PRIZES);
   const now = nowIso();
   const ref = `casino-${kind}:${userId}:${week.key}`;
-  const spins = issueFreeSpins(db, userId, prize.amountCents, ref, `raspadinha semanal ${week.key}`, now);
-  const details = {
-    roll, weights: SCRATCH_PRIZES.map(({ amountCents, weight }) => ({ amountCents, weight })),
-    spinsId: spins.spinsId, spins: spins.spins, spinValueCents: spins.spinValueCents,
-  };
+  const win = !prize.lose;
+  const type = win ? 'free_spins' : 'none';
+  const panels = scratchPanels(win ? prize.label : null); // 3 equal on a win, not all equal on a loss
+  const spins = win ? issueFreeSpins(db, userId, prize.amountCents, ref, `raspadinha semanal ${week.key}`, now) : null;
+  const details = win
+    ? { roll, panels, spinsId: spins.spinsId, spins: spins.spins, spinValueCents: spins.spinValueCents }
+    : { roll, panels, lose: true };
+  const amountCents = win ? prize.amountCents : 0;
   if (existing?.status === 'issued') {
-    db.prepare(`UPDATE casino_weekly_rewards SET deposits_cents = ?, reward_type = 'free_spins',
+    db.prepare(`UPDATE casino_weekly_rewards SET deposits_cents = ?, reward_type = ?,
       reward_cents = ?, weight = ?, roll = ?, status = 'revealed', details_json = ?, created_at = ?
       WHERE id = ? AND status = 'issued'`)
-      .run(depositsCents, prize.amountCents, prize.weight, roll, JSON.stringify(details), now, existing.id);
+      .run(depositsCents, type, amountCents, prize.weight, roll, JSON.stringify(details), now, existing.id);
     return exposeReward(rewardRow(db, userId, kind, week.key));
   }
-  const saved = saveReward(db, { userId, kind, weekKey: week.key, depositsCents, type: 'free_spins',
-    amountCents: prize.amountCents, weight: prize.weight, roll, details });
-  log(db, userId, kind === 'scratch' ? 'casinoScratch' : 'casinoWheelScratch', ref, 'granted', `€${(prize.amountCents / 100).toFixed(2)} em Free Spins; peso ${prize.weight}/100; sorteio ${roll}`);
+  const saved = saveReward(db, { userId, kind, weekKey: week.key, depositsCents, type, amountCents, weight: prize.weight, roll, details });
+  log(db, userId, kind === 'scratch' ? 'casinoScratch' : 'casinoWheelScratch', ref, win ? 'granted' : 'lost',
+    win ? `${spins.spins} Free Spins; peso ${prize.weight}/100; sorteio ${roll}` : `sem prémio; peso ${prize.weight}/100; sorteio ${roll}`);
   return exposeReward(saved);
 }
 

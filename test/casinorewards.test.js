@@ -27,14 +27,23 @@ test('casino rewards require weekly deposits, grant the scratch value as free sp
     assert.throws(() => tx(db, () => scratchWeekly(db, id)), /Deposite pelo menos €10/);
     deposit(db, id, 10);
     const result = tx(db, () => scratchWeekly(db, id));
-    assert.equal(result.type, 'free_spins');
-    assert.ok([50, 100, 150, 200, 250].includes(result.amountCents)); // 5/10/15/20/25 rodadas
-    assert.ok([5, 10, 15, 20, 25].includes(result.details.spins));
+    assert.ok(['free_spins', 'none'].includes(result.type));
+    const p = result.details.panels;
+    assert.ok(Array.isArray(p) && p.length === 3); // three match-3 panels
     const row = db.prepare("SELECT * FROM casino_weekly_rewards WHERE user_id = ? AND kind = 'scratch'").get(id);
     assert.equal(row.status, 'revealed');
-    assert.ok([57, 25, 15, 2, 1].includes(row.weight));
+    assert.ok([45, 22, 10, 2, 1, 20].includes(row.weight));
     assert.ok(row.roll >= 0 && row.roll < 100);
-    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM casino_spins WHERE user_id = ?").get(id).n, 1);
+    if (result.type === 'free_spins') {
+      assert.ok([50, 100, 150, 200, 250].includes(result.amountCents)); // 5/10/15/20/25 rodadas
+      assert.ok([5, 10, 15, 20, 25].includes(result.details.spins));
+      assert.ok(p[0] === p[1] && p[1] === p[2]); // a win is three equal panels
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM casino_spins WHERE user_id = ?").get(id).n, 1);
+    } else {
+      assert.equal(result.amountCents, 0);
+      assert.ok(!(p[0] === p[1] && p[1] === p[2])); // a loss is never three equal
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM casino_spins WHERE user_id = ?").get(id).n, 0);
+    }
     assert.equal(casinoRewardSummary(db, id).scratch.used, true);
     assert.equal(tx(db, () => scratchWeekly(db, id)).id, result.id);
   } finally {
@@ -228,4 +237,21 @@ test('wheel "none" segment: the player can land on it and win nothing (no grant)
   } finally {
     db.close();
   }
+});
+
+test('scratch match-3: over many draws both win (3 equal) and loss (not 3 equal) happen, panels always valid', () => {
+  let wins = 0, losses = 0;
+  for (let k = 0; k < 80; k++) {
+    const { db, id } = setup();
+    try {
+      deposit(db, id, 10);
+      const r = tx(db, () => scratchWeekly(db, id));
+      const p = r.details.panels;
+      assert.equal(p.length, 3);
+      const allEqual = p[0] === p[1] && p[1] === p[2];
+      if (r.type === 'free_spins') { wins++; assert.ok(allEqual); } else { losses++; assert.ok(!allEqual); }
+    } finally { db.close(); }
+  }
+  assert.ok(wins > 0, 'expected some wins');
+  assert.ok(losses > 0, 'expected some losses');
 });
