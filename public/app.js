@@ -4620,42 +4620,40 @@ function playWinReveal(box, reward, { scratchFollow = false } = {}) {
 function scratchCardMarkup(reward) {
   const cells = (reward.details?.panels || []).slice(0, 9);
   while (cells.length < 9) cells.push('5');
-  const grid = cells.map((v, i) => `<div class="sc-cell"><span class="sc-val">${esc(String(v))}</span><canvas class="sc-canvas" data-i="${i}" aria-label="Quadrado ${i + 1}"></canvas></div>`).join('');
+  const grid = cells.map((v) => `<div class="sc-cell"><span class="sc-val">${esc(String(v))}</span></div>`).join('');
   return `<div class="scratch-wrap">
-      <div class="scratch-card"><div class="sc-grid">${grid}</div></div>
-      <p class="scratch-hint">Raspa os 9 quadrados — se um valor sair 3 vezes, ganhas!</p>
+      <div class="scratch-card"><div class="sc-grid">${grid}<canvas class="sc-cover" aria-label="Raspadinha"></canvas></div></div>
+      <p class="scratch-hint">Passa o dedo por cima para raspar — 3 valores iguais e ganhas!</p>
       <div class="scratch-reveal"></div>
     </div>`;
 }
-function initScratchCell(canvas, onCleared) {
-  const cell = canvas.parentElement;
+// One cover over the whole grid, so a single swipe scratches across every square.
+function initScratchCard(card, onAllDone) {
+  const canvas = card.querySelector('.sc-cover');
+  const area = canvas && canvas.parentElement;
+  if (!canvas || !area) { onAllDone(); return; }
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const w = canvas.width = Math.max(1, Math.round(cell.offsetWidth * dpr));
-  const h = canvas.height = Math.max(1, Math.round(cell.offsetHeight * dpr));
+  const w = canvas.width = Math.max(1, Math.round(area.offsetWidth * dpr));
+  const h = canvas.height = Math.max(1, Math.round(area.offsetHeight * dpr));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const g = ctx.createLinearGradient(0, 0, w, h); // silver cover
-  g.addColorStop(0, '#c7cedb'); g.addColorStop(0.5, '#9aa2b1'); g.addColorStop(1, '#bcc4d1');
+  const g = ctx.createLinearGradient(0, 0, w, h); // one continuous silver scratch surface
+  g.addColorStop(0, '#cdd4e0'); g.addColorStop(0.5, '#9aa2b1'); g.addColorStop(1, '#c0c8d5');
   ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
   ctx.globalCompositeOperation = 'destination-out';
-  const r = Math.round(13 * dpr);
-  let drawing = false, done = false, last = 0;
+  const r = Math.round(18 * dpr);
+  let drawing = false, done = false, last = 0, px = 0, py = 0;
   const at = (e) => { const b = canvas.getBoundingClientRect(); return [(e.clientX - b.left) * (w / b.width), (e.clientY - b.top) * (h / b.height)]; };
-  const rub = (x, y) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
-  const cleared = () => { const d = ctx.getImageData(0, 0, w, h).data; let gone = 0, n = 0; for (let i = 3; i < d.length; i += 80) { n++; if (d[i] === 0) gone++; } return n ? gone / n : 0; };
-  const finish = () => { done = true; canvas.classList.add('cleared'); setTimeout(() => { canvas.remove(); onCleared(); }, 240); };
-  const down = (e) => { if (done) return; drawing = true; const [x, y] = at(e); rub(x, y); try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ } e.preventDefault(); };
-  const move = (e) => { if (!drawing || done) return; const [x, y] = at(e); rub(x, y); if (performance.now() - last > 90) { last = performance.now(); if (cleared() > 0.55) finish(); } e.preventDefault(); };
+  const dot = (x, y) => { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
+  const line = (x, y) => { ctx.lineWidth = r * 2; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(x, y); ctx.stroke(); dot(x, y); px = x; py = y; };
+  const cleared = () => { const d = ctx.getImageData(0, 0, w, h).data; let gone = 0, n = 0; for (let i = 3; i < d.length; i += 160) { n++; if (d[i] === 0) gone++; } return n ? gone / n : 0; };
+  const finish = () => { done = true; canvas.classList.add('cleared'); setTimeout(() => { canvas.remove(); onAllDone(); }, 300); };
+  const down = (e) => { if (done) return; drawing = true; [px, py] = at(e); dot(px, py); try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ } e.preventDefault(); };
+  const move = (e) => { if (!drawing || done) return; const [x, y] = at(e); line(x, y); if (performance.now() - last > 120) { last = performance.now(); if (cleared() > 0.55) finish(); } e.preventDefault(); };
   const up = () => { if (!drawing || done) return; drawing = false; if (cleared() > 0.5) finish(); };
   canvas.addEventListener('pointerdown', down);
   canvas.addEventListener('pointermove', move);
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', up);
-}
-function initScratchCard(card, onAllDone) {
-  const canvases = Array.from(card.querySelectorAll('.sc-canvas'));
-  if (!canvases.length) { onAllDone(); return; }
-  let remaining = canvases.length;
-  canvases.forEach((c) => initScratchCell(c, () => { remaining -= 1; if (remaining === 0) onAllDone(); }));
 }
 async function openScratchGame(source = 'weekly') {
   if (!state.user) { openAuth('login'); return; }

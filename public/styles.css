@@ -2759,16 +2759,17 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
 .casino-provider-tile .casino-provider-mark { width: 58px; height: 34px; }
 .casino-provider-tile > span:last-child { max-width: 100%; overflow: hidden; font-size: 10px; font-weight: 800; text-overflow: ellipsis; white-space: nowrap; }
 /* ---- Weekly rewards: scratch card, round lucky wheel and the won-value reveal ---- */
-.scratch-wrap { display: grid; gap: 12px; justify-items: center; }
-.scratch-card { position: relative; width: min(92vw, 380px); aspect-ratio: 900 / 544; border-radius: 14px; overflow: hidden; box-shadow: 0 10px 28px #0006; background: #0e3d1e url(/scratch-boasorte.webp) center/cover no-repeat; }
+.scratch-wrap { display: grid; gap: 12px; justify-items: center; width: 100%; }
+.scratch-card { position: relative; width: 100%; max-width: 340px; aspect-ratio: 900 / 544; border-radius: 14px; overflow: hidden; box-shadow: 0 10px 28px #0006; background: #0e3d1e url(/scratch-boasorte.webp) center/cover no-repeat; }
 /* The 3×3 match-3 grid sits over the central panel area of the Boa Sorte art. */
-.sc-grid { position: absolute; left: 7%; right: 7%; top: 21%; bottom: 9%; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 3%; padding: 3%; background: rgba(8, 36, 19, .9); border: 2px solid #e9c55f; border-radius: 12px; box-shadow: inset 0 0 0 1px #0005; }
+.sc-grid { position: absolute; left: 7%; right: 7%; top: 21%; bottom: 9%; display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); gap: 3%; padding: 3%; background: rgba(8, 36, 19, .9); border: 2px solid #e9c55f; border-radius: 12px; box-shadow: inset 0 0 0 1px #0005; overflow: hidden; }
 .sc-cell { position: relative; border-radius: 7px; overflow: hidden; background: radial-gradient(circle at 50% 38%, #fff7df, #eed184); }
 .sc-val { position: absolute; inset: 0; display: grid; place-items: center; color: #156b2e; font-size: clamp(14px, 5.2vw, 26px); font-weight: 900; }
 .sc-cell.match { box-shadow: 0 0 0 2px #1a8f3c, 0 0 10px #2fcf63; animation: sc-pop .4s ease; }
-.sc-canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; transition: opacity .22s ease; }
-.sc-canvas.cleared { opacity: 0; pointer-events: none; }
-.scratch-hint { margin: 0; font-size: 12.5px; font-weight: 700; color: var(--text-3); text-align: center; }
+/* A single cover over the whole grid: scratch across all squares with one finger. */
+.sc-cover { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: none; transition: opacity .3s ease; }
+.sc-cover.cleared { opacity: 0; pointer-events: none; }
+.scratch-hint { margin: 0; font-size: 12.5px; font-weight: 700; color: var(--text-3); text-align: center; max-width: 320px; }
 .scratch-reveal { min-height: 44px; width: 100%; text-align: center; }
 @keyframes sc-pop { 0% { transform: scale(.9); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
 
