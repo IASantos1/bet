@@ -908,6 +908,7 @@ function homePage() {
   const live = livePool.filter((e) => e.id !== spotlight?.id);
   const upcoming = upcomingPool.filter((e) => e.id !== spotlight?.id);
   if (!state.featured || Date.now() - state.featured.at > 60_000) loadFeatured();
+  if (state.user) ensureCasinoRewards();
   const hero = state.user ? '' : `<section class="hero${spotlight ? ' hero-has-feature' : ''}">
       <div class="hero-copy"><div class="eyebrow">A NOVA EXPERIÊNCIA DE APOSTAS</div><h1>Mais mercados.<br>Mais emoção.</h1><p>Uma plataforma clássica, rápida e simples para acompanhar desporto, apostas ao vivo e casino num único lugar.</p>
         <div class="hero-actions"><button class="primary-btn" data-action="register">Criar conta</button><a class="outline-btn" href="#/desporto">Explorar desporto</a></div>
@@ -917,7 +918,7 @@ function homePage() {
   const upcomingSection = upcoming.length || (!spotlight && !upcomingPool.length)
     ? `<section class="section"><div class="section-head"><h2>Eventos em destaque</h2><a href="#/desporto">Todos os eventos ›</a></div>${upcoming.length ? carousel('carPre', upcoming.map(matchCard)) : emptyEvents()}</section>`
     : '';
-  return `${casinoBubbles()}${leagueRow()}${state.user ? memberSpotlight : hero}
+  return `${casinoBubbles()}${promoBanners()}${leagueRow()}${state.user ? memberSpotlight : hero}
     ${live.length ? `<section class="section"><div class="section-head"><h2><span class="live-dot"></span>Ao Vivo agora</h2><a href="#/ao-vivo">Ver todos ›</a></div>${carousel('carLive', live.map(liveCard))}</section>` : ''}
     ${builderSection()}
     ${upcomingSection}
@@ -1506,6 +1507,17 @@ function casinoProviderMark(provider, className = 'casino-provider-mark') {
     ? '<img class=' + q + className + q + ' src=' + q + esc(provider.logo) + q + ' alt=' + q + q + ' loading=' + q + 'lazy' + q + ' decoding=' + q + 'async' + q + '>'
     : '<span class=' + q + className + ' casino-provider-fallback' + q + ' aria-hidden=' + q + 'true' + q + '>&#127922;</span>';
 }
+// A width step class for a progress bar (0–100% in tens) — avoids inline styles (CSP).
+const pwClass = (pct) => `pw-${Math.min(100, Math.max(0, Math.round((Number(pct) || 0) / 10) * 10))}`;
+function promoCard({ type, icon, eyebrow, title, copy, cta, action, disabled, pct = null, ready = false }) {
+  const bar = pct === null ? '' : `<div class="pb-progress"><i class="${pwClass(pct)}"></i></div>`;
+  return `<article class="promo-banner pb-${type}${ready ? ' pb-ready' : ''}">
+      <span class="pb-shine" aria-hidden="true"></span>
+      <div class="pb-icon" aria-hidden="true">${icon}</div>
+      <div class="pb-body"><small class="pb-eyebrow">${eyebrow}</small><strong class="pb-title">${esc(title)}</strong><p class="pb-copy">${copy}</p>${bar}</div>
+      <button class="pb-cta" data-action="${action}"${disabled ? ' disabled' : ''}>${esc(cta)}</button>
+    </article>`;
+}
 function casinoPromoCards() {
   const r = state.casinoRewards || {};
   const firstChecked = !state.user || !!r.firstDeposit;
@@ -1516,23 +1528,32 @@ function casinoPromoCards() {
     ? 'Bónus indisponível: o primeiro depósito já foi realizado.'
     : firstUnavailable ? `Oferta temporariamente indisponível: ${esc(r.firstDeposit.reason || 'elegibilidade não confirmada')}.`
     : r.firstDeposit?.signupAccepted ? 'Oferta selecionada no registo. Deposite €20 para receber 100 Free Spins.'
-      : 'Segunda oportunidade: deposite €20 e receba 100 Free Spins no primeiro depósito.';
+      : 'Deposite €20 e receba <b>100 Free Spins</b> no primeiro depósito.';
   const deposited = Number(r.weeklyDepositCents || 0) / 100;
   const scratch = r.scratch || {};
   const scratchCopy = !state.user ? 'Inicie sessão para ver o seu progresso semanal.'
     : scratch.used ? 'Já utilizou a raspadinha desta semana.'
-      : scratch.eligible ? 'O seu depósito semanal desbloqueou uma raspadinha.'
+      : scratch.eligible ? '<b>Desbloqueada!</b> Raspe e ganhe rodadas grátis.'
         : deposited >= 10 && scratch.reason ? `Disponível após resolver: ${esc(scratch.reason)}.`
-        : `Deposite mais ${money(Math.max(0, 10 - deposited))} nesta semana para desbloquear.`;
+        : `Deposite mais <b>${money(Math.max(0, 10 - deposited))}</b> esta semana para desbloquear.`;
   const wheel = r.wheel || {};
   const wheelCopy = !state.user ? 'Inicie sessão para ver o seu progresso semanal.'
-    : wheel.configured ? wheel.used ? 'Já utilizou o giro desta semana.' : wheel.eligible ? 'O giro desta semana está desbloqueado.'
+    : wheel.configured ? wheel.used ? 'Já utilizou o giro desta semana.' : wheel.eligible ? '<b>Pronto!</b> Rode a roleta e ganhe rodadas.'
       : deposited >= 15 && wheel.reason ? `Disponível após resolver: ${esc(wheel.reason)}.`
-        : `Deposite mais ${money(Math.max(0, 15 - deposited))} nesta semana.`
+        : `Deposite mais <b>${money(Math.max(0, 15 - deposited))}</b> esta semana.`
       : `Depósitos esta semana: ${money(deposited)}. Prémios em configuração.`;
-  return `<article class="casino-promo-card first-deposit"><div class="casino-promo-icon" aria-hidden="true">🎁</div><div class="casino-promo-copy"><small>BOAS-VINDAS</small><strong>Primeiro depósito</strong><p>${firstCopy}</p></div><button data-action="casino-first-deposit" ${!firstChecked || firstDone || firstUnavailable ? 'disabled' : ''}>${firstLabel}</button></article>
-    <article class="casino-promo-card weekly-scratch"><div class="casino-promo-icon" aria-hidden="true">✦</div><div class="casino-promo-copy"><small>BÓNUS SEMANAL · ${money(deposited)} / €10</small><strong>Raspadinha da semana</strong><p>${scratchCopy}</p></div><button data-action="casino-weekly-scratch" ${!scratch.eligible ? 'disabled' : ''}>${scratch.used ? 'Já utilizada' : 'Raspar'}</button></article>
-    <article class="casino-promo-card lucky-wheel"><div class="casino-promo-icon" aria-hidden="true">◉</div><div class="casino-promo-copy"><small>GIRO DA SORTE · ${money(deposited)} / €15</small><strong>Giro da sorte</strong><p>${wheelCopy}</p></div><button data-action="casino-weekly-wheel" ${!wheel.eligible ? 'disabled' : ''}>${wheel.used ? 'Já utilizado' : wheel.configured ? 'Girar' : 'Em breve'}</button></article>`;
+  return promoCard({ type: 'first', icon: '🎁', eyebrow: 'BOAS-VINDAS · €20 → 100 FS', title: 'Primeiro depósito', copy: firstCopy,
+      cta: firstLabel, action: 'casino-first-deposit', disabled: !firstChecked || firstDone || firstUnavailable, ready: !firstDone && !firstUnavailable && !!state.user })
+    + promoCard({ type: 'scratch', icon: '🎟️', eyebrow: `RASPADINHA · ${money(deposited)} / €10`, title: 'Raspadinha da semana', copy: scratchCopy,
+      cta: scratch.used ? 'Já utilizada' : 'Raspar', action: 'casino-weekly-scratch', disabled: !scratch.eligible, pct: deposited / 10 * 100, ready: !!scratch.eligible })
+    + promoCard({ type: 'wheel', icon: '🎡', eyebrow: `GIRO DA SORTE · ${money(deposited)} / €15`, title: 'Giro da sorte', copy: wheelCopy,
+      cta: wheel.used ? 'Já utilizado' : wheel.configured ? 'Girar' : 'Em breve', action: 'casino-weekly-wheel', disabled: !wheel.eligible, pct: deposited / 15 * 100, ready: !!wheel.eligible });
+}
+// The promotions banners as a home-page section (shown below the casino games row).
+function promoBanners() {
+  if (state.casino?.enabled === false) return '';
+  return `<section class="section promo-sec"><div class="section-head"><h2>Promoções do casino</h2><a href="#/casino">Ir ao casino ›</a></div>
+      <div class="promo-rail">${casinoPromoCards()}</div></section>`;
 }
 function casinoBrowseTools(f) {
   const providers = (state.casino.providers || []).filter((p) => !p.maintenance);
@@ -1561,7 +1582,8 @@ async function ensureCasinoRewards(force = false) {
     state.casinoRewards = rewards;
     state.casinoRewardsUserId = userId;
     state.casinoRewardsAt = Date.now();
-    if (currentRoute().page === 'casino' && currentRoute().sub !== 'jogo') render({ keepScroll: true });
+    const route = currentRoute();
+    if (route.page === 'home' || (route.page === 'casino' && route.sub !== 'jogo')) render({ keepScroll: true });
   } catch { /* reward cards keep their safe, locked state until the summary is available */ }
   finally { state.casinoRewardsLoading = false; }
 }
