@@ -2672,6 +2672,34 @@ export function createApp(db, {
 
   const admin = express.Router();
   admin.use(requireAdmin);
+  // Audit log: every mutating admin action (who, what, when), for internal control.
+  db.exec(`CREATE TABLE IF NOT EXISTS admin_audit (
+    id INTEGER PRIMARY KEY, admin_id INTEGER, admin_email TEXT, method TEXT, path TEXT, detail TEXT, ip TEXT, created_at TEXT NOT NULL)`);
+  const REDACT = /pass|secret|token|code|data|file|image|iban|refresh/i; // never store these values
+  const auditDetail = (body) => {
+    if (!body || typeof body !== 'object') return '';
+    const out = {};
+    for (const [k, v] of Object.entries(body)) {
+      if (REDACT.test(k)) out[k] = '···';
+      else if (v && typeof v === 'object') out[k] = Array.isArray(v) ? `[${v.length}]` : '{…}';
+      else out[k] = String(v).slice(0, 80);
+    }
+    return JSON.stringify(out).slice(0, 400);
+  };
+  admin.use((req, _res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !/\/2fa(\/|$)/.test(req.path)) {
+      try {
+        db.prepare('INSERT INTO admin_audit (admin_id, admin_email, method, path, detail, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(req.user.id, req.user.email, req.method, req.path, auditDetail(req.body), req.ip || null, nowIso());
+      } catch (err) { console.warn(`[audit] ${err.message}`); }
+    }
+    next();
+  });
+  // The audit trail for the panel (most recent first).
+  admin.get('/audit', (req, res) => {
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
+    res.json({ entries: db.prepare('SELECT id, admin_email AS admin, method, path, detail, ip, created_at AS at FROM admin_audit ORDER BY id DESC LIMIT ?').all(limit) });
+  });
 
   admin.get('/stats', (_req, res) => {
     const one = (sql, ...p) => db.prepare(sql).get(...p);

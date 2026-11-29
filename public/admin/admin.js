@@ -81,6 +81,8 @@ const TABS = [
   { id: 'colecoes', label: 'Coleções do casino', icon: 'casino', section: 'Casino' },
   { id: 'destaques', label: 'Destaques do casino', icon: 'megaphone', section: 'Casino' },
 
+  { id: 'auditoria', label: 'Auditoria', icon: 'shield', section: 'Jogadores' },
+
   // Live data providers and engines.
   { id: 'feed', label: 'Dados ao vivo', icon: 'radio', section: 'Integrações' },
   { id: 'sportscore', label: 'SportScore', icon: 'radio', section: 'Integrações' },
@@ -767,6 +769,16 @@ function kycPendingPanel(list = []) {
     </tbody></table></div></div>`;
 }
 
+// Audit trail: every mutating admin action (who, what, when), sensitive values redacted.
+function adminAudit(d) {
+  const rows = d.entries || [];
+  return `<div class="panel"><div class="section-head"><h3>Registo de auditoria</h3><span class="pill">${rows.length}</span></div>
+    <p class="muted">Ações do painel que alteram dados (créditos, banimentos, liquidações, configurações, levantamentos…), com autor, data, detalhe e IP. Valores sensíveis são ocultados.</p>
+    ${rows.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Admin</th><th>Ação</th><th>Detalhe</th><th>IP</th></tr></thead><tbody>
+      ${rows.map((e) => `<tr><td>${esc(fmtDateTime(e.at))}</td><td>${esc(e.admin || '—')}</td><td><code>${esc(e.method)} ${esc(e.path)}</code></td><td><small class="muted">${esc(e.detail || '')}</small></td><td><small class="muted">${esc(e.ip || '')}</small></td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="panel empty">Sem registos ainda.</div>'}</div>`;
+}
+
 // Bot/scanner sign-ups with no activity (reserved email domain or name "Test User") — safe to remove.
 function junkPanel(list = []) {
   if (!list.length) return '';
@@ -1131,6 +1143,7 @@ async function loadTab() {
     }
     else if (tab === 'risco') main.innerHTML = adminRisk(await api('/api/admin/risk'));
     else if (tab === 'telegram') main.innerHTML = adminTelegram(await api('/api/admin/telegram'));
+    else if (tab === 'auditoria') main.innerHTML = adminAudit(await api('/api/admin/audit'));
     else if (tab === 'campanhas') { main.innerHTML = adminCampaigns(await api('/api/admin/campaigns')); campaignCount(); }
     else if (tab === 'afiliados') {
       const [a, c, l, h] = await Promise.all([api(`/api/admin/affiliates?q=${encodeURIComponent(state.affQ || '')}`), api('/api/admin/affiliates/commissions'), api('/api/admin/affiliates/audit'), api('/api/admin/affiliates/revshare/history')]);
