@@ -1196,9 +1196,13 @@ async function renderTwoFaGate() {
   if (t.on) { state.totpSetup = null; loadTab(); return; } // just enabled → back to the panel
   const setup = state.totpSetup;
   const body = setup
-    ? `<p class="muted">1. Instale uma app de autenticação (Google Authenticator, Authy…). 2. Adicione uma conta manual e introduza esta chave. 3. Escreva o código de 6 dígitos.</p>
-       <p class="totp-secret">${esc(setup.secret.replace(/(.{4})/g, '$1 ').trim())}</p>
-       <div class="form-actions"><input id="totpCode" inputmode="numeric" maxlength="6" placeholder="000000" class="adm-inline-input"><button class="primary-btn" data-action="totp-enable">Ativar e entrar</button></div>`
+    ? `<p class="muted">1. Instale uma app de autenticação (Google Authenticator, Authy, Microsoft Authenticator…).</p>
+       <p class="muted">2. <b>No telemóvel</b>, toque no botão abaixo para adicionar automaticamente — ou adicione uma conta manual com esta chave (sem espaços):</p>
+       <p class="totp-secret">${esc(setup.secret)}</p>
+       <p><a class="ghost-btn btn-sm" href="${esc(setup.url)}">📲 Abrir na app de autenticação</a></p>
+       <p class="muted">3. Escreva o código de 6 dígitos que a app mostra:</p>
+       <div class="form-actions"><input id="totpCode" inputmode="numeric" maxlength="6" placeholder="000000" class="adm-inline-input"><button class="primary-btn" data-action="totp-enable">Ativar e entrar</button></div>
+       <p class="muted totp-tip">⏱️ Se der "código incorreto", confirme que a <b>hora do telemóvel está automática</b> (definições → data e hora → automático). O código muda a cada 30 segundos — use o mais recente.</p>`
     : `<p class="muted">Por segurança, o painel exige verificação em dois passos (2FA). Ative-a para continuar.</p>
        <div class="form-actions"><button class="primary-btn" data-action="totp-setup">Ativar verificação em dois passos</button></div>`;
   $('#adminMain') ? ($('#adminMain').innerHTML = `<div class="panel twofa-gate"><h2>Verificação em dois passos obrigatória</h2>${body}</div>`)

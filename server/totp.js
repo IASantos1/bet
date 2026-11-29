@@ -44,14 +44,15 @@ export function codeAt(secret, step) {
   return String(n % 1_000_000).padStart(6, '0');
 }
 
-/** Whether `code` is right now (one 30 s step either side). */
+/** Whether `code` is right now (±2 steps ≈ ±60 s, to tolerate a phone/server clock slightly off). */
 export function verifyCode(secret, code, now = Date.now()) {
   const c = String(code || '').replace(/\s+/g, '');
   if (!secret || !/^\d{6}$/.test(c)) return false;
   const step = Math.floor(now / 30_000);
-  return [-1, 0, 1].some((d) => {
+  const got = Buffer.from(c);
+  return [-2, -1, 0, 1, 2].some((d) => {
     const want = Buffer.from(codeAt(secret, step + d));
-    return timingSafeEqual(want, Buffer.from(c));
+    return want.length === got.length && timingSafeEqual(want, got);
   });
 }
 
