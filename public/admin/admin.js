@@ -166,6 +166,29 @@ async function pollAlerts() {
   a.ready = true;
   renderAlerts();
 }
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const urlB64 = (b64) => { const raw = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(raw, (c) => c.charCodeAt(0)); };
+// Subscribe THIS device to push, so the admin gets the alerts on the phone with the panel closed (same
+// mechanism as the player site: the root service worker shows them).
+async function adminPushSubscribe(btn) {
+  if (!pushSupported()) { toast('Não suportado', 'Este navegador não suporta notificações push. No iPhone, instale o site no ecrã inicial primeiro.', 'error'); return; }
+  if (btn) btn.disabled = true;
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Permissão negada', 'Autorize as notificações nas definições do navegador.', 'error'); return; }
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    const { key } = await api('/api/push/key');
+    if (!key) { toast('Indisponível', 'As notificações não estão configuradas no servidor (VAPID).', 'error'); return; }
+    let sub = await reg.pushManager.getSubscription();
+    const same = sub?.options?.applicationServerKey && btoa(String.fromCharCode(...new Uint8Array(sub.options.applicationServerKey))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') === key;
+    if (sub && !same) { await sub.unsubscribe().catch(() => {}); sub = null; }
+    sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64(key) });
+    await api('/api/me/push', { method: 'POST', body: { subscription: sub.toJSON() } });
+    toast('✅ Notificações ativadas', 'Vais receber os alertas neste telemóvel.');
+  } catch (err) { toast('Erro', err.message || 'Não foi possível ativar.', 'error'); }
+  finally { if (btn) btn.disabled = false; }
+}
 function renderAlerts() {
   const badge = document.getElementById('admBellBadge');
   if (badge) { badge.textContent = String(state.alerts.unread); badge.classList.toggle('hidden', state.alerts.unread === 0); }
@@ -893,7 +916,7 @@ function shell() {
         <div class="adm-bell-wrap">
           <button class="ghost-btn btn-sm adm-bell" data-action="alerts-toggle" aria-label="Alertas" title="Alertas">🔔<span class="adm-bell-badge hidden" id="admBellBadge">0</span></button>
           <div class="adm-alerts hidden" id="admAlerts">
-            <div class="adm-alerts-head"><strong>Alertas</strong><button class="ghost-btn btn-sm" data-action="alerts-read">Marcar lidos</button></div>
+            <div class="adm-alerts-head"><strong>Alertas</strong><span class="adm-alerts-btns"><button class="ghost-btn btn-sm" data-action="alerts-push" title="Receber no telemóvel">📲 Telemóvel</button><button class="ghost-btn btn-sm" data-action="alerts-read">Marcar lidos</button></span></div>
             <div class="adm-alerts-list" id="admAlertsList"><p class="adm-alerts-empty">Sem alertas recentes.</p></div>
           </div>
         </div>
@@ -2673,6 +2696,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (action === 'alerts-read') { state.alerts.unread = 0; document.getElementById('admAlerts')?.classList.add('hidden'); renderAlerts(); return; }
+  if (action === 'alerts-push') { await adminPushSubscribe(actionEl); return; }
   if (action === 'user-detail') { state.userDetail = Number(actionEl.dataset.id); loadTab(); return; }
   if (action === 'user-back') { state.userDetail = null; loadTab(); return; }
   if (action.startsWith('skin-')) { skinAction(action, actionEl); return; }

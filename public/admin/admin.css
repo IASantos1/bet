@@ -974,3 +974,4 @@
 .adm-alert-item em { display: block; color: #7b808b; font-size: 10.5px; font-style: normal; margin-top: 3px; }
 .adm-alert-winhouse .adm-alert-ic { filter: drop-shadow(0 0 4px #e0533f); }
 .adm-alerts-empty { padding: 16px; color: #8b909b; font-size: 12.5px; text-align: center; }
+.adm-alerts-btns { display: flex; gap: 6px; flex-wrap: wrap; }
