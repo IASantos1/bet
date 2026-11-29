@@ -2752,7 +2752,16 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
 .promo-rail { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 .promo-banner { position: relative; isolation: isolate; display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 8px; min-height: 118px; padding: 15px 16px; border-radius: 16px; overflow: hidden; color: #fff; box-shadow: 0 10px 26px rgba(0, 0, 0, .28); }
 .promo-banner::before { position: absolute; inset: 0; z-index: -1; content: ''; opacity: .22; background: radial-gradient(130px 130px at 82% -10%, #fff, transparent 70%); pointer-events: none; }
-.promo-banner.pb-first { background: linear-gradient(125deg, #6a2cc4, #b4229b 52%, #f0a63c); }
+.promo-banner.pb-first {
+  background:
+    radial-gradient(circle at 85% 26%, #fff0b0 0 8px, #e7b84a 8px 12px, #9c7320 12px 13px, transparent 14px),
+    radial-gradient(circle at 73% 66%, #fff0b0 0 6px, #e7b84a 6px 9px, #9c7320 9px 10px, transparent 11px),
+    radial-gradient(circle at 94% 60%, #fff0b0 0 5px, #e7b84a 5px 8px, transparent 9px),
+    radial-gradient(circle at 79% 16%, #fff0b0 0 4px, #e7b84a 4px 6px, transparent 7px),
+    radial-gradient(circle at 90% 88%, #fff0b0 0 5px, #e7b84a 5px 8px, transparent 9px),
+    radial-gradient(140px 120px at 86% -10%, rgba(255, 255, 255, .28), transparent 70%),
+    linear-gradient(125deg, #5a1e9e 0%, #8c1f8f 42%, #b4229b 60%, #e0a23a 100%);
+}
 .promo-banner.pb-scratch { background: linear-gradient(90deg, rgba(18, 36, 16, .94) 0%, rgba(18, 36, 16, .72) 34%, rgba(18, 36, 16, .3) 70%, rgba(18, 36, 16, .12) 100%), url(/promo-semanal.webp) right center / cover no-repeat; }
 .promo-banner.pb-scratch .pb-icon { background: rgba(0, 0, 0, .3); }
 .promo-banner.pb-wheel { background: linear-gradient(90deg, rgba(24, 9, 46, .94) 0%, rgba(24, 9, 46, .72) 34%, rgba(24, 9, 46, .3) 70%, rgba(24, 9, 46, .12) 100%), url(/promo-giro.webp) right center / cover no-repeat; }
