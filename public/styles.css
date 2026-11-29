@@ -2753,7 +2753,8 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
 .promo-banner { position: relative; isolation: isolate; display: grid; grid-template-columns: 54px minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 8px; min-height: 118px; padding: 15px 16px; border-radius: 16px; overflow: hidden; color: #fff; box-shadow: 0 10px 26px rgba(0, 0, 0, .28); }
 .promo-banner::before { position: absolute; inset: 0; z-index: -1; content: ''; opacity: .22; background: radial-gradient(130px 130px at 82% -10%, #fff, transparent 70%); pointer-events: none; }
 .promo-banner.pb-first { background: linear-gradient(125deg, #6a2cc4, #b4229b 52%, #f0a63c); }
-.promo-banner.pb-scratch { background: linear-gradient(125deg, #138a3a, #0d5e2a 58%, #c9a53a); }
+.promo-banner.pb-scratch { background: linear-gradient(90deg, rgba(18, 36, 16, .94) 0%, rgba(18, 36, 16, .72) 34%, rgba(18, 36, 16, .3) 70%, rgba(18, 36, 16, .12) 100%), url(/promo-raspadinha.webp) right center / cover no-repeat; }
+.promo-banner.pb-scratch .pb-icon { background: rgba(0, 0, 0, .3); }
 .promo-banner.pb-wheel { background: linear-gradient(90deg, rgba(24, 9, 46, .94) 0%, rgba(24, 9, 46, .72) 34%, rgba(24, 9, 46, .3) 70%, rgba(24, 9, 46, .12) 100%), url(/promo-giro.webp) right center / cover no-repeat; }
 .promo-banner.pb-wheel .pb-icon { background: rgba(0, 0, 0, .3); }
 .pb-shine { position: absolute; inset: 0; z-index: 2; pointer-events: none; background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, .45) 50%, transparent 62%); transform: translateX(-120%); animation: pb-shine 4.6s ease-in-out 1.2s infinite; }
