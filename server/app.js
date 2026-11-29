@@ -134,6 +134,55 @@ export function purgeJunkAccounts(db) {
   return { deleted: ids.length };
 }
 
+// Admin push alerts: one pass over new registrations, deposits, withdrawal requests and WinHouse outages,
+// pushing each (once) to every administrator's phone. A marker per kind is kept in settings; on the first
+// run it is seeded to the current maximum so past rows are never announced. Returns a count per kind.
+const alertEur = (c) => `€${((Number(c) || 0) / 100).toFixed(2).replace('.', ',')}`;
+export async function adminAlertTick(db, { push, winhouse = null } = {}) {
+  const out = { reg: 0, dep: 0, wd: 0, whDown: 0, whUp: 0 };
+  if (!push) return out;
+  const admins = db.prepare("SELECT id FROM users WHERE role = 'admin'").all().map((a) => a.id);
+  if (!admins.length) return out;
+  const toAdmins = async (msg) => { for (const id of admins) { try { await push.sendTo(id, msg); } catch { /* a phone may be gone */ } } };
+  // Returns the stored marker, or null on the first run after seeding it to the current max.
+  const marker = (key, maxSql) => {
+    const cur = getSetting(db, key, null);
+    if (cur == null) { setSetting(db, key, db.prepare(maxSql).get().m || 0); return null; }
+    return Number(cur);
+  };
+  const uLast = marker('admin.alert.userId', "SELECT COALESCE(MAX(id), 0) AS m FROM users");
+  if (uLast != null) {
+    const rows = db.prepare("SELECT id, name, email FROM users WHERE id > ? AND role = 'user' ORDER BY id LIMIT 25").all(uLast);
+    for (const u of rows) await toAdmins({ kind: 'admin', title: '🆕 Novo registo', body: `${u.name || 'Jogador'} · ${u.email}`, url: '/#/admin', tag: `reg-${u.id}` });
+    if (rows.length) { setSetting(db, 'admin.alert.userId', rows.at(-1).id); out.reg = rows.length; }
+  }
+  const dLast = marker('admin.alert.depId', "SELECT COALESCE(MAX(id), 0) AS m FROM transactions WHERE type = 'deposit'");
+  if (dLast != null) {
+    const rows = db.prepare("SELECT t.id, t.amount_cents AS c, u.name FROM transactions t JOIN users u ON u.id = t.user_id WHERE t.type = 'deposit' AND t.amount_cents > 0 AND t.id > ? ORDER BY t.id LIMIT 25").all(dLast);
+    for (const d of rows) await toAdmins({ kind: 'admin', title: '💰 Novo depósito', body: `${alertEur(d.c)} · ${d.name || 'Jogador'}`, url: '/#/admin', tag: `dep-${d.id}` });
+    if (rows.length) { setSetting(db, 'admin.alert.depId', rows.at(-1).id); out.dep = rows.length; }
+  }
+  const wLast = marker('admin.alert.wdId', "SELECT COALESCE(MAX(id), 0) AS m FROM withdrawals");
+  if (wLast != null) {
+    const rows = db.prepare("SELECT w.id, w.amount_cents AS c, u.name FROM withdrawals w JOIN users u ON u.id = w.user_id WHERE w.id > ? ORDER BY w.id LIMIT 25").all(wLast);
+    for (const w of rows) await toAdmins({ kind: 'admin', title: '💳 Pedido de levantamento', body: `${alertEur(w.c)} · ${w.name || 'Jogador'}`, url: '/#/admin', tag: `wd-${w.id}` });
+    if (rows.length) { setSetting(db, 'admin.alert.wdId', rows.at(-1).id); out.wd = rows.length; }
+  }
+  // WinHouse down / recovered — from the outages table the health monitor keeps (3 failed reads open one).
+  if (winhouse && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'winhouse_outages'").get()) {
+    const open = db.prepare('SELECT id, error FROM winhouse_outages WHERE ended_at IS NULL ORDER BY id DESC LIMIT 1').get();
+    const alerted = Number(getSetting(db, 'admin.alert.whOutage', 0)) || 0;
+    if (open && open.id !== alerted) {
+      await toAdmins({ kind: 'admin', title: '⚠️ WinHouse em baixo', body: `O sistema da WinHouse não responde${open.error ? ` (${String(open.error).slice(0, 80)})` : ''}.`, url: '/#/admin', tag: 'wh-down' });
+      setSetting(db, 'admin.alert.whOutage', open.id); out.whDown = 1;
+    } else if (!open && alerted) {
+      await toAdmins({ kind: 'admin', title: '✅ WinHouse recuperou', body: 'O sistema da WinHouse voltou a responder.', url: '/#/admin', tag: 'wh-up' });
+      setSetting(db, 'admin.alert.whOutage', 0); out.whUp = 1;
+    }
+  }
+  return out;
+}
+
 /**
  * A NIF must be 9 digits and must not be an obvious placeholder: a single digit repeated
  * (111111111, 222222222…) or a run of consecutive digits (123456789, 987654321).
@@ -253,7 +302,7 @@ const parseJson = (v) => { try { return v ? JSON.parse(v) : null; } catch { retu
 // ---------- app ----------
 
 export function createApp(db, {
-  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betby = null, betbyCollector = null, betbyBets = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false,
+  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betby = null, betbyCollector = null, betbyBets = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -4320,6 +4369,13 @@ export function createApp(db, {
     console.error(err);
     res.status(500).json({ error: 'Erro interno. Tente novamente.' });
   });
+
+  // Admin push alerts: new registrations, deposits, withdrawals and WinHouse outages, every 30s.
+  if (adminAlerts && push) {
+    adminAlertTick(db, { push, winhouse }).catch(() => {}); // seed the markers right away
+    const alertTimer = setInterval(() => adminAlertTick(db, { push, winhouse }).catch((err) => console.warn(`[admin-alert] ${err.message}`)), 30_000);
+    alertTimer.unref?.();
+  }
 
   return app;
 }
