@@ -302,7 +302,7 @@ const parseJson = (v) => { try { return v ? JSON.parse(v) : null; } catch { retu
 // ---------- app ----------
 
 export function createApp(db, {
-  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betby = null, betbyCollector = null, betbyBets = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false,
+  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betby = null, betbyCollector = null, betbyBets = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -591,6 +591,11 @@ export function createApp(db, {
   const requireAdmin = (req, _res, next) => {
     if (!req.user) return next(new HttpError(401, 'Inicie sessão para continuar.'));
     if (req.user.role !== 'admin') return next(new HttpError(403, 'Acesso reservado a administradores.'));
+    // 2FA obrigatório: sem verificação em dois passos ativa, só se pode aceder aos endpoints de 2FA
+    // (para a configurar). Tudo o resto do painel fica bloqueado. (Ligado em produção via require2fa.)
+    if (require2fa && !req.user.totp_on && !/\/2fa(\/|$)/.test(req.path)) {
+      return next(new HttpError(403, 'Ative a verificação em dois passos (2FA) para usar o painel.', { code: 'TWO_FA_REQUIRED' }));
+    }
     next();
   };
 

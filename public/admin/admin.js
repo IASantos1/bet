@@ -1171,9 +1171,25 @@ async function loadTab() {
       main.innerHTML = events.length ? events.map(adminEventCard).join('') : '<div class="panel empty">Sem eventos. Crie um em "Novo evento".</div>';
     }
   } catch (err) {
+    if (err.data?.code === 'TWO_FA_REQUIRED') { renderTwoFaGate(); return; }
     if (err.status === 401 || err.status === 403) { state.user = null; $('#app').innerHTML = loginView(err.message); return; }
     toast('Erro', err.message, 'error');
   }
+}
+
+// Mandatory 2FA: an admin without it set up is sent to a setup-only screen before the panel loads.
+async function renderTwoFaGate() {
+  const t = await api('/api/admin/2fa').catch(() => ({ on: false }));
+  if (t.on) { state.totpSetup = null; loadTab(); return; } // just enabled → back to the panel
+  const setup = state.totpSetup;
+  const body = setup
+    ? `<p class="muted">1. Instale uma app de autenticação (Google Authenticator, Authy…). 2. Adicione uma conta manual e introduza esta chave. 3. Escreva o código de 6 dígitos.</p>
+       <p class="totp-secret">${esc(setup.secret.replace(/(.{4})/g, '$1 ').trim())}</p>
+       <div class="form-actions"><input id="totpCode" inputmode="numeric" maxlength="6" placeholder="000000" class="adm-inline-input"><button class="primary-btn" data-action="totp-enable">Ativar e entrar</button></div>`
+    : `<p class="muted">Por segurança, o painel exige verificação em dois passos (2FA). Ative-a para continuar.</p>
+       <div class="form-actions"><button class="primary-btn" data-action="totp-setup">Ativar verificação em dois passos</button></div>`;
+  $('#adminMain') ? ($('#adminMain').innerHTML = `<div class="panel twofa-gate"><h2>Verificação em dois passos obrigatória</h2>${body}</div>`)
+    : ($('#app').innerHTML = `<div class="adm-login"><div class="panel twofa-gate"><h2>Verificação em dois passos obrigatória</h2>${body}</div></div>`);
 }
 
 // ---------- tab renderers ----------
