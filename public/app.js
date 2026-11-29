@@ -229,6 +229,30 @@ function closeModal() {
   $('#modalBackdrop').classList.add('hidden');
   $('#modal').innerHTML = '';
 }
+// Responsible gaming — reality check: remind the player, every hour, how long they have been playing.
+const REALITY_CHECK_MS = 60 * 60_000;
+function startRealityCheck() {
+  if (!state.user || state.realityTimer) return;
+  let start = Number(sessionStorage.getItem('bet62_session_start')) || Date.now();
+  let next = Number(sessionStorage.getItem('bet62_reality_next')) || (Date.now() + REALITY_CHECK_MS);
+  try { sessionStorage.setItem('bet62_session_start', String(start)); sessionStorage.setItem('bet62_reality_next', String(next)); } catch { /* private mode */ }
+  state.realityTimer = setInterval(() => {
+    if (!state.user) return;
+    if (Date.now() >= next) {
+      const mins = Math.max(1, Math.round((Date.now() - start) / 60_000));
+      next = Date.now() + REALITY_CHECK_MS;
+      try { sessionStorage.setItem('bet62_reality_next', String(next)); } catch { /* private mode */ }
+      openRealityCheck(mins);
+    }
+  }, 30_000);
+}
+function openRealityCheck(mins) {
+  openModal('Verificação de tempo de jogo', `<div class="reality-check">
+      <p>⏱️ Está ligado há <b>${mins} ${mins === 1 ? 'minuto' : 'minutos'}</b>.</p>
+      <p class="muted">Jogue com responsabilidade. Faça pausas regulares e defina limites de depósito, aposta e perda na sua conta. Apoio: SICAD — Linha Vida 1414 (anónimo e confidencial).</p>
+      <div class="form-actions"><button class="primary-btn" data-action="close-modal">Continuar</button><a class="ghost-btn" href="#/perfil/limites" data-action="close-modal">Ver limites e autoexclusão</a></div>
+    </div>`);
+}
 // Email confirmation: a code entry shown when a deposit is blocked for an unverified email.
 function openEmailVerify() {
   openModal('Confirme o seu email', `<div class="email-verify">
@@ -4085,6 +4109,7 @@ function currentRoute() {
 }
 
 function render({ keepScroll = false } = {}) {
+  if (state.user) startRealityCheck();
   const { page, sub, rest } = currentRoute();
   if (page === 'bilhete') { openSharedTicket(sub); return; }
   const pages = {
