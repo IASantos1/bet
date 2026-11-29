@@ -269,3 +269,33 @@ test('scratch match-3 grid: over many draws both win and loss happen; the 9-cell
   assert.ok(wins > 0, 'expected some wins');
   assert.ok(losses > 0, 'expected some losses');
 });
+
+test('weekdays only: the scratch/wheel are closed at weekends (Lisbon) and open on weekdays', async () => {
+  const { db, id } = setup({ welcome: false });
+  const { rewardsWeekdaysOnly } = await import('../server/casinorewards.js');
+  try {
+    saveCasinoRewardsConfig(db, { wheel: { active: true, prizes: [
+      { type: 'free_spins', name: '5 Free Spins', amountCents: 50, weight: 100 },
+    ] } });
+    assert.equal(rewardsWeekdaysOnly(db), true);
+    assert.equal(casinoRewardSummary(db, id).weekdaysOnly === undefined, true); // summary doesn't leak the flag name
+    deposit(db, id, 20); // ignored (first) ...
+    deposit(db, id, 20); // ... this one qualifies for both
+    // Date both deposits inside the fixed test week (Wed 25 Nov), so the test is independent of the real date.
+    db.prepare("UPDATE transactions SET created_at = '2026-11-25T10:00:00.000Z' WHERE user_id = ? AND type = 'deposit'").run(id);
+
+    // Same Lisbon week (Mon 23 – Sun 29 Nov 2026): Friday is open, Saturday and Sunday are closed.
+    const fri = '2026-11-27T12:00:00.000Z', sat = '2026-11-28T12:00:00.000Z', sun = '2026-11-29T12:00:00.000Z';
+    assert.equal(casinoRewardSummary(db, id, sat).scratch.eligible, false);
+    assert.match(casinoRewardSummary(db, id, sat).scratch.reason, /segunda a sexta/);
+    assert.equal(casinoRewardSummary(db, id, sun).wheel.eligible, false);
+    assert.throws(() => tx(db, () => scratchWeekly(db, id, { now: sat })), /segunda a sexta/);
+    assert.throws(() => tx(db, () => spinWeeklyWheel(db, id, sun)), /segunda a sexta/);
+
+    // Friday: open.
+    assert.equal(casinoRewardSummary(db, id, fri).scratch.eligible, true);
+    assert.ok(['free_spins', 'none'].includes(tx(db, () => scratchWeekly(db, id, { now: fri })).type));
+  } finally {
+    db.close();
+  }
+});

@@ -60,10 +60,22 @@ const roundResult = (prizes) => {
   return { prize: prizes.at(-1), roll };
 };
 
+// Day of week in Lisbon: Monday = 0 … Sunday = 6. Weekend = Saturday/Sunday.
+function lisbonDow(now) {
+  const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon' }).format(new Date(now)).split('-').map(Number);
+  return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
+}
+const isWeekendLisbon = (now) => lisbonDow(now) >= 5;
+
 export function casinoRewardsConfig(db) {
   const saved = getSetting(db, 'casino.weeklyRewards', {}) || {};
-  // testOnly: the weekly scratch and wheel are available only to administrators (preview before going live).
-  return { wheel: { ...DEFAULT_REWARDS.wheel, ...(saved.wheel || {}) }, testOnly: saved.testOnly === true };
+  return {
+    wheel: { ...DEFAULT_REWARDS.wheel, ...(saved.wheel || {}) },
+    // testOnly: available only to administrators (preview before going live).
+    testOnly: saved.testOnly === true,
+    // weekdaysOnly: the scratch and wheel can only be played Monday to Friday (Lisbon); closed at weekends.
+    weekdaysOnly: saved.weekdaysOnly === true,
+  };
 }
 
 export function saveCasinoRewardsConfig(db, input) {
@@ -103,7 +115,8 @@ export function saveCasinoRewardsConfig(db, input) {
   }
   const prev = getSetting(db, 'casino.weeklyRewards', {}) || {};
   const testOnly = input?.testOnly !== undefined ? input.testOnly === true : prev.testOnly === true;
-  const next = { wheel: { active: active && normalized.length > 0, prizes: normalized }, testOnly };
+  const weekdaysOnly = input?.weekdaysOnly !== undefined ? input.weekdaysOnly === true : prev.weekdaysOnly === true;
+  const next = { wheel: { active: active && normalized.length > 0, prizes: normalized }, testOnly, weekdaysOnly };
   setSetting(db, 'casino.weeklyRewards', next);
   return next;
 }
@@ -176,6 +189,15 @@ export function wheelPrizesRodadas(db) {
     { type: 'free_spins', name: '25 Free Spins', amountCents: 250, weight: 4 },
   ] } });
   setSetting(db, 'casino.wheelPrizesV4', nowIso());
+  return true;
+}
+
+/** Once: restricts the weekly scratch and wheel to weekdays (Monday–Friday, Lisbon); closed at weekends. */
+export function rewardsWeekdaysOnly(db) {
+  if (getSetting(db, 'casino.weekdaysOnly2026', null)) return false;
+  const saved = getSetting(db, 'casino.weeklyRewards', {}) || {};
+  setSetting(db, 'casino.weeklyRewards', { ...saved, weekdaysOnly: true });
+  setSetting(db, 'casino.weekdaysOnly2026', nowIso());
   return true;
 }
 
@@ -318,9 +340,11 @@ export function casinoRewardSummary(db, userId, now = nowIso()) {
   const testBlocked = rewards.testOnly && user.role !== 'admin' ? 'promoção em pré-lançamento (brevemente disponível)' : null;
   // In preview an administrator may try them without the weekly deposit (so they can be checked on the site).
   const adminPreview = rewards.testOnly && user.role === 'admin';
+  // Weekday-only: closed at weekends (Lisbon). An administrator in preview can still test on any day.
+  const closedToday = rewards.weekdaysOnly && !adminPreview && isWeekendLisbon(now) ? 'disponível de segunda a sexta' : null;
   const scratchMet = adminPreview || deposited >= 1000;
   const wheelMet = adminPreview || deposited >= 1500;
-  const wheelReason = reason || testBlocked || (!wheelConfigured ? 'prémios e probabilidades em configuração' : null);
+  const wheelReason = reason || testBlocked || closedToday || (!wheelConfigured ? 'prémios e probabilidades em configuração' : null);
   return {
     week: week.key,
     weeklyDepositCents: deposited,
@@ -331,8 +355,8 @@ export function casinoRewardSummary(db, userId, now = nowIso()) {
       reason: hasDeposit ? 'primeiro depósito já realizado' : firstReason,
     },
     scratch: {
-      thresholdCents: 1000, used: !!scratchRow, eligible: scratchMet && !scratchRow && !reason && !testBlocked && canIssueSpins && !spinsInProgress,
-      reason: scratchRow ? 'já utilizada esta semana' : testBlocked || (!scratchMet ? 'depósito semanal mínimo de €10' : reason || (!canIssueSpins ? 'jogos elegíveis em configuração' : spinsInProgress ? 'termine primeiro as Free Spins ativas' : null)),
+      thresholdCents: 1000, used: !!scratchRow, eligible: scratchMet && !scratchRow && !reason && !testBlocked && !closedToday && canIssueSpins && !spinsInProgress,
+      reason: scratchRow ? 'já utilizada esta semana' : closedToday || testBlocked || (!scratchMet ? 'depósito semanal mínimo de €10' : reason || (!canIssueSpins ? 'jogos elegíveis em configuração' : spinsInProgress ? 'termine primeiro as Free Spins ativas' : null)),
       reward: exposeReward(scratchRow),
     },
     wheel: {
@@ -353,8 +377,10 @@ export function scratchWeekly(db, userId, { now = nowIso(), source = 'weekly' } 
   const { user, reason } = userEligibility(db, userId);
   if (!user) throw new HttpError(404, 'Conta inexistente.');
   if (reason) throw new HttpError(403, `Não elegível: ${reason}.`);
-  const adminPreview = casinoRewardsConfig(db).testOnly && user.role === 'admin';
-  if (casinoRewardsConfig(db).testOnly && user.role !== 'admin') throw new HttpError(403, 'Promoção em pré-lançamento. Brevemente disponível.');
+  const cfg = casinoRewardsConfig(db);
+  const adminPreview = cfg.testOnly && user.role === 'admin';
+  if (cfg.testOnly && user.role !== 'admin') throw new HttpError(403, 'Promoção em pré-lançamento. Brevemente disponível.');
+  if (cfg.weekdaysOnly && !adminPreview && isWeekendLisbon(now)) throw new HttpError(409, 'Disponível de segunda a sexta. Volta num dia útil.');
   const kind = source === 'wheel' ? 'wheel_scratch' : 'scratch';
   const existing = rewardRow(db, userId, kind, week.key);
   if (existing?.status === 'revealed') return exposeReward(existing);
@@ -376,8 +402,10 @@ export function spinWeeklyWheel(db, userId, now = nowIso()) {
   const { user, reason } = userEligibility(db, userId);
   if (!user) throw new HttpError(404, 'Conta inexistente.');
   if (reason) throw new HttpError(403, `Não elegível: ${reason}.`);
-  const adminPreview = casinoRewardsConfig(db).testOnly && user.role === 'admin';
-  if (casinoRewardsConfig(db).testOnly && user.role !== 'admin') throw new HttpError(403, 'Promoção em pré-lançamento. Brevemente disponível.');
+  const cfg = casinoRewardsConfig(db);
+  const adminPreview = cfg.testOnly && user.role === 'admin';
+  if (cfg.testOnly && user.role !== 'admin') throw new HttpError(403, 'Promoção em pré-lançamento. Brevemente disponível.');
+  if (cfg.weekdaysOnly && !adminPreview && isWeekendLisbon(now)) throw new HttpError(409, 'Disponível de segunda a sexta. Volta num dia útil.');
   if (activeSpins(db, userId)) throw new HttpError(409, 'Termine primeiro as Free Spins ativas.');
   const deposited = qualifyingWeeklyDeposits(db, userId, week);
   if (!adminPreview && deposited < 1500) throw new HttpError(409, 'Deposite pelo menos €15 nesta semana para desbloquear o giro.');

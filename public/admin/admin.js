@@ -263,6 +263,7 @@ function adminPromos(d) {
   const c = d.config;
   const wheel = d.casinoRewards?.wheel || { active: false, prizes: [] };
   const rewardsTestOnly = d.casinoRewards?.testOnly === true;
+  const rewardsWeekdaysOnly = d.casinoRewards?.weekdaysOnly === true;
   const rewardAudit = d.casinoRewardAudit?.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Jogador</th><th>Prémio</th><th>Semana</th><th>Peso</th><th>Sorteio</th><th>Estado</th></tr></thead><tbody>
     ${d.casinoRewardAudit.map((r) => `<tr><td>${esc(fmtDateTime(r.created_at))}</td><td>${esc(r.name)}<br><small class="muted">${esc(r.email)}</small></td>
       <td>${esc(r.reward_type)}${r.reward_cents ? ` · ${money(r.reward_cents / 100)}` : ''}</td><td>${esc(r.period)}</td><td class="num">${r.weight}%</td><td class="num">${r.roll}</td><td>${esc(r.status)}</td></tr>`).join('')}
@@ -320,6 +321,7 @@ function adminPromos(d) {
       <p class="muted">Exige €15 em depósitos confirmados na semana de Lisboa. A roleta fica desligada até os prémios estarem configurados; os pesos ativos têm de somar exatamente 100% (e as fatias ficam do tamanho da probabilidade). Tipos aceites: <code>free_spins</code>, <code>freebet</code>, <code>scratch</code> e <code>none</code> (campo "sem prémio", onde o jogador não ganha). Valores em cêntimos.</p>
       <label class="adm-switch"><input type="checkbox" name="active"${wheel.active ? ' checked' : ''}> Ativar roleta para os jogadores elegíveis</label>
       <label class="adm-switch"><input type="checkbox" name="testOnly"${rewardsTestOnly ? ' checked' : ''}> Pré-lançamento: Raspadinha e Giro da sorte só para administradores (para testar antes de abrir a todos)</label>
+      <label class="adm-switch"><input type="checkbox" name="weekdaysOnly"${rewardsWeekdaysOnly ? ' checked' : ''}> Só em dias úteis: Raspadinha e Giro da sorte apenas de segunda a sexta (fecham ao fim de semana, hora de Lisboa)</label>
       <label class="field wide">Prémios JSON<textarea name="prizes" rows="9" spellcheck="false" required>${esc(JSON.stringify(wheel.prizes || [], null, 2))}</textarea></label>
       <small class="muted">Exemplo: [{"type":"free_spins","name":"50 Free Spins","amountCents":500,"weight":50},{"type":"freebet","name":"Free Bet de €5","amountCents":500,"weight":30},{"type":"scratch","name":"Raspadinha","weight":20}]</small>
       <div class="form-actions"><button class="primary-btn">Guardar roleta</button></div>
@@ -2202,7 +2204,7 @@ const handlers = {
     let prizes;
     try { prizes = JSON.parse(form.prizes.value); }
     catch { throw new Error('O JSON dos prémios não é válido.'); }
-    await api('/api/admin/casino-rewards/config', { method: 'PUT', body: { wheel: { active: form.active.checked, prizes }, testOnly: form.testOnly.checked } });
+    await api('/api/admin/casino-rewards/config', { method: 'PUT', body: { wheel: { active: form.active.checked, prizes }, testOnly: form.testOnly.checked, weekdaysOnly: form.weekdaysOnly.checked } });
     toast('Guardado', 'Configuração da roleta atualizada.');
     loadTab();
   },
