@@ -270,6 +270,7 @@ function publicUser(u) {
     nationality: u.nationality || null, profession: u.profession || null, country: u.country || null,
     address: u.address || null, postalCode: u.postal_code || null, idNumber: u.id_number || null,
     promoAskedAt: u.promo_asked_at || null,
+    emailVerified: u.email_verified == null ? true : !!u.email_verified,
     // Accounts from before emblems keep one of the two by their number.
     avatar: AVATARS.includes(u.avatar) ? u.avatar : AVATARS[u.id % AVATARS.length],
   };
@@ -613,6 +614,17 @@ export function createApp(db, {
   const userById = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   // The player as the pages see it, with the promotional balances (bonus, free bets) worked out here.
   const userOut = (u) => ({ ...publicUser(u), freebet: cents(freebetCents(db, u.id)), bonus: cents(bonusBalanceCents(db, u.id)), firstDeposit: firstDeposit(db, u.id) });
+  // Generates a 6-digit email-confirmation code, stores it and sends it (only when Brevo is configured).
+  async function sendEmailCode(userId, email, name) {
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    db.prepare('UPDATE users SET email_verified = 0, email_code = ?, email_code_at = ? WHERE id = ?').run(code, nowIso(), userId);
+    const safe = String(name || '').replace(/[<>&]/g, '');
+    await brevo.sendEmail({
+      to: email, name: safe, subject: 'BET62 — confirme o seu email',
+      html: `<div style="font-family:Arial,sans-serif;max-width:480px"><h2>Confirme o seu email</h2><p>Olá ${safe},</p><p>O seu código de confirmação BET62 é:</p><p style="font-size:26px;font-weight:bold;letter-spacing:4px">${code}</p><p>Introduza-o no site para ativar a sua conta. Se não foi você, ignore este email.</p></div>`,
+      text: `O seu código de confirmação BET62 é: ${code}`,
+    });
+  }
 
   // Single wallet: anything that uses the balance first brings back money left in the casino.
   const reclaimCasino = async (req, _res, next) => {
@@ -1690,6 +1702,10 @@ export function createApp(db, {
     const { lastInsertRowid } = db.prepare(
       'INSERT INTO users (email, name, birthdate, phone, nationality, profession, country, address, postal_code, id_number, nif, password_hash, prefs, created_at, promo_asked_at, avatar, pep_declared) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(email, name, birthdate, phone, nationality, profession, country, address, postalCode, idNumber, nif, hashPassword(password), prefs, nowIso(), nowIso(), AVATARS[Math.floor(Math.random() * AVATARS.length)], req.body.pep === true ? 1 : 0);
+    // Email confirmation: with email sending set up, new accounts must confirm before depositing;
+    // without it, they are left verified so nobody is blocked.
+    if (brevo?.configured) sendEmailCode(Number(lastInsertRowid), email, name).catch((err) => console.warn(`[email] verificação: ${err.message}`));
+    else db.prepare('UPDATE users SET email_verified = 1 WHERE id = ?').run(Number(lastInsertRowid));
     // Compared with the sanctions lists at once (a failure never stops the registration).
     try { screenSanctions(db, Number(lastInsertRowid)); } catch (err) { console.warn(`[sanções] registo: ${err.message}`); }
     // Signed up through a referral link (the code kept by the page, or the link's cookie): attributed
@@ -1703,6 +1719,24 @@ export function createApp(db, {
     startSession(res, Number(lastInsertRowid), req);
     res.status(201).json({ user: userOut(userById(Number(lastInsertRowid))) });
   });
+
+  // Email confirmation: confirm with the 6-digit code, or resend it (throttled).
+  app.post('/api/me/email/verify', requireUser, (req, res) => {
+    const u = db.prepare('SELECT email_verified, email_code FROM users WHERE id = ?').get(req.user.id);
+    if (u.email_verified) return res.json({ verified: true, user: userOut(userById(req.user.id)) });
+    const code = String(req.body?.code || '').replace(/\s+/g, '');
+    if (!u.email_code || !/^\d{6}$/.test(code) || code !== u.email_code) throw new HttpError(400, 'Código incorreto. Verifique o email ou reenvie um novo.');
+    db.prepare('UPDATE users SET email_verified = 1, email_code = NULL WHERE id = ?').run(req.user.id);
+    res.json({ verified: true, user: userOut(userById(req.user.id)) });
+  });
+  app.post('/api/me/email/resend', requireUser, wrap(async (req, res) => {
+    if (!brevo?.configured) throw new HttpError(409, 'O envio de email não está configurado.');
+    if (req.user.email_verified) return res.json({ sent: false, verified: true });
+    const last = db.prepare('SELECT email_code_at FROM users WHERE id = ?').get(req.user.id).email_code_at;
+    if (last && Date.now() - Date.parse(last) < 60_000) throw new HttpError(429, 'Aguarde um minuto antes de reenviar o código.');
+    await sendEmailCode(req.user.id, req.user.email, req.user.name);
+    res.json({ sent: true });
+  }));
 
   app.post('/api/auth/login', (req, res) => {
     const email = str(req.body.email, 160).toLowerCase();
@@ -1908,6 +1942,8 @@ export function createApp(db, {
 
   app.post('/api/wallet/deposit', requireUser, async (req, res, next) => {
     try {
+      // Email must be confirmed before the first deposit (only when email sending is set up).
+      if (brevo?.configured && !req.user.email_verified) throw new HttpError(403, 'Confirme o seu email antes de depositar. Enviámos-lhe um código.', { code: 'EMAIL_UNVERIFIED' });
       const stripeMode = config.paymentsMode === 'stripe';
       const eupagoMode = config.paymentsMode === 'eupago';
       const method = String(req.body.method || '');

@@ -729,6 +729,11 @@ function migrate(db) {
   // Administrators' two-step sign-in (totp.js): the authenticator app's secret, and whether it is on.
   if (!userCols.has('totp_secret')) db.exec('ALTER TABLE users ADD COLUMN totp_secret TEXT');
   if (!userCols.has('totp_on')) db.exec('ALTER TABLE users ADD COLUMN totp_on INTEGER NOT NULL DEFAULT 0');
+  // Email confirmation: new accounts verify their email before depositing. Existing accounts are
+  // grandfathered as verified so they are never locked out.
+  if (!userCols.has('email_verified')) { db.exec('ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0'); db.exec('UPDATE users SET email_verified = 1'); }
+  if (!userCols.has('email_code')) db.exec('ALTER TABLE users ADD COLUMN email_code TEXT');
+  if (!userCols.has('email_code_at')) db.exec('ALTER TABLE users ADD COLUMN email_code_at TEXT');
   // Withdrawals paid through Revolut: where the payout is (processing / paid / failed), its
   // Revolut transaction and why it failed.
   const wdCols = new Set(db.prepare('PRAGMA table_info(withdrawals)').all().map((c) => c.name));

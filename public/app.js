@@ -229,6 +229,15 @@ function closeModal() {
   $('#modalBackdrop').classList.add('hidden');
   $('#modal').innerHTML = '';
 }
+// Email confirmation: a code entry shown when a deposit is blocked for an unverified email.
+function openEmailVerify() {
+  openModal('Confirme o seu email', `<div class="email-verify">
+      <p>Enviámos um código de 6 dígitos para <b>${esc(state.user?.email || 'o seu email')}</b>. Introduza-o para ativar a conta e poder depositar.</p>
+      <input id="emailCode" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code" class="ev-input">
+      <div class="form-actions"><button class="primary-btn" data-action="email-verify">Confirmar</button><button class="ghost-btn" data-action="email-resend">Reenviar código</button></div>
+      <p class="muted ev-msg" id="emailVerifyMsg"></p>
+    </div>`);
+}
 
 /**
  * Asks every registered player whether they want promotions by email and SMS (those from before the
@@ -4574,6 +4583,7 @@ document.addEventListener('submit', async (e) => {
   try {
     await handler(form, e.submitter);
   } catch (err) {
+    if (err.data?.code === 'EMAIL_UNVERIFIED') { openEmailVerify(); return; }
     // A payment that could not start: back to the form, with the reason.
     if (form.dataset.form === 'deposit' && form.classList.contains('hidden')) depositPanel('');
     showFormError(form, err.message);
@@ -4995,6 +5005,20 @@ document.addEventListener('click', async (e) => {
   }
   else if (action === 'casino-weekly-scratch') { if (!state.user) { openAuth('login'); return; } await openScratchGame('weekly'); }
   else if (action === 'casino-weekly-wheel') openWheelGame();
+  else if (action === 'email-verify') {
+    const code = document.getElementById('emailCode')?.value.trim();
+    try {
+      const r = await api('/api/me/email/verify', { method: 'POST', body: { code } });
+      if (r.user) state.user = r.user;
+      updateHeader();
+      closeModal();
+      toast('Email confirmado', 'A sua conta está ativa — já pode depositar.');
+    } catch (err) { const m = document.getElementById('emailVerifyMsg'); if (m) m.textContent = err.message; }
+  }
+  else if (action === 'email-resend') {
+    try { await api('/api/me/email/resend', { method: 'POST', body: {} }); toast('Código reenviado', 'Verifique o seu email (e o spam).'); }
+    catch (err) { const m = document.getElementById('emailVerifyMsg'); if (m) m.textContent = err.message; }
+  }
   else if (action === 'casino-wheel-spin-center') await spinWheel(actionEl);
   else if (action === 'casino-wheel-scratch') await openScratchGame('wheel');
   else if (action === 'push-yes') pushYes(actionEl.dataset.promos === '1');
