@@ -3045,6 +3045,20 @@ export function createApp(db, {
   });
   // Clean up bot/scanner sign-ups: empty accounts with a reserved email domain or the name "Test User".
   admin.post('/users/purge-junk', (req, res) => res.json(tx(db, () => purgeJunkAccounts(db))));
+  // Live feed for the admin panel's own alerts (bell): recent registrations, deposits, withdrawals and the
+  // WinHouse state. The panel polls this and shows what is new since it last looked.
+  admin.get('/alerts', (_req, res) => {
+    const regs = db.prepare("SELECT id, name, email, created_at AS at FROM users WHERE role = 'user' ORDER BY id DESC LIMIT 12").all()
+      .map((u) => ({ type: 'reg', id: u.id, at: u.at, text: `${u.name || 'Jogador'} · ${u.email}` }));
+    const deps = db.prepare("SELECT t.id, t.amount_cents AS c, t.created_at AS at, u.name FROM transactions t JOIN users u ON u.id = t.user_id WHERE t.type = 'deposit' AND t.amount_cents > 0 ORDER BY t.id DESC LIMIT 12").all()
+      .map((d) => ({ type: 'deposit', id: d.id, at: d.at, text: `${euros(d.c)} · ${d.name || 'Jogador'}` }));
+    const wds = db.prepare("SELECT w.id, w.amount_cents AS c, w.created_at AS at, w.status, u.name FROM withdrawals w JOIN users u ON u.id = w.user_id ORDER BY w.id DESC LIMIT 12").all()
+      .map((w) => ({ type: 'withdrawal', id: w.id, at: w.at, text: `${euros(w.c)} · ${w.name || 'Jogador'}${w.status && w.status !== 'pending' ? ` (${w.status})` : ''}` }));
+    const events = [...regs, ...deps, ...wds].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 30);
+    let winhouse = 'online';
+    try { if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'winhouse_outages'").get() && db.prepare('SELECT 1 FROM winhouse_outages WHERE ended_at IS NULL LIMIT 1').get()) winhouse = 'em_baixo'; } catch { /* no table yet */ }
+    res.json({ events, winhouse, at: nowIso() });
+  });
 
   // ---------- one player: wallet, free bets, ban, details and identity documents ----------
   const playerRow = (id) => {

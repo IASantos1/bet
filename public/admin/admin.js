@@ -88,7 +88,7 @@ const TABS = [
 ];
 const MOBILE_TABS = ['painel', 'eventos', 'apostas', 'levantamentos'];
 
-const state = { user: null, config: null, tab: 'painel', stats: null, userDetail: null };
+const state = { user: null, config: null, tab: 'painel', stats: null, userDetail: null, alerts: { ready: false, seen: new Set(), list: [], unread: 0, wh: 'online', timer: null } };
 
 // ---------- utilities ----------
 
@@ -128,6 +128,54 @@ function toast(title, msg = '', type = 'ok') {
   el.innerHTML = `<strong>${esc(title)}</strong>${msg ? `<span>${esc(msg)}</span>` : ''}`;
   $('#toastWrap').append(el);
   setTimeout(() => el.remove(), 4200);
+}
+
+// ---------- in-panel alerts (bell): new registrations, deposits, withdrawals, WinHouse down ----------
+const ALERT_META = {
+  reg: { icon: '🆕', label: 'Novo registo' },
+  deposit: { icon: '💰', label: 'Novo depósito' },
+  withdrawal: { icon: '💳', label: 'Pedido de levantamento' },
+};
+function startAlerts() {
+  if (state.alerts.timer) clearInterval(state.alerts.timer);
+  pollAlerts();
+  state.alerts.timer = setInterval(pollAlerts, 20_000);
+}
+async function pollAlerts() {
+  if (!state.user) return;
+  let data;
+  try { data = await api('/api/admin/alerts'); } catch { return; }
+  const a = state.alerts;
+  const first = !a.ready;
+  for (const ev of (data.events || []).slice().reverse()) { // oldest → newest, so the list ends up newest-first
+    const key = `${ev.type}:${ev.id}`;
+    if (a.seen.has(key)) continue;
+    a.seen.add(key);
+    a.list.unshift({ ...ev, meta: ALERT_META[ev.type] || { icon: '🔔', label: ev.type } });
+    if (!first) { a.unread += 1; toast(`${(ALERT_META[ev.type] || {}).icon || '🔔'} ${(ALERT_META[ev.type] || {}).label || 'Alerta'}`, ev.text); }
+  }
+  a.list = a.list.slice(0, 40);
+  // WinHouse state change.
+  if (data.winhouse && data.winhouse !== a.wh) {
+    if (!first) {
+      if (data.winhouse === 'em_baixo') { a.unread += 1; a.list.unshift({ type: 'winhouse', id: Date.now(), at: data.at, text: 'O sistema da WinHouse não responde.', meta: { icon: '⚠️', label: 'WinHouse em baixo' } }); toast('⚠️ WinHouse em baixo', 'O sistema da WinHouse não responde.', 'error'); }
+      else if (a.wh === 'em_baixo') { a.list.unshift({ type: 'winhouse', id: Date.now(), at: data.at, text: 'A WinHouse voltou a responder.', meta: { icon: '✅', label: 'WinHouse recuperou' } }); toast('✅ WinHouse recuperou', 'A WinHouse voltou a responder.'); }
+    }
+    a.wh = data.winhouse;
+  }
+  a.ready = true;
+  renderAlerts();
+}
+function renderAlerts() {
+  const badge = document.getElementById('admBellBadge');
+  if (badge) { badge.textContent = String(state.alerts.unread); badge.classList.toggle('hidden', state.alerts.unread === 0); }
+  const bell = document.querySelector('.adm-bell');
+  if (bell) bell.classList.toggle('adm-bell-down', state.alerts.wh === 'em_baixo');
+  const list = document.getElementById('admAlertsList');
+  if (!list) return;
+  list.innerHTML = state.alerts.list.length
+    ? state.alerts.list.map((e) => `<div class="adm-alert-item adm-alert-${e.type}"><span class="adm-alert-ic" aria-hidden="true">${e.meta.icon}</span><div><strong>${esc(e.meta.label)}</strong><span>${esc(e.text)}</span><em>${esc(fmtDateTime(e.at))}</em></div></div>`).join('')
+    : '<p class="adm-alerts-empty">Sem alertas recentes.</p>';
 }
 
 // ---------- players ----------
@@ -842,6 +890,13 @@ function shell() {
       <header class="adm-top"><button class="adm-burger" data-action="open-menu" aria-label="Menu">${adminIcon('menu', 20)}</button>
         <div class="adm-top-title"><span class="adm-top-kicker">BET62 <i>/</i> ADMINISTRAÇÃO</span><h1>${esc(tab.label)}</h1></div>
         <span class="adm-secure-label">${adminIcon('shield', 14)} Área restrita</span>
+        <div class="adm-bell-wrap">
+          <button class="ghost-btn btn-sm adm-bell" data-action="alerts-toggle" aria-label="Alertas" title="Alertas">🔔<span class="adm-bell-badge hidden" id="admBellBadge">0</span></button>
+          <div class="adm-alerts hidden" id="admAlerts">
+            <div class="adm-alerts-head"><strong>Alertas</strong><button class="ghost-btn btn-sm" data-action="alerts-read">Marcar lidos</button></div>
+            <div class="adm-alerts-list" id="admAlertsList"><p class="adm-alerts-empty">Sem alertas recentes.</p></div>
+          </div>
+        </div>
         <button class="ghost-btn btn-sm adm-refresh" data-action="refresh">${adminIcon('refresh', 15)}<span>Atualizar</span></button></header>
       <div class="adm-body"><div id="adminMain"><div class="loading">A carregar…</div></div></div>
     </main>
@@ -854,6 +909,8 @@ function render() {
   if (!state.user) { $('#app').innerHTML = loginView(); return; }
   $('#app').innerHTML = shell();
   loadTab();
+  startAlerts();
+  renderAlerts();
 }
 
 function go(tab) {
@@ -2610,6 +2667,12 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'close-menu') { $('.adm')?.classList.remove('menu-open'); return; }
   if (action === 'refresh') { loadTab(); return; }
+  if (action === 'alerts-toggle') {
+    const panel = document.getElementById('admAlerts');
+    if (panel) { panel.classList.toggle('hidden'); if (!panel.classList.contains('hidden')) { state.alerts.unread = 0; renderAlerts(); } }
+    return;
+  }
+  if (action === 'alerts-read') { state.alerts.unread = 0; document.getElementById('admAlerts')?.classList.add('hidden'); renderAlerts(); return; }
   if (action === 'user-detail') { state.userDetail = Number(actionEl.dataset.id); loadTab(); return; }
   if (action === 'user-back') { state.userDetail = null; loadTab(); return; }
   if (action.startsWith('skin-')) { skinAction(action, actionEl); return; }
