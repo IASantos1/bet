@@ -299,3 +299,21 @@ test('weekdays only: the scratch/wheel are closed at weekends (Lisbon) and open 
     db.close();
   }
 });
+
+test('go live: once, ends the preview so the scratch/wheel open to all (testOnly off)', async () => {
+  const { db } = setup();
+  const { rewardsGoLive2026 } = await import('../server/casinorewards.js');
+  try {
+    saveCasinoRewardsConfig(db, { testOnly: true, wheel: { active: true, prizes: [{ type: 'free_spins', name: '5 Free Spins', amountCents: 50, weight: 100 }] } });
+    assert.equal(casinoRewardsConfigTestOnly(db), true);
+    assert.equal(rewardsGoLive2026(db), true);
+    assert.equal(casinoRewardsConfigTestOnly(db), false);
+    assert.equal(rewardsGoLive2026(db), false); // runs once
+  } finally {
+    db.close();
+  }
+});
+function casinoRewardsConfigTestOnly(db) {
+  // read the stored flag directly (the summary does not expose it)
+  return (db.prepare("SELECT value FROM settings WHERE key = 'casino.weeklyRewards'").get()?.value || '').includes('"testOnly":true');
+}

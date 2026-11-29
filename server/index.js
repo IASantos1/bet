@@ -30,7 +30,7 @@ import { settleBetbyLegs } from './betting.js';
 import { gradePlayerMarket } from './playermarkets.js';
 import { expireDue, runCashback, seedFsGames, retireWelcome, simplifyPromos2026, enableBoost2026, restoreFirstBetProtection2026 } from './promotions.js';
 import { createBigBang } from './bigbang.js';
-import { seedWheelRewards2026, rewardsAdminOnly2026, wheelPrizes5And10First, wheelAddNoPrize, wheelPrizesRodadas, rewardsWeekdaysOnly } from './casinorewards.js';
+import { seedWheelRewards2026, rewardsAdminOnly2026, wheelPrizes5And10First, wheelAddNoPrize, wheelPrizesRodadas, rewardsWeekdaysOnly, rewardsGoLive2026 } from './casinorewards.js';
 import { createTelegram } from './telegram.js';
 import { startLoopDelay } from './loopdelay.js';
 import { createBackups } from './backups.js';
@@ -48,6 +48,7 @@ if (wheelPrizes5And10First(db)) console.log('[promoções] Giro da sorte: prémi
 if (wheelAddNoPrize(db)) console.log('[promoções] Giro da sorte: adicionado o campo "Sem prémio" (o jogador pode não ganhar), 5 e 10 continuam os mais prováveis');
 if (wheelPrizesRodadas(db)) console.log('[promoções] Giro da sorte: prémios 5/10/15/20/25 Free Spins + Sem prémio (pequenos mais prováveis, 25 o mais raro)');
 if (rewardsWeekdaysOnly(db)) console.log('[promoções] Raspadinha e Giro da sorte: só em dias úteis (segunda a sexta, hora de Lisboa)');
+if (rewardsGoLive2026(db)) console.log('[promoções] Raspadinha e Giro da sorte: pré-lançamento terminado — abertas a todos os jogadores elegíveis');
 startLoopDelay();
 if (!config.dbPersistent) {
   console.warn(`ATENÇÃO: a base de dados (${config.dbPath}) está no disco do contentor e é apagada em cada deploy. `

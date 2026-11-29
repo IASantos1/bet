@@ -192,6 +192,15 @@ export function wheelPrizesRodadas(db) {
   return true;
 }
 
+/** Once: ends the preview — the weekly scratch and wheel open to all eligible players (testOnly off). */
+export function rewardsGoLive2026(db) {
+  if (getSetting(db, 'casino.rewardsLive2026', null)) return false;
+  const saved = getSetting(db, 'casino.weeklyRewards', {}) || {};
+  setSetting(db, 'casino.weeklyRewards', { ...saved, testOnly: false });
+  setSetting(db, 'casino.rewardsLive2026', nowIso());
+  return true;
+}
+
 /** Once: restricts the weekly scratch and wheel to weekdays (Monday–Friday, Lisbon); closed at weekends. */
 export function rewardsWeekdaysOnly(db) {
   if (getSetting(db, 'casino.weekdaysOnly2026', null)) return false;
