@@ -1,5 +1,5 @@
 import { config } from './config.js';
-import { openDb, getSetting, tx } from './db.js';
+import { openDb, getSetting, setSetting, tx } from './db.js';
 import { seed } from './seed.js';
 import { createApp } from './app.js';
 import { createFeed } from './feed.js';
@@ -49,6 +49,13 @@ if (wheelAddNoPrize(db)) console.log('[promoções] Giro da sorte: adicionado o 
 if (wheelPrizesRodadas(db)) console.log('[promoções] Giro da sorte: prémios 5/10/15/20/25 Free Spins + Sem prémio (pequenos mais prováveis, 25 o mais raro)');
 if (rewardsWeekdaysOnly(db)) console.log('[promoções] Raspadinha e Giro da sorte: só em dias úteis (segunda a sexta, hora de Lisboa)');
 if (rewardsGoLive2026(db)) console.log('[promoções] Raspadinha e Giro da sorte: pré-lançamento terminado — abertas a todos os jogadores elegíveis');
+// 2FA deixou de ser obrigatório para administradores (continua disponível como opção no painel). Desliga,
+// uma única vez, qualquer 2FA já ativo, para que ninguém fique a ter de introduzir o código ao entrar.
+if (getSetting(db, 'admin2faOptional', null) === null) {
+  const { changes } = db.prepare("UPDATE users SET totp_on = 0, totp_secret = NULL WHERE role = 'admin' AND totp_on = 1").run();
+  setSetting(db, 'admin2faOptional', { at: new Date().toISOString() });
+  console.log(`[admin] 2FA já não é obrigatório${changes ? `: desativado em ${changes} conta(s) de administrador` : ''} (continua disponível como opção no painel de segurança)`);
+}
 startLoopDelay();
 if (!config.dbPersistent) {
   console.warn(`ATENÇÃO: a base de dados (${config.dbPath}) está no disco do contentor e é apagada em cada deploy. `
@@ -260,7 +267,7 @@ if (betbyCollector.on && goalApi.enabled) {
   ]);
   setInterval(runSettle, 3 * 60_000).unref();
 }
-const app = createApp(db, { feed, tennis, tennisLive, sports, casino, liveSocket, settlement, propline, winhouse, winhouseFeed, winhouseTracker, winhouseLive, rapidStream, sportscore, thesportsLive, stripe, eupago, revolutPay, bigbang, telegram, revolut, brevo, teamLogos, goalApi, backups, sanctions, push, betby, betbyCollector, betbyBets, boardCacheMs: 2000, blockReservedEmails: true, adminAlerts: true, require2fa: true });
+const app = createApp(db, { feed, tennis, tennisLive, sports, casino, liveSocket, settlement, propline, winhouse, winhouseFeed, winhouseTracker, winhouseLive, rapidStream, sportscore, thesportsLive, stripe, eupago, revolutPay, bigbang, telegram, revolut, brevo, teamLogos, goalApi, backups, sanctions, push, betby, betbyCollector, betbyBets, boardCacheMs: 2000, blockReservedEmails: true, adminAlerts: true });
 // Free spins played on the Palace casino that ran out of time: their money there is taken back first.
 setInterval(() => app.locals.expirePalaceSpins().catch((err) => console.warn(`free spins palace: ${err.message}`)), 5 * 60_000).unref();
 // A Palace game closed without leaving it (tab closed): its balance comes back to the wallet.

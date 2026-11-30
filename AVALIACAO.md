@@ -18,7 +18,7 @@
 - Cookies **httpOnly + SameSite + Secure** (produção), **HSTS**, `X-Frame-Options`, `nosniff`, **CSP** restrita.
 - **Rate limit** no login (10/15min) e registo (10/h).
 - **2FA (TOTP)** para administradores; password mín. 8 (scrypt).
-- ✅ **2FA obrigatório** para todos os admins em produção (painel bloqueado sem 2FA ativo; ecrã de configuração forçado).
+- ☑️ **2FA (TOTP) opcional** para administradores (deixou de ser obrigatório): disponível no painel de Segurança para quem quiser ligar; não é pedido código ao entrar se não estiver ativo.
 - ✅ **Chaves de acesso / Passkeys (WebAuthn)**: entrada com Face ID / impressão digital do próprio dispositivo (FIDO2, ES256/RS256 verificado no servidor; a biometria nunca sai do aparelho). Bloqueio por inatividade com desbloqueio pela cara e recurso a email/palavra-passe após 3 tentativas.
 
 ## 3. Bloqueios — ✅ Muito completo
@@ -57,7 +57,7 @@ SPA única, CSP estrita (sem estilos/handlers inline), tema claro/escuro por hor
 
 | Prioridade | Ação | Estado |
 |---|---|---|
-| 🔴 Alta | Tornar o **2FA obrigatório** para todos os admins | ✅ Feito |
+| 🔴 Alta | **2FA** para administradores (TOTP) | ☑️ Disponível, agora **opcional** (passkeys cobrem o login) |
 | 🔴 Alta | **Verificação de email** no registo antes do 1.º depósito | ✅ Feito (requer Brevo) |
 | 🟡 Média | Limites de **perda/sessão** + página de **Jogo Responsável** no rodapé | ✅ Feito (já existia + reality check) |
 | 🟡 Média | **Logs de auditoria** de ações de admin | ✅ Feito (aba "Auditoria") |
@@ -65,5 +65,5 @@ SPA única, CSP estrita (sem estilos/handlers inline), tema claro/escuro por hor
 | 🟢 Baixa | **Captcha** no registo/login se o spam de bots aumentar | ⬜ Opcional |
 
 ### Para ativar (configuração)
-- **2FA obrigatório:** ao abrir o painel no próximo deploy, o admin é obrigado a configurar o 2FA.
+- **2FA (opcional):** no painel, em Segurança da conta, o admin pode ligar a verificação em dois passos se quiser; já não é obrigatória.
 - **Verificação de email:** precisa de `BREVO_API_KEY` e `BREVO_SENDER_EMAIL` no Railway; sem isso, fica inativa (ninguém bloqueado).
