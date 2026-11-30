@@ -5893,7 +5893,7 @@ function leaveMatch() {
   clearTimeout(m.clipTimer);
   drop3D(); dropCourt3D(); dropBetby();
   Object.assign(m, { score: null, kickoff: null, cornerWatch: null, clipGate: null, clipToken: null, clipTimer: null, clipHold: null });
-  Object.assign(m, { id: null, data: null, extras: null, insights: null, picks: null, statTab: 'aovivo', tab: 'mercados', cat: 'todos', view: 'tracker', es: null, courtAsked: false, timer: null, ball: null, prevBall: null, actions: [], live: null, streaming: false, widget: null, widgetKind: null, streamEl: null, streamKey: null, momHalf: 'auto', betbyUrl: null, betbyAsked: false, betbyRO: null, betbyMsg: null, betbySized: false, betbyAt: 0, betbyTries: 0, betbyDone: false, betbyGraceOver: false });
+  Object.assign(m, { id: null, data: null, extras: null, insights: null, picks: null, statTab: 'aovivo', tab: 'mercados', cat: 'todos', view: 'tracker', es: null, courtAsked: false, courtFailed: false, timer: null, ball: null, prevBall: null, actions: [], live: null, streaming: false, widget: null, widgetKind: null, streamEl: null, streamKey: null, momHalf: 'auto', betbyUrl: null, betbyAsked: false, betbyRO: null, betbyMsg: null, betbySized: false, betbyAt: 0, betbyTries: 0, betbyDone: false, betbyGraceOver: false });
   clearTimeout(m.streamTimer);
   // The mini-field slots are JS-managed and kept across refreshes (data-keep), so clear them by hand when
   // the match is left or swapped — otherwise the previous game's field would linger until the new one mounts.
@@ -7319,7 +7319,7 @@ function mountLiveWidget() {
   // Tennis and cricket use the live SportScore court (TheSports feed). Football uses OUR OWN pitch (WinHouse
   // ball data). Every other sport falls back to the pressure graph ("Momento do jogo"), so a live game is
   // never left with an empty tracker area. (The BETBY mini-field was removed; its player markets stay.)
-  const native = e?.status === 'live' && e.court && (e.sport === 'criquete' || e.sport === 'tenis') ? 'court' : null;
+  const native = e?.status === 'live' && e.court && !state.match.courtFailed && (e.sport === 'criquete' || e.sport === 'tenis') ? 'court' : null;
   const isFootball = e?.status === 'live' && e.sport === 'futebol';
   const betbyOn = e?.status === 'live' && !!state.config?.betby && !native && !isFootball;
   // The mini-field is matched on the SERVER (hidden engine) and arrives on the event as `betbyTracker`. The
@@ -7495,29 +7495,46 @@ function ensureCourt3D() {
   if (!w || m.widgetKind !== 'court' || m.courtAsked) return;
   m.courtAsked = true;
   const note = $('#courtNote', w);
-  fetch(`/api/events/${m.id}/court-widget`).then((r) => (r.status === 200 ? r.json() : null)).then((d) => {
+  // No court must ever hang on "a carregar": if the widget URL does not resolve quickly (slow SportScore read,
+  // no matching fixture, or a sport whose widget will not render), fall back to the momentum graph instead.
+  const toMomentum = () => {
     if (m.widget !== w || m.widgetKind !== 'court') return;
-    const frame = $('#courtFrame', w);
-    if (d?.url && frame) {
-      frame.src = d.url;
-      // Frame the court: the widget renders at a fixed size (court-size), the box is a window over it
-      // (court-box clips the band below), court-up slides it to clip the band above. Set by the admin.
-      const turf = frame.parentElement, c = d.crop || {};
-      // Desktop uses its own values (the mini-court column is a different width); phones use the base ones.
-      const wide = window.matchMedia('(min-width: 1001px)').matches;
-      if (turf) {
-        turf.style.setProperty('--court-size', (wide ? c.pcSize : c.size) ?? 112);
-        turf.style.setProperty('--court-box', (wide ? c.pcBox : c.box) ?? 96);
-        turf.style.setProperty('--court-up', (wide ? c.pcUp : c.up) ?? 0);
+    m.courtFailed = true; // mountLiveWidget then picks the momentum graph for this match
+    mountLiveWidget();
+  };
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = setTimeout(() => { ctl?.abort(); toMomentum(); }, 8000);
+  fetch(`/api/events/${m.id}/court-widget`, { signal: ctl?.signal })
+    .then((r) => (r.status === 200 ? r.json() : null))
+    .then((d) => {
+      clearTimeout(timer);
+      if (m.widget !== w || m.widgetKind !== 'court') return;
+      const frame = $('#courtFrame', w);
+      if (d?.url && frame) {
+        frame.src = d.url;
+        // Frame the court: the widget renders at a fixed size (court-size), the box is a window over it
+        // (court-box clips the band below), court-up slides it to clip the band above. Set by the admin.
+        const turf = frame.parentElement, c = d.crop || {};
+        // Desktop uses its own values (the mini-court column is a different width); phones use the base ones.
+        const wide = window.matchMedia('(min-width: 1001px)').matches;
+        if (turf) {
+          turf.style.setProperty('--court-size', (wide ? c.pcSize : c.size) ?? 112);
+          turf.style.setProperty('--court-box', (wide ? c.pcBox : c.box) ?? 96);
+          turf.style.setProperty('--court-up', (wide ? c.pcUp : c.up) ?? 0);
+        }
+        if (note) note.textContent = 'Campo ao vivo.';
+      } else {
+        toMomentum(); // no tracker for this game → show the momentum graph, not an empty court
       }
-      if (note) note.textContent = 'Campo 3D ao vivo.';
-    } else { w.classList.add('no3d'); if (note) note.textContent = 'Sem campo 3D para este jogo.'; }
-  }).catch(() => { if (m.widget === w) { w.classList.add('no3d'); if (note) note.textContent = 'Sem campo 3D para este jogo.'; } });
+    })
+    .catch(() => { clearTimeout(timer); toMomentum(); });
 }
 
 function dropCourt3D() {
   const m = state.match;
   m.courtAsked = false;
+  // NOTE: courtFailed is NOT reset here (dropCourt3D runs while swapping to the momentum widget); it is reset
+  // only when the match changes, so the court is tried once per match and does not flicker every render.
   const frame = m.widget && $('#courtFrame', m.widget);
   if (frame) { try { frame.src = 'about:blank'; } catch { /* gone */ } }
 }
