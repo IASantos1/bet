@@ -1104,20 +1104,15 @@ async function loadTab() {
     else if (tab === 'thesports') {
       lastTheSports = await api('/api/admin/thesports');
       const crop = await api('/api/admin/court-crop').catch(() => null);
-      const betbySize = await api('/api/admin/betby-size').catch(() => null);
-      const betbyAliases = await api('/api/admin/betby-aliases').catch(() => null);
-      main.innerHTML = adminTheSports(lastTheSports) + (crop ? adminCourtCrop(crop) : '') + (betbySize?.enabled ? adminBetbySize(betbySize) : '') + (betbyAliases?.enabled ? adminBetbyAliases(betbyAliases) : '') + (betbyAliases?.enabled ? adminBetbyEngine() : '');
+      main.innerHTML = adminTheSports(lastTheSports) + (crop ? adminCourtCrop(crop) : '');
       applyCourtCropVars();
-      if (betbyAliases?.enabled) refreshBetbyEngine();
-      // While the tab is open, refresh the live table every 2 s (and the BETBY engine diagnostic ~every 15 s).
-      let beTick = 0;
+      // While the tab is open, refresh the live table every 2 s.
       liveTimer = setInterval(async () => {
         if (state.tab !== 'thesports') { clearInterval(liveTimer); return; }
         try {
           const d = await api('/api/admin/thesports'); lastTheSports = d; const box = $('#tsLive'); if (box) box.innerHTML = theSportsLive(d);
           if (tsCourt && tsCourtId) { const m = (d.games || []).find((x) => x.id === tsCourtId); if (m) { if (m.ball) tsCourt.setBall(m.ball); const nm = $('#tsCourtName'); if (nm) nm.textContent = `Jogo ${tsCourtId}${m.score ? ` · ${m.score}` : ''}`; } }
         } catch { /* keep last */ }
-        if ($('#betbyEngine') && (beTick++ % 8 === 0)) refreshBetbyEngine();
       }, 2000);
     }
     else if (tab === 'casino') {
@@ -1485,88 +1480,6 @@ function applyCourtCropVars(sport) {
     box.style.setProperty('--court-up', String(c.up));
     for (const [key] of CC_CTL) { const o = $(`#ccOut-${s}-${key}`); if (o) o.textContent = ccFmt[key](c[key]); }
   }
-}
-
-// ---------- BETBY mini-field size, per sport ----------
-// Tennis and basketball fields have different shapes, so each sport's mini-field can be made taller or
-// shorter on its own. The value is a height as a % of the natural size (100 = default). It applies to
-// phone and PC alike, because the height is computed from the available width.
-const BETBY_DEF = 100;
-function adminBetbySize(d) {
-  const sizes = d.sizes || {};
-  return `<div class="panel betby-size" id="betbySize">
-    <div class="section-head"><h2>Minicampo BETBY — tamanho</h2></div>
-    <p class="muted">O minicampo da BETBY aparece em todos os desportos. Como o campo de cada desporto tem uma forma diferente (o ténis é alto, o basquete é largo e baixo), aqui pode ajustar a <b>altura</b> de cada um — <b>100%</b> é o tamanho normal; menos encolhe, mais aumenta. Aplica-se a telemóvel e computador (a altura acompanha a largura). O site muda depois de <b>Guardar</b>.</p>
-    ${(d.sports || []).map(([s, label]) => {
-      const v = Number.isFinite(Number(sizes[s])) ? Number(sizes[s]) : BETBY_DEF;
-      return `<div class="bs-row" data-sport="${s}">
-        <span class="bs-name">${label}</span>
-        <input type="range" data-bs="${s}" min="50" max="200" step="1" value="${v}">
-        <b class="bs-out" id="bsOut-${s}">${v}%</b>
-        <button class="primary-btn btn-sm" data-action="betby-size-save" data-sport="${s}">Guardar</button>
-        <span class="muted bs-msg" id="bsMsg-${s}"></span>
-      </div>`;
-    }).join('')}
-  </div>`;
-}
-
-// ---------- BETBY name catalog: map a WinHouse name to its BETBY name so the engine locks the mini-field ----------
-function aliasRow(a = {}) {
-  return `<div class="al-row">
-    <input class="al-from" placeholder="Nome no nosso site (WinHouse)" value="${esc(a.from || '')}">
-    <span class="al-arrow">→</span>
-    <input class="al-to" placeholder="Nome na BETBY" value="${esc(a.to || '')}">
-    <button class="icon-btn" data-action="betby-alias-del" title="Remover">✕</button>
-  </div>`;
-}
-function adminBetbyAliases(d) {
-  const rows = (d.aliases || []).map(aliasRow).join('');
-  return `<div class="panel betby-aliases" id="betbyAliases">
-    <div class="section-head"><h2>Minicampo BETBY — catálogo de nomes</h2></div>
-    <p class="muted">O motor de correspondência liga cada jogo ao minicampo da BETBY pelo nome das equipas. Quando um nome não bate (a WinHouse usa abreviações, a BETBY usa nomes completos), adicione-o aqui: à esquerda o nome como aparece no nosso site, à direita o nome exato na BETBY. O motor passa a usar esta ligação. Clique <b>Guardar</b> para aplicar.</p>
-    <div id="alList">${rows || aliasRow()}</div>
-    <div class="al-actions">
-      <button class="primary-btn btn-sm" data-action="betby-alias-add">+ Adicionar</button>
-      <button class="primary-btn btn-sm" data-action="betby-alias-save">Guardar</button>
-      <span class="muted bs-msg" id="alMsg"></span>
-    </div>
-  </div>`;
-}
-
-// ---------- BETBY engine diagnostic: which live games matched, and the closest BETBY name (to catalog) ----------
-function adminBetbyEngine() {
-  return `<div class="panel betby-engine" id="betbyEngine">
-    <div class="section-head"><h2>Minicampo BETBY — diagnóstico do motor</h2></div>
-    <p class="muted">O motor compara os nomes no servidor. Aqui vê, para cada jogo ao vivo, se o minicampo <b>casou</b> e qual o <b>nome mais próximo na BETBY</b> com a sua pontuação — se não casou, copie o nome da BETBY para o catálogo acima. Precisa que o feed da BETBY esteja a chegar (o site ao vivo aberto num separador ajuda).</p>
-    <div id="beStatus" class="muted">A carregar…</div>
-    <div id="beList"></div>
-  </div>`;
-}
-async function refreshBetbyEngine() {
-  const status = $('#beStatus'); if (!status) return;
-  // Feed the engine from this admin browser too (only a browser can read BETBY's public feed).
-  try {
-    const d0 = await api('/api/admin/betby-engine');
-    if (d0?.relay?.base) await import('/betby-tracker.js').then(({ relayBetby }) => relayBetby({ ...d0.relay, tracker: '' })).catch(() => {});
-  } catch { /* ignore */ }
-  let d;
-  try { d = await api('/api/admin/betby-engine'); } catch { if (status) status.textContent = 'Indisponível.'; return; }
-  if (!$('#beStatus')) return; // tab changed
-  const s = d.status || {};
-  const age = d.feedAgeSec == null ? 'sem feed ainda' : `feed há ${d.feedAgeSec}s`;
-  $('#beStatus').innerHTML = `${age} · ${s.events || 0} jogos na BETBY · ${s.locked || 0} travados`;
-  const games = d.games || [];
-  const row = (g) => {
-    const c = g.candidate;
-    const cand = c ? `${esc(c.home)} × ${esc(c.away)} <b class="be-score">${Math.round(c.score * 100)}%</b>${c.hasWidget ? '' : ' <span class="muted">(sem campo)</span>'}` : '<span class="muted">nenhum</span>';
-    const pin = c && !g.matched ? `<button class="primary-btn btn-sm" data-action="betby-pin-cand" data-from="${esc(g.home)}" data-to="${esc(c.home)}">Fixar</button>` : '';
-    return `<div class="be-row ${g.matched ? 'ok' : 'no'}">
-      <span class="be-mark">${g.matched ? '✓' : '—'}</span>
-      <span class="be-game">${esc(g.home)} × ${esc(g.away)} <i class="muted">${esc(g.sport)}</i></span>
-      <span class="be-cand">${cand}</span>${pin}
-    </div>`;
-  };
-  $('#beList').innerHTML = games.length ? games.map(row).join('') : '<p class="muted">Nenhum jogo ao vivo agora.</p>';
 }
 
 // ---------- league manager: switch leagues on/off (hidden site-wide, reversibly) ----------
@@ -2669,45 +2582,6 @@ document.addEventListener('click', async (e) => {
     } catch (err) { if (msg) msg.textContent = err.message; toast('Erro', err.message, 'error'); }
     return;
   }
-  if (action === 'betby-size-save') {
-    const s = actionEl.dataset.sport, msg = $(`#bsMsg-${s}`), inp = $(`input[data-bs="${s}"]`);
-    const v = Number(inp?.value) || BETBY_DEF;
-    try {
-      await api('/api/admin/betby-size', { method: 'POST', body: { [s]: v } });
-      if (msg) msg.textContent = 'Guardado.';
-      toast('Minicampo BETBY guardado', `${s}: ${v}%`);
-    } catch (err) { if (msg) msg.textContent = err.message; toast('Erro', err.message, 'error'); }
-    return;
-  }
-  if (action === 'betby-alias-add') {
-    const list = $('#alList'); if (list) list.insertAdjacentHTML('beforeend', aliasRow());
-    return;
-  }
-  if (action === 'betby-pin-cand') {
-    const list = $('#alList');
-    if (list) {
-      list.insertAdjacentHTML('beforeend', aliasRow({ from: actionEl.dataset.from, to: actionEl.dataset.to }));
-      $('#betbyAliases')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      toast('Nome adicionado ao catálogo', 'Clique Guardar para aplicar');
-    }
-    return;
-  }
-  if (action === 'betby-alias-del') {
-    actionEl.closest('.al-row')?.remove(); return;
-  }
-  if (action === 'betby-alias-save') {
-    const msg = $('#alMsg');
-    const aliases = $$('#alList .al-row').map((r) => ({
-      from: r.querySelector('.al-from')?.value?.trim() || '',
-      to: r.querySelector('.al-to')?.value?.trim() || '',
-    })).filter((a) => a.from && a.to);
-    try {
-      await api('/api/admin/betby-aliases', { method: 'POST', body: { aliases } });
-      if (msg) msg.textContent = `Guardado (${aliases.length}).`;
-      toast('Catálogo BETBY guardado', `${aliases.length} nome(s)`);
-    } catch (err) { if (msg) msg.textContent = err.message; toast('Erro', err.message, 'error'); }
-    return;
-  }
   if (action === 'lg-bulk') {
     const kind = actionEl.dataset.kind;
     if (kind === 'on') lgBlocked.clear();
@@ -3526,7 +3400,6 @@ document.addEventListener('change', async (e) => {
 
 document.addEventListener('input', (e) => {
   if (e.target.dataset?.cc) { applyCourtCropVars(e.target.dataset.sport); return; }
-  if (e.target.dataset?.bs) { const o = $(`#bsOut-${e.target.dataset.bs}`); if (o) o.textContent = `${e.target.value}%`; return; }
   if (banEd && (e.target.id === 'banPch' || e.target.id === 'banFocal')) { banChange(e.target); return; }
   if (e.target.id === 'lgSearch') {
     const q = e.target.value.trim().toLowerCase();

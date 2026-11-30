@@ -11,7 +11,7 @@
 //   delta = { state, score, markets: { marketId: { variant: { outcomeId: { k: odd, b: 1=blocked } } } } }
 // Team / competition names are NOT in the feed; the descriptions catalog carries market and player names.
 
-import { scoreTeams, SPORT_ID } from './betby-engine.js';
+import { scoreTeams, SPORT_ID } from './betby-match.js';
 
 const SPORT_BY_ID = Object.fromEntries(Object.entries(SPORT_ID).map(([slug, id]) => [id, slug]));
 const PAIR_MIN = 0.5;  // each side must score at least this in the chosen orientation

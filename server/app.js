@@ -65,7 +65,6 @@ import {
   affiliateReferrals, affiliateCommissions, adminAffiliates, adminCommissions, adminAudit, reconcile, recover, reviewCommission,
   payCommission, reverseCommission, setAffiliateStatus, setAffiliateModel, onReferredDeposit, refreshProfile, siteUrl, audit as affiliateAudit,
 } from './affiliates.js';
-import { createBetbyEngine } from './betby-engine.js';
 import { previewRevshare, simulateRevshare, closeRevsharePeriod, approveRevsharePeriod, payRevsharePeriod, revshareHistory, saveRevshareCost, reconcileRevshare } from './affiliate-revshare.js';
 import { gradePlayerMarket } from './playermarkets.js';
 import { decodeJwt, maskTokens } from './jwtpeek.js';
@@ -94,8 +93,6 @@ const REF_COOKIE = 'b62_ref'; // the referral code a visitor arrived with (affil
 const REF_DAYS = 30;
 const SPORTS = ['futebol', 'basquetebol', 'tenis', 'hoquei', 'dardos', 'voleibol', 'andebol', 'futsal', 'tenismesa', 'badminton',
   'futamericano', 'basebol', 'raguebi', 'criquete', 'boxe', 'mma'];
-// BETBY mini-field height per sport, as a % of the natural size: sports with a flat field need less height.
-const BETBY_SIZE_DEFAULTS = { tenis: 76, tenismesa: 80, badminton: 84, voleibol: 88 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 // IANA-reserved / non-routable domains that no real customer can use — only bots and scanners register with
@@ -304,7 +301,7 @@ const parseJson = (v) => { try { return v ? JSON.parse(v) : null; } catch { retu
 // ---------- app ----------
 
 export function createApp(db, {
-  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betby = null, betbyCollector = null, betbyBets = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
+  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -317,19 +314,6 @@ export function createApp(db, {
 
   // Live 3D court (tennis/cricket): the TheSports widget, embedded. basketball is off (paid widget).
   const theSportsCourt = createTheSportsCourt({ thesportsLive, sportscore, log: (msg) => console.warn(`[court] ${msg}`) });
-  // BETBY mini-field matching engine — the hidden "motor" that evaluates team names server-side and locks a
-  // game to its BETBY tracker. The browser only relays BETBY's public feed (POST /api/betby/feed); the name
-  // evaluation never leaves the server. Off entirely unless BETBY is configured.
-  const betbyEngine = createBetbyEngine();
-  if (betby) betbyEngine.setAliases(getSetting(db, 'betby.aliases', []) || []);
-  // The tracker URL our engine builds for a live game, embedded in the event payload (or undefined when off
-  // / unmatched). Only live games can have a mini-field, so we skip the rest. Football is EXCLUDED on purpose:
-  // it uses OUR OWN mini-field (WinHouse ball data), so the BETBY tracker is only for basketball, tennis and
-  // the other sports.
-  const betbyTrackerFor = (e) => {
-    if (!betby || e.status !== 'live' || e.sport === 'futebol') return undefined;
-    return betbyEngine.resolve({ tracker: betby.tracker, locale: betby.locale }, { sport: e.sport, home: e.home, away: e.away, start: e.start_time }) || undefined;
-  };
   // How to frame the embedded widget. The widget renders at a FIXED size inside the iframe (`size` = the
   // iframe's height as % of its width); the visible box is a WINDOW over it (`box` = the window's height
   // as % of width) that clips the black band BELOW without resizing the court; `up` slides it to clip the
@@ -353,10 +337,6 @@ export function createApp(db, {
     return { ...base, pcSize: num(s.pcSize, base.size), pcBox: num(s.pcBox, base.box), pcUp: num(s.pcUp, base.up) };
   };
 
-  // The BETBY mini-field is read by the visitor's browser straight from the BETBY feed host; allow only
-  // that exact origin in connect-src, and only when the feature is on. The tracker iframe itself is
-  // already covered by frame-src https:.
-  const betbyConnect = betby ? (() => { try { return ` ${new URL(betby.baseUrl).origin}`; } catch { return ''; } })() : '';
   app.use((req, res, next) => {
     res.set({
       'Content-Security-Policy':
@@ -364,7 +344,7 @@ export function createApp(db, {
         // Revolut's card form, Apple Pay and Google Pay (inside our page) load from merchant.revolut.com
         // (Google Pay from pay.google.com) and put their bank check (3-D Secure) over the page.
         `default-src 'self'; img-src 'self' data: https:; style-src 'self'${revolutPay ? " 'unsafe-inline'" : ''}; script-src 'self' https://js.stripe.com${revolutPay ? ' https://merchant.revolut.com https://sandbox-merchant.revolut.com https://pay.google.com https://www.gstatic.com' : ''}; `
-        + `connect-src 'self' https://api.stripe.com${revolutPay ? ' https://*.revolut.com https://*.google.com https://google.com https://*.gstatic.com' : ''}${rapidStream?.enabled ? ' https:' : ''}${betbyConnect}; ` +
+        + `connect-src 'self' https://api.stripe.com${revolutPay ? ' https://*.revolut.com https://*.google.com https://google.com https://*.gstatic.com' : ''}${rapidStream?.enabled ? ' https:' : ''}; ` +
         // Live video (HLS) plays from the stream's own host.
         "media-src 'self' https: blob:; worker-src 'self' blob:; " +
         // Casino games run inside the page in an iframe from the provider's host.
@@ -543,9 +523,6 @@ export function createApp(db, {
   app.use('/api/admin/skins', express.json({ limit: '16mb' }));
   app.use('/api/admin/banners', express.json({ limit: '36mb' }));
   app.use('/api/admin/spotlights', express.json({ limit: '36mb' }));
-  // The BETBY feed relay: the browser POSTs the current public live board (team names / widgets) for the
-  // engine to match. A full board is larger than the 32 kb default, so this route gets its own limit.
-  app.use('/api/betby/feed', express.json({ limit: '3mb' }));
   app.use('/api', express.json({ limit: '32kb' }));
   // API answers are live data: never kept by the browser, a proxy or the installed app (PWA).
   app.use('/api', (req, res, next) => {
@@ -1010,11 +987,8 @@ export function createApp(db, {
         // Red cards of each side in play (none: null).
         redCards: e.status === 'live' && (e.red_home || e.red_away) ? { home: e.red_home || 0, away: e.red_away || 0 } : null,
         liveTracker: e.status === 'live' && (e.source === 'bzzoiro' || (e.source === 'winhouse' && e.sport === 'futebol' && !!winhouseTracker?.enabled)),
-        // A live 3D court (tennis / basketball / cricket) is available for this game (TheSports feed).
+        // A live court (tennis / cricket) is available for this game (TheSports / SportScore).
         court: theSportsCourt.covers(e),
-        // The BETBY mini-field tracker URL our hidden engine resolved for this live game (undefined when off
-        // or not yet matched). The browser just mounts it — it never does the name matching itself.
-        betbyTracker: betbyTrackerFor(e),
         // Live video on WinHouse for this game (the TV filter and the play button).
         stream: e.status === 'live' && e.source === 'winhouse' && !!winhouseFeed?.streamOf?.(e.external_id).has,
       };
@@ -1114,11 +1088,6 @@ export function createApp(db, {
       // Trial video source for live football (RapidAPI): the match page asks /api/live2/:id.
       rapidStream: !!rapidStream?.enabled,
       rapidKey: !!rapidStream,
-      // BETBY mini-field (minicampo) for sports with no native widget — public feed read in the browser;
-      // null (off) unless BETBY_BRAND_ID is set. Carries only what the tracker needs: no odds, no markets.
-      // Only what the browser needs to FETCH and relay the public BETBY feed — never the matching logic or
-      // the name catalog (those stay server-side in the engine).
-      betby: betby ? { base: betby.baseUrl, brandId: betby.brandId, tracker: betby.tracker, locale: betby.locale, all: betby.all !== false, sizes: { ...BETBY_SIZE_DEFAULTS, ...((() => { const s = getSetting(db, 'betby.sizes', null); return s && typeof s === 'object' ? s : {}; })()) } } : null,
       maintenance: m.on ? { scope: m.scope, message: m.message, since: m.since } : null,
       // WinHouse is down: the live page says why it has no games.
       liveDown: !!winhouseFeed?.liveDown?.(),
@@ -1589,21 +1558,6 @@ export function createApp(db, {
       }
       res.json({ success: true, streams });
     } catch (err) { next(err); }
-  });
-
-  // BETBY feed relay. The Railway server gets 503 from BETBY, so the browser fetches the public per-brand
-  // board and POSTs it here as { events: {id:{sport,scheduled,names}}, widgets: {id:[...]} }. The hidden
-  // engine evaluates the names against our live games and locks the confident ones. No odds, no markets —
-  // just "which BETBY event is this game". Returns the resolved tracker URLs for the live board right away.
-  app.post('/api/betby/feed', (req, res) => {
-    if (!betby) return res.status(404).json({ error: 'betby off' });
-    try {
-      betbyEngine.ingest(req.body || {});
-      const live = loadEvents("e.status = 'live'");
-      const urls = betbyEngine.urlsFor({ tracker: betby.tracker, locale: betby.locale },
-        live.map((e) => ({ id: e.id, sport: e.sport, home: e.home, away: e.away, start: e.startTime })));
-      res.json({ ok: true, urls });
-    } catch (err) { res.status(400).json({ error: String(err && err.message || err) }); }
   });
 
   // Server-sent events for a live match: score/clock/stats, ball position, actions and odds changes.
@@ -4091,62 +4045,6 @@ export function createApp(db, {
     for (const s of COURT_SPORTS) if (body[s]) saved[s] = clean(body[s], s);
     setSetting(db, 'court.crop', saved);
     res.json({ crop: cropAll() });
-  });
-
-  // BETBY mini-field size, per sport: a height as a % of the natural size (100 = default). Tennis and
-  // basketball fields have different shapes, so each sport can be tuned on its own. Only used when BETBY on.
-  const BETBY_SIZE_SPORTS = [['futebol', 'Futebol'], ['basquetebol', 'Basquete'], ['tenis', 'Ténis'], ['voleibol', 'Voleibol'], ['andebol', 'Andebol'], ['hoquei', 'Hóquei'], ['tenismesa', 'Ténis de mesa'], ['badminton', 'Badminton'], ['futamericano', 'Futebol americano'], ['basebol', 'Basebol'], ['criquete', 'Críquete'], ['dardos', 'Dardos']];
-  // Per-sport starting heights: a flat field (tennis, table tennis, badminton, volleyball) needs less than
-  // 100% of the formula or it leaves a white strip below. The admin can override any of these.
-  const betbySizes = () => ({ ...BETBY_SIZE_DEFAULTS, ...((() => { const s = getSetting(db, 'betby.sizes', null); return s && typeof s === 'object' ? s : {}; })()) });
-  admin.get('/betby-size', (_req, res) => res.json({ sizes: betbySizes(), sports: BETBY_SIZE_SPORTS, enabled: !!betby }));
-  admin.post('/betby-size', (req, res) => {
-    const body = req.body || {};
-    const saved = { ...betbySizes() };
-    for (const [s] of BETBY_SIZE_SPORTS) {
-      if (body[s] === undefined || body[s] === null) continue;
-      const v = Number(body[s]);
-      if (Number.isFinite(v)) saved[s] = Math.max(50, Math.min(200, Math.round(v)));
-    }
-    setSetting(db, 'betby.sizes', saved);
-    res.json({ sizes: saved });
-  });
-
-  // BETBY name catalog: operator-curated aliases so a WinHouse name maps to its BETBY name (the engine
-  // applies these before scoring). Each entry { from, to } — "from" is what we show, "to" is BETBY's name.
-  const betbyAliases = () => { const a = getSetting(db, 'betby.aliases', null); return Array.isArray(a) ? a : []; };
-  admin.get('/betby-aliases', (_req, res) => res.json({ aliases: betbyAliases(), enabled: !!betby }));
-  admin.post('/betby-aliases', (req, res) => {
-    const list = Array.isArray(req.body?.aliases) ? req.body.aliases : [];
-    const clean = [];
-    for (const row of list) {
-      const from = String(row?.from || '').trim().slice(0, 80);
-      const to = String(row?.to || '').trim().slice(0, 80);
-      if (from && to) clean.push({ from, to });
-      if (clean.length >= 2000) break;
-    }
-    setSetting(db, 'betby.aliases', clean);
-    betbyEngine.setAliases(clean); // the engine picks up the new catalog at once
-    res.json({ aliases: clean });
-  });
-
-  // BETBY engine diagnostic: for each live game, whether the mini-field matched, and the closest BETBY
-  // candidate with its score — so the operator sees the exact BETBY name to pin in the catalog, and whether
-  // the feed is even arriving. Read-only; the feed snapshot comes from real visitors relaying it.
-  admin.get('/betby-engine', (_req, res) => {
-    if (!betby) return res.json({ enabled: false });
-    const st = betbyEngine.status();
-    // Football is left out: it uses our own WinHouse mini-field, never the BETBY one — so the diagnostic only
-    // lists the sports the BETBY tracker actually serves (basketball, tennis, …).
-    const live = loadEvents("e.status = 'live'").filter((e) => e.sport !== 'futebol');
-    const games = live.map((e) => {
-      const ev = { sport: e.sport, home: e.home, away: e.away, start: e.startTime };
-      const url = betbyEngine.resolve({ tracker: betby.tracker, locale: betby.locale }, ev);
-      const cand = betbyEngine.candidates(ev, 1)[0] || null;
-      return { id: e.id, sport: e.sport, home: e.home, away: e.away, matched: !!url, candidate: cand };
-    }).sort((a, b) => (a.matched - b.matched) || a.sport.localeCompare(b.sport));
-    res.json({ enabled: true, status: st, feedAgeSec: st.feedAt ? Math.round((Date.now() - st.feedAt) / 1000) : null,
-      relay: { base: betby.baseUrl, brandId: betby.brandId, locale: betby.locale }, games });
   });
 
   // League manager: every league with games now (per sport), and which are switched off. Blocking hides

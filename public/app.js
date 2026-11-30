@@ -105,7 +105,7 @@ const state = {
   liveTv: false, liveSport: '',
   leagueTree: null, sideOpen: {}, leagueView: null, sportsSideQuery: '',
   casinoRewards: null, casinoRewardsAt: 0, casinoRewardsLoading: false, casinoRewardsUserId: null,
-  match: { id: null, data: null, extras: null, insights: null, picks: null, statTab: 'aovivo', tab: 'mercados', cat: 'todos', view: 'tracker', es: null, timer: null, ball: null, trail: [], actions: [], live: null, streaming: false, momHalf: 'auto', betbyUrl: null, betbyAsked: false, betbyRO: null, betbyMsg: null, betbySized: false, betbyAt: 0, betbyTries: 0, betbyDone: false, betbyGraceOver: false },
+  match: { id: null, data: null, extras: null, insights: null, picks: null, statTab: 'aovivo', tab: 'mercados', cat: 'todos', view: 'tracker', es: null, timer: null, ball: null, trail: [], actions: [], live: null, streaming: false, momHalf: 'auto' },
   slip: loadSlip(), builder: loadBuilder(), featured: null,
   promos: null, campaigns: null, freebetId: null,
   mode: 'single',
@@ -5891,9 +5891,9 @@ function leaveMatch() {
   clearInterval(m.timer);
   stopRapid();
   clearTimeout(m.clipTimer);
-  drop3D(); dropCourt3D(); dropBetby();
+  drop3D(); dropCourt3D();
   Object.assign(m, { score: null, kickoff: null, cornerWatch: null, clipGate: null, clipToken: null, clipTimer: null, clipHold: null });
-  Object.assign(m, { id: null, data: null, extras: null, insights: null, picks: null, statTab: 'aovivo', tab: 'mercados', cat: 'todos', view: 'tracker', es: null, courtAsked: false, courtFailed: false, timer: null, ball: null, prevBall: null, actions: [], live: null, streaming: false, widget: null, widgetKind: null, streamEl: null, streamKey: null, momHalf: 'auto', betbyUrl: null, betbyAsked: false, betbyRO: null, betbyMsg: null, betbySized: false, betbyAt: 0, betbyTries: 0, betbyDone: false, betbyGraceOver: false });
+  Object.assign(m, { id: null, data: null, extras: null, insights: null, picks: null, statTab: 'aovivo', tab: 'mercados', cat: 'todos', view: 'tracker', es: null, courtAsked: false, courtFailed: false, timer: null, ball: null, prevBall: null, actions: [], live: null, streaming: false, widget: null, widgetKind: null, streamEl: null, streamKey: null, momHalf: 'auto' });
   clearTimeout(m.streamTimer);
   // The mini-field slots are JS-managed and kept across refreshes (data-keep), so clear them by hand when
   // the match is left or swapped — otherwise the previous game's field would linger until the new one mounts.
@@ -7250,21 +7250,8 @@ function courtWidget(e) {
   </div>`;
 }
 
-// BETBY mini-field (minicampo): the generic live tracker, embedded as an iframe, for sports that have no
-// native widget. The URL is resolved in the browser from BETBY's public feed (public/betby-tracker.js) and
-// only ever adds a mini-field — it never changes our odds, markets or scores.
-function betbyWidget(e) {
-  return `<div class="trk" data-kind="betby">${expandBtn()}
-    <div class="trk-head"><span class="trk-team">${sideBadge(e, 'home', 'mini')}${esc(tname(e, 'home'))}</span>
-      <span class="trk-score"><b>${e.homeScore ?? 0}</b><span>-</span><b>${e.awayScore ?? 0}</b></span>
-      <span class="trk-team away">${esc(tname(e, 'away'))}${sideBadge(e, 'away', 'mini')}</span></div>
-    <div class="betby-turf"><iframe id="betbyFrame" class="betby-frame" title="Minicampo ao vivo" scrolling="no" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" loading="lazy" allow="fullscreen"></iframe></div>
-    <p class="trk-note">Minicampo ao vivo.</p>
-  </div>`;
-}
-
-// Fallback for a live game with no mini-field (no BETBY tracker and no cricket court): the team names and
-// score up top, and the "Momento do jogo" pressure graph below, so there's always a live read of the game.
+// Fallback for a live game with no court (tennis/cricket) and no football pitch: the team names and score
+// up top, and the "Momento do jogo" pressure graph below, so there's always a live read of the game.
 function momentumWidget(e) {
   return `<div class="trk trk-mom-card" data-kind="momentum">
     <div class="trk-head"><span class="trk-team">${sideBadge(e, 'home', 'mini')}${esc(tname(e, 'home'))}</span>
@@ -7272,15 +7259,6 @@ function momentumWidget(e) {
       <span class="trk-team away">${esc(tname(e, 'away'))}${sideBadge(e, 'away', 'mini')}</span></div>
     <div class="trk-mom" id="trkMom">${momentumSvg(state.match.analytics, e)}</div>
     <p class="trk-note">Momento do jogo — quem está a pressionar, do apito ao fim.</p>
-  </div>`;
-}
-// Shown for the ~1–2 s while BETBY resolves, so the pressure graph doesn't flash and get replaced.
-function betbyLoadingWidget(e) {
-  return `<div class="trk trk-mom-card" data-kind="betbyloading">
-    <div class="trk-head"><span class="trk-team">${sideBadge(e, 'home', 'mini')}${esc(tname(e, 'home'))}</span>
-      <span class="trk-score"><b>${e.homeScore ?? 0}</b><span>-</span><b>${e.awayScore ?? 0}</b><small>${esc(e.clock || '')}</small></span>
-      <span class="trk-team away">${esc(tname(e, 'away'))}${sideBadge(e, 'away', 'mini')}</span></div>
-    <div class="trk-loading"><span class="trk-spin" aria-hidden="true"></span>A carregar o minicampo…</div>
   </div>`;
 }
 function ensureMomentum() {
@@ -7321,124 +7299,31 @@ function mountLiveWidget() {
   // never left with an empty tracker area. (The BETBY mini-field was removed; its player markets stay.)
   const native = e?.status === 'live' && e.court && !state.match.courtFailed && (e.sport === 'criquete' || e.sport === 'tenis') ? 'court' : null;
   const isFootball = e?.status === 'live' && e.sport === 'futebol';
-  const betbyOn = e?.status === 'live' && !!state.config?.betby && !native && !isFootball;
-  // The mini-field is matched on the SERVER (hidden engine) and arrives on the event as `betbyTracker`. The
-  // browser never does the name matching — it only mounts the URL the server locked in.
-  if (betbyOn && e.betbyTracker && !m.betbyUrl) m.betbyUrl = e.betbyTracker;
-  // While the server is still resolving for the first time, show a short "loading" state instead of the
-  // fallback — otherwise it flashes and is then replaced by the mini-field. After a ~4 s grace it settles.
-  const betbyWaiting = betbyOn && !m.betbyUrl && !m.betbyGraceOver;
   // Our native football mini-field (2D): a live football game the provider covers (ball position / situations).
   const nativePitch = isFootball && !!e.liveTracker;
   const kind = e?.status !== 'live' ? null
     : native ? native
       : isFootball ? (nativePitch ? 'football' : 'momentum')
-        : m.betbyUrl ? 'betby'
-          : betbyWaiting ? 'betbyloading'
-            : 'momentum';
-  // On first showing a live game with BETBY on: nudge the server to (re)match now by relaying the public
-  // feed (only a browser can read it), and use the URL it returns for this game at once. Don't hold the
-  // loading state longer than ~4 s.
-  if (betbyOn && !m.betbyUrl && !m.betbyAsked) {
-    m.betbyAsked = true;
-    const want = e.id;
-    setTimeout(() => { if (state.match.id === want && !state.match.betbyUrl) { state.match.betbyGraceOver = true; if (currentRoute().page === 'jogo') mountLiveWidget(); } }, 4000);
-    import('./betby-tracker.js')
-      .then(({ relayBetby }) => relayBetby(state.config.betby))
-      .then((urls) => {
-        if (state.match.id !== want || state.match.betbyUrl) return;
-        if (urls && urls[want]) { state.match.betbyUrl = urls[want]; if (currentRoute().page === 'jogo') mountLiveWidget(); }
-      })
-      .catch(() => {});
-  }
+        : 'momentum';
   if (!kind) {
-    drop3D(); dropCourt3D(); dropBetby();
+    drop3D(); dropCourt3D();
     m.widget?.remove();
     m.widget = null;
     if (m.streamEl?.parentElement) m.streamEl.remove();
     return;
   }
   if (!m.widget || m.widgetKind !== kind) {
-    drop3D(); dropCourt3D(); dropBetby();
+    drop3D(); dropCourt3D();
     m.widget?.remove();
     const holder = document.createElement('div');
-    holder.innerHTML = kind === 'court' ? courtWidget(e) : kind === 'football' ? footballWidget(e) : kind === 'betby' ? betbyWidget(e) : kind === 'betbyloading' ? betbyLoadingWidget(e) : momentumWidget(e);
+    holder.innerHTML = kind === 'court' ? courtWidget(e) : kind === 'football' ? footballWidget(e) : momentumWidget(e);
     m.widget = holder.firstElementChild;
     m.widgetKind = kind;
-    if (kind === 'betby') { const f = $('#betbyFrame', m.widget); if (f && m.betbyUrl) f.src = m.betbyUrl; }
   }
   if (slot && m.widget.parentElement !== slot) slot.replaceChildren(m.widget);
   if (kind === 'court') ensureCourt3D();
-  else if (kind === 'betby') ensureBetbySize();
-  else if (kind === 'football') updateTracker({ instant: true }); // 2D (sem o 3D), como o mini-campo da BETBY
+  else if (kind === 'football') updateTracker({ instant: true }); // 2D, same idea as our own pitch
   else if (kind === 'momentum') ensureMomentum();
-}
-
-// The BETBY tracker iframe stacks a scoreboard, the field and an icon bar. The field is about 0.7×width
-// tall; the scoreboard and icon bar are fixed bands. We size the iframe to fit all three with a little
-// headroom so the bottom line of the field is never cut off, and keep it in step as the column resizes.
-// The size for this sport (height as % of the natural size), from the server (per-sport defaults merged with
-// the admin's own values), or null for the plain formula. A flat field like tennis needs less than 100%.
-function betbySizePct() {
-  const sport = state.match.data?.sport;
-  const sizes = state.config?.betby?.sizes || {};
-  const pct = sport ? Number(sizes[sport]) : NaN;
-  return Number.isFinite(pct) && pct > 0 ? pct : null;
-}
-function sizeBetbyFrame(frame) {
-  if (!frame) return;
-  const turf = frame.parentElement;
-  const w = turf ? turf.clientWidth : frame.clientWidth;
-  if (w <= 0) return;
-  let h = 0.72 * w + 150;
-  const pct = betbySizePct();
-  if (pct) h = h * pct / 100;
-  frame.style.height = `${Math.round(h)}px`;
-}
-// The exact height differs by sport (basketball's field is wide and short, tennis' is tall, each has its
-// own scoreboard). The formula above is only a first guess; the tracker page itself knows its real content
-// height and posts it. We listen for that message (only from the tracker's own origin) and use it, so every
-// sport fits with no cropping and no wasted space. If the tracker never posts, the formula stands.
-function betbyTrackerOrigin() {
-  try { return new URL(state.config?.betby?.tracker || '').origin; } catch { return null; }
-}
-function betbyMsgHeight(data) {
-  if (typeof data === 'number') return data;
-  if (data && typeof data === 'object') return Number(data.height ?? data.frameHeight ?? data.scrollHeight ?? data?.payload?.height ?? NaN);
-  if (typeof data === 'string' && /height/i.test(data)) {
-    try { const o = JSON.parse(data); const h = Number(o.height ?? o.frameHeight ?? NaN); if (Number.isFinite(h)) return h; } catch { /* not JSON */ }
-    const m = data.match(/(\d{3,4})/);
-    return m ? Number(m[1]) : NaN;
-  }
-  return NaN;
-}
-function ensureBetbySize() {
-  const m = state.match;
-  const frame = m.widget && $('#betbyFrame', m.widget);
-  if (!frame) return;
-  sizeBetbyFrame(frame);
-  m.betbyRO?.disconnect();
-  if (typeof ResizeObserver === 'function') {
-    m.betbyRO = new ResizeObserver(() => { if (!m.betbySized) sizeBetbyFrame(frame); });
-    m.betbyRO.observe(frame.parentElement || frame);
-  }
-  if (m.betbyMsg) window.removeEventListener('message', m.betbyMsg);
-  const origin = betbyTrackerOrigin();
-  m.betbyMsg = (ev) => {
-    if (!origin || ev.origin !== origin || state.match.widget !== m.widget) return;
-    // An explicit size set by the admin for this sport wins over whatever the tracker reports.
-    if (betbySizePct()) return;
-    const h = betbyMsgHeight(ev.data);
-    if (Number.isFinite(h) && h > 150 && h < 2400) { m.betbySized = true; frame.style.height = `${Math.round(h)}px`; }
-  };
-  window.addEventListener('message', m.betbyMsg);
-}
-function dropBetby() {
-  const m = state.match;
-  m.betbyRO?.disconnect();
-  m.betbyRO = null;
-  if (m.betbyMsg) { window.removeEventListener('message', m.betbyMsg); m.betbyMsg = null; }
-  m.betbySized = false;
 }
 
 // ---------- the football pitch in 3D (public/trk3d.js, loaded when first needed) ----------
@@ -7898,15 +7783,6 @@ async function init() {
     if (passkeyReady() && away >= LOCK_IDLE_MS) lockNow(away >= LOCK_LONG_MS ? 'long' : 'idle');
   }
   setInterval(maybeLock, 30_000);
-  // BETBY feed relay: only a browser can read BETBY's public board (the server gets 503), so in the
-  // background we fetch it and hand it to our server. The hidden server-side engine does ALL the name
-  // matching and locks each game to its mini-field; the browser never sees that logic. Opening a game is
-  // then instant because its `betbyTracker` URL is already resolved on the event.
-  if (config?.betby) {
-    const relay = () => import('./betby-tracker.js').then(({ relayBetby }) => relayBetby(config.betby)).catch(() => {});
-    relay();
-    setInterval(() => { if (!document.hidden) relay(); }, 20000);
-  }
   applyCasinoCards(config?.casinoCards);
   applyCasinoArt(config?.casinoArt);
   // A new deploy changes the version: reload once so nobody keeps an old page open for hours.
