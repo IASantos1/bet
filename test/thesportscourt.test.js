@@ -35,6 +35,17 @@ test('court: disabled when the feed manager is off', () => {
   assert.equal(createTheSportsCourt({ thesportsLive: null }).enabled, false);
 });
 
+test('court: the SportScore widget covers court sports even without the MQTT feed', () => {
+  // The embedded SportScore widget needs only SportScore; the MQTT feed is just for the 3D ball overlay.
+  // So tennis/cricket keep the mini-field when the broker is not configured (thesportsLive null).
+  const court = createTheSportsCourt({ thesportsLive: null, sportscore: { enabled: true } });
+  assert.ok(court.covers(liveTennis), 'tennis covered via SportScore alone');
+  assert.ok(court.covers({ ...liveTennis, sport: 'criquete' }), 'cricket covered via SportScore alone');
+  assert.ok(!court.covers({ ...liveTennis, sport: 'basquetebol' }), 'still only court sports');
+  // With neither the feed nor SportScore, there is no court.
+  assert.ok(!createTheSportsCourt({ thesportsLive: null, sportscore: { enabled: false } }).covers(liveTennis));
+});
+
 test('court: follow holds the feed, links by names and streams the ball', async () => {
   const { thesportsLive, st } = fakes({ ball: { x: 0.2, y: 0.8 }, score: '2-1' });
   const court = createTheSportsCourt({ thesportsLive, pollMs: 10 });

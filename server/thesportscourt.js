@@ -81,8 +81,11 @@ export function createTheSportsCourt({ thesportsLive = null, sportscore = null, 
     get enabled() { return on(); },
     bus,
     hasCourt,
-    /** True when this match can show a live 3D court (feed enabled + a court sport). */
-    covers: (ev) => on() && !!ev && ev.status === 'live' && hasCourt(ev.sport),
+    /** True when this match can show a live court for a court sport. The embedded SportScore widget needs only
+     *  SportScore (its own tracker page); the MQTT live feed (thesportsLive) is only for the 3D ball overlay,
+     *  so the court is offered whenever EITHER is available — otherwise tennis/cricket lose the mini-field
+     *  just because the MQTT broker is not configured. */
+    covers: (ev) => (on() || !!sportscore?.enabled) && !!ev && ev.status === 'live' && hasCourt(ev.sport),
     /** What a browser joining should see first. */
     snapshot: (eventId) => byEvent.get(eventId)?.last || { ball: null, score: null },
     isFollowing: (eventId) => !!byEvent.get(eventId)?.trackerId,
