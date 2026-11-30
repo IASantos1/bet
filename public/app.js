@@ -7316,13 +7316,10 @@ function mountLiveWidget() {
   }
   // Leaving the video: the trial player stops (no stream left downloading in the background).
   if (m.rapid) { stopRapid(); m.streamEl?.remove(); m.streamEl = null; m.streamKey = null; }
-  // Cricket keeps its live SportScore court. Every sport prefers the BETBY mini-field when there is one.
-  // When BETBY has no tracker for a LIVE FOOTBALL game the feed covers, we show OUR OWN pitch (the live
-  // ball, attacks and situations) instead of only the pressure graph; any other sport falls back to the
-  // pressure graph ("Momento do jogo"), so a live game is never left with an empty tracker area.
-  const native = e?.status === 'live' && e.court && e.sport === 'criquete' ? 'court' : null;
-  // Football ALWAYS uses OUR OWN mini-field, fed by WinHouse ball-position data. The BETBY mini-field is
-  // only for the other sports (basketball, tennis, …). So BETBY is off for football.
+  // Tennis and cricket use the live SportScore court (TheSports feed). Football uses OUR OWN pitch (WinHouse
+  // ball data). Every other sport falls back to the pressure graph ("Momento do jogo"), so a live game is
+  // never left with an empty tracker area. (The BETBY mini-field was removed; its player markets stay.)
+  const native = e?.status === 'live' && e.court && (e.sport === 'criquete' || e.sport === 'tenis') ? 'court' : null;
   const isFootball = e?.status === 'live' && e.sport === 'futebol';
   const betbyOn = e?.status === 'live' && !!state.config?.betby && !native && !isFootball;
   // The mini-field is matched on the SERVER (hidden engine) and arrives on the event as `betbyTracker`. The

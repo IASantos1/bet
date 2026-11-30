@@ -248,8 +248,9 @@ const stopSanctions = sanctions.start();
 // Notifications on the phone: a won bet announced within ~20 s of being settled.
 const push = createPush(db, { ...config.push, log: (m) => console.warn(`[push] ${m}`) });
 const stopPush = push.start();
-const betby = config.betby.enabled ? config.betby : null;
-if (betby) console.log(`BETBY tracker (minicampo): ligado · marca ${betby.brandId} · ${betby.baseUrl}`);
+// O minicampo (tracker) da BETBY foi removido: o ténis volta ao court da SportScore, e os outros desportos
+// usam o gráfico de momento. Já não passamos `betby` ao createApp (desliga todo o minicampo). Os MERCADOS de
+// jogador da BETBY continuam, pelo coletor abaixo (independente do minicampo).
 // Server-side BETBY market collector (player markets WinHouse does not have): opt-in, polls on a timer.
 const betbyCollector = createBetby(config.betby, { log: (m) => console.warn(`[betby] ${m}`) });
 if (betbyCollector.on) {
@@ -267,7 +268,7 @@ if (betbyCollector.on && goalApi.enabled) {
   ]);
   setInterval(runSettle, 3 * 60_000).unref();
 }
-const app = createApp(db, { feed, tennis, tennisLive, sports, casino, liveSocket, settlement, propline, winhouse, winhouseFeed, winhouseTracker, winhouseLive, rapidStream, sportscore, thesportsLive, stripe, eupago, revolutPay, bigbang, telegram, revolut, brevo, teamLogos, goalApi, backups, sanctions, push, betby, betbyCollector, betbyBets, boardCacheMs: 2000, blockReservedEmails: true, adminAlerts: true });
+const app = createApp(db, { feed, tennis, tennisLive, sports, casino, liveSocket, settlement, propline, winhouse, winhouseFeed, winhouseTracker, winhouseLive, rapidStream, sportscore, thesportsLive, stripe, eupago, revolutPay, bigbang, telegram, revolut, brevo, teamLogos, goalApi, backups, sanctions, push, betbyCollector, betbyBets, boardCacheMs: 2000, blockReservedEmails: true, adminAlerts: true });
 // Free spins played on the Palace casino that ran out of time: their money there is taken back first.
 setInterval(() => app.locals.expirePalaceSpins().catch((err) => console.warn(`free spins palace: ${err.message}`)), 5 * 60_000).unref();
 // A Palace game closed without leaving it (tab closed): its balance comes back to the wallet.
