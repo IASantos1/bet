@@ -323,9 +323,11 @@ export function createApp(db, {
   const betbyEngine = createBetbyEngine();
   if (betby) betbyEngine.setAliases(getSetting(db, 'betby.aliases', []) || []);
   // The tracker URL our engine builds for a live game, embedded in the event payload (or undefined when off
-  // / unmatched). Only live games can have a mini-field, so we skip the rest.
+  // / unmatched). Only live games can have a mini-field, so we skip the rest. Football is EXCLUDED on purpose:
+  // it uses OUR OWN mini-field (WinHouse ball data), so the BETBY tracker is only for basketball, tennis and
+  // the other sports.
   const betbyTrackerFor = (e) => {
-    if (!betby || e.status !== 'live') return undefined;
+    if (!betby || e.status !== 'live' || e.sport === 'futebol') return undefined;
     return betbyEngine.resolve({ tracker: betby.tracker, locale: betby.locale }, { sport: e.sport, home: e.home, away: e.away, start: e.start_time }) || undefined;
   };
   // How to frame the embedded widget. The widget renders at a FIXED size inside the iframe (`size` = the
@@ -4134,7 +4136,9 @@ export function createApp(db, {
   admin.get('/betby-engine', (_req, res) => {
     if (!betby) return res.json({ enabled: false });
     const st = betbyEngine.status();
-    const live = loadEvents("e.status = 'live'");
+    // Football is left out: it uses our own WinHouse mini-field, never the BETBY one — so the diagnostic only
+    // lists the sports the BETBY tracker actually serves (basketball, tennis, …).
+    const live = loadEvents("e.status = 'live'").filter((e) => e.sport !== 'futebol');
     const games = live.map((e) => {
       const ev = { sport: e.sport, home: e.home, away: e.away, start: e.startTime };
       const url = betbyEngine.resolve({ tracker: betby.tracker, locale: betby.locale }, ev);

@@ -23,6 +23,19 @@ test('scoreTeams: a confident match scores higher than a weak one, non-matches n
   assert.ok(scoreTeams('Sporting', 'Benfica') < 0.5);
 });
 
+test('team-name matching: Greek/Polish club prefixes and one-letter spelling slips still match', () => {
+  // Real diagnostic near-misses: the "AO" prefix plus a single-letter transliteration slip ("ss" vs "s").
+  assert.ok(sameTeam('Vrilissiakos', 'AO Vrilisiakos'));
+  assert.ok(sameTeam('AO Dymis', 'Dymis'));
+  assert.ok(sameTeam('AZS Uniwersytet Gdansk', 'AZS Uniwersytet Gdansk'));
+  // A whole live pair that only missed on the opponent's spelling now binds.
+  assert.ok(sameTeam('Kifisias', 'GS Kifisias'));
+  // But a one-letter tolerance must NOT fuse two genuinely different clubs/short words.
+  assert.ok(!sameTeam('Real Madrid', 'Atletico Madrid'));
+  assert.ok(!sameTeam('Porto', 'Parto')); // short words (<6): no fuzzy, stay apart
+  assert.ok(!sameTeam('Sporting', 'Benfica'));
+});
+
 const cfg = { tracker: 'https://ui.invisiblesport.com', locale: 'en-gb' };
 
 // A snapshot of the two BETBY feeds as the browser relays it: one live football event with a Statscore widget.
