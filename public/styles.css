@@ -2846,3 +2846,31 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
 .email-verify { display: grid; gap: 12px; }
 .ev-input { width: 100%; height: 50px; text-align: center; letter-spacing: 8px; font-size: 22px; font-weight: 800; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); }
 .ev-msg { min-height: 16px; color: #e0533f; margin: 0; }
+
+/* ---------- Passkeys (Face ID / impressão digital) + ecrã de bloqueio ---------- */
+.pk-login { display: grid; gap: 10px; margin-bottom: 6px; }
+.pk-login-btn { height: 48px; font-size: 14px; gap: 8px; }
+.pk-login-btn span { font-size: 18px; }
+.pk-login-or, .lock-or { text-align: center; color: var(--muted); font-size: 12px; position: relative; margin: 6px 0; }
+.pk-login-or::before, .pk-login-or::after, .lock-or::before, .lock-or::after { content: ""; position: absolute; top: 50%; width: 28%; height: 1px; background: var(--line); }
+.pk-login-or::before { left: 0; } .pk-login-or::after { right: 0; }
+form.pk-collapsed { opacity: 0.92; }
+.pk-offer { text-align: center; display: grid; gap: 10px; padding: 6px 2px; }
+.pk-offer h3 { margin: 0; }
+.pk-face, .lock-face { font-size: 46px; line-height: 1; }
+.pk-offer-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+.pk-row .pf-del { border: 1px solid var(--line); background: transparent; color: var(--muted); height: 30px; padding: 0 12px; border-radius: var(--radius); font-weight: 700; }
+.pk-row .pf-del:hover { color: #e0533f; border-color: #e0533f; }
+.pk-add-btn { margin-top: 12px; }
+
+body.locked { overflow: hidden; }
+.lock-screen { position: fixed; inset: 0; z-index: 4000; display: grid; place-items: center; padding: 20px; background: var(--bg); }
+.lock-card { width: 100%; max-width: 360px; display: grid; gap: 12px; text-align: center; }
+.lock-logo { font-size: 30px; font-weight: 900; letter-spacing: 1px; color: var(--text); }
+.lock-logo span { color: var(--brand); }
+.lock-face { font-size: 64px; margin: 4px 0; }
+.lock-title { margin: 0; font-size: 20px; }
+.lock-sub { margin: 0 0 8px; color: var(--muted); min-height: 18px; }
+.lock-face-btn { height: 50px; font-size: 15px; }
+.lock-pass { display: grid; gap: 10px; text-align: left; margin-top: 4px; }
+.lock-pass form { display: grid; gap: 10px; }

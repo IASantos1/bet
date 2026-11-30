@@ -138,6 +138,7 @@ function fmtWhen(iso) {
   return `${d.toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit' })} ${time}`;
 }
 const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+const fmtDateShort = (iso) => (iso ? new Date(iso).toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '—');
 
 function toLocalInput(iso) {
   const d = new Date(iso);
@@ -260,6 +261,204 @@ function askPromos() {
   </div>`);
 }
 
+// ---------- passkeys: "entrar com a cara / impressão digital" (WebAuthn) ----------
+// The device (Face ID / Touch ID / Windows Hello) checks the biometric and signs a challenge; the biometric
+// never leaves the phone. See server/webauthn.js. These helpers convert between the browser's ArrayBuffers
+// and the base64url strings the API uses.
+const wbToB64url = (buf) => {
+  let s = '';
+  for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const wbFromB64url = (str) => {
+  const s = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(s + '='.repeat((4 - (s.length % 4)) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+};
+const passkeySupported = () => !!(window.PublicKeyCredential && navigator.credentials && navigator.credentials.create);
+let platformAuthOK = false; // a built-in biometric (Face ID / fingerprint) is present on this device
+async function detectPlatformAuth() {
+  try { platformAuthOK = passkeySupported() && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); }
+  catch { platformAuthOK = false; }
+  return platformAuthOK;
+}
+// A passkey is set up AND the device can use it — so a quick face unlock on return is possible.
+const passkeyReady = () => platformAuthOK && !!state.user?.hasPasskey;
+
+async function enrollPasskey(label) {
+  if (!passkeySupported()) throw new Error('Este dispositivo não suporta chaves de acesso.');
+  const opt = await api('/api/me/passkey/options', { method: 'POST', body: {} });
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      challenge: wbFromB64url(opt.challenge),
+      rp: opt.rp,
+      user: { id: wbFromB64url(opt.user.id), name: opt.user.name, displayName: opt.user.displayName },
+      pubKeyCredParams: opt.pubKeyCredParams,
+      authenticatorSelection: opt.authenticatorSelection,
+      attestation: opt.attestation,
+      timeout: opt.timeout,
+      excludeCredentials: (opt.excludeCredentials || []).map((c) => ({ type: c.type, id: wbFromB64url(c.id) })),
+    },
+  });
+  if (!cred) throw new Error('Registo cancelado.');
+  const r = cred.response;
+  const { passkeys } = await api('/api/me/passkey/register', {
+    method: 'POST',
+    body: {
+      label,
+      credential: { id: cred.id, response: {
+        attestationObject: wbToB64url(r.attestationObject),
+        clientDataJSON: wbToB64url(r.clientDataJSON),
+        transports: r.getTransports ? r.getTransports() : [],
+      } },
+    },
+  });
+  if (state.user) state.user.hasPasskey = true;
+  return passkeys;
+}
+
+async function passkeyLogin() {
+  if (!passkeySupported()) throw new Error('Este dispositivo não suporta chaves de acesso.');
+  const opt = await api('/api/auth/passkey/options', { method: 'POST', body: {} });
+  const cred = await navigator.credentials.get({
+    publicKey: {
+      challenge: wbFromB64url(opt.challenge),
+      rpId: opt.rpId,
+      userVerification: opt.userVerification,
+      timeout: opt.timeout,
+      allowCredentials: (opt.allowCredentials || []).map((c) => ({ type: c.type, id: wbFromB64url(c.id) })),
+    },
+  });
+  if (!cred) throw new Error('Autenticação cancelada.');
+  const r = cred.response;
+  const { user } = await api('/api/auth/passkey/login', {
+    method: 'POST',
+    body: { credential: { id: cred.id, response: {
+      authenticatorData: wbToB64url(r.authenticatorData),
+      clientDataJSON: wbToB64url(r.clientDataJSON),
+      signature: wbToB64url(r.signature),
+      userHandle: r.userHandle ? wbToB64url(r.userHandle) : null,
+    } } },
+  });
+  return user;
+}
+
+// After signing in (by password) once, offer to set up Face ID so the next time is one tap. Asked once per
+// account per device; "agora não" is remembered so we do not nag.
+const ENROLL_ASKED = 'bet62.pkAsked';
+function enrollAskedKey() { return `${ENROLL_ASKED}.${state.user?.id || '?'}`; }
+function hasAskedEnroll() { try { return localStorage.getItem(enrollAskedKey()) === '1'; } catch { return false; } }
+function markAskedEnroll() { try { localStorage.setItem(enrollAskedKey(), '1'); } catch { /* private mode */ } }
+function maybeOfferEnroll() {
+  if (!state.user || state.user.role !== 'user') return;
+  if (!platformAuthOK || state.user.hasPasskey || hasAskedEnroll()) return;
+  if (!$('#modalBackdrop').classList.contains('hidden') || playingCasino()) return;
+  openModal('Entrar mais rápido', `<div class="pk-offer">
+      <div class="pk-face" aria-hidden="true">🙂</div>
+      <h3>Ative o Face ID / impressão digital</h3>
+      <p class="muted">Da próxima vez entra num toque, sem escrever o email nem a palavra-passe. A sua biometria fica no dispositivo — nunca é enviada para a BET62.</p>
+      <div class="pk-offer-acts">
+        <button class="outline-btn" data-action="pk-skip">Agora não</button>
+        <button class="primary-btn" data-action="pk-enroll">Ativar</button>
+      </div>
+    </div>`);
+}
+
+// ---------- inactivity lock + face unlock ----------
+// After a while idle, the session is closed and a lock screen takes over. Coming back shows only the face
+// unlock; the email/password appear after three failed tries. Opening the app after a very long time asks
+// for the password up front, still with face as an alternative.
+const LOCK_IDLE_MS = 15 * 60_000;   // close the session after this long with no activity
+const LOCK_LONG_MS = 8 * 3_600_000; // "a very long time" away → ask for the password first
+const LAST_SEEN = 'bet62.lastSeen';
+let lastActive = Date.now();
+let lockShown = false;
+let faceFails = 0;
+function touchActivity() {
+  lastActive = Date.now();
+  try { if (state.user) localStorage.setItem(LAST_SEEN, String(Date.now())); } catch { /* private mode */ }
+}
+function lastSeenAgo() {
+  try { const t = Number(localStorage.getItem(LAST_SEEN) || 0); return t ? Date.now() - t : 0; } catch { return 0; }
+}
+// Lock whenever the account is idle long enough AND a passkey makes the return a single tap (so we never
+// trap a player who has not set Face ID up behind a password every 15 minutes).
+function maybeLock() {
+  if (lockShown || !state.user || playingCasino()) return;
+  if (!passkeyReady()) return;
+  if (Date.now() - lastActive >= LOCK_IDLE_MS) lockNow(lastSeenAgo() >= LOCK_LONG_MS ? 'long' : 'idle');
+}
+async function lockNow(reason) {
+  if (lockShown || !state.user) return;
+  lockShown = true;
+  faceFails = 0;
+  // Close the server session: while locked, nothing is reachable without unlocking again.
+  await api('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
+  state.user = null;
+  updateHeader();
+  renderLock(reason);
+}
+function renderLock(reason) {
+  let el = $('#lockScreen');
+  if (!el) { el = document.createElement('div'); el.id = 'lockScreen'; document.body.append(el); }
+  const showPass = reason === 'long' || !platformAuthOK;
+  el.className = 'lock-screen';
+  el.innerHTML = `
+    <div class="lock-card">
+      <div class="lock-logo">BET<span>62</span></div>
+      <div class="lock-face" aria-hidden="true">${platformAuthOK ? '🙂' : '🔒'}</div>
+      <h2 class="lock-title">Sessão bloqueada</h2>
+      <p class="lock-sub">${platformAuthOK ? 'Desbloqueie com o seu rosto ou impressão digital.' : 'Inicie sessão para continuar.'}</p>
+      ${platformAuthOK ? '<button class="primary-btn btn-block lock-face-btn" data-action="lock-face">Desbloquear</button>' : ''}
+      <div class="lock-pass ${showPass ? '' : 'hidden'}">
+        <div class="lock-or">${platformAuthOK ? 'ou com email e palavra-passe' : ''}</div>
+        <form data-form="unlock" novalidate>
+          <div class="form-error hidden"></div>
+          <div class="field"><label>Email</label><input name="email" type="email" required autocomplete="email" placeholder="nome@email.com"></div>
+          <div class="field"><label>Palavra-passe</label><input name="password" type="password" required autocomplete="current-password" placeholder="••••••••"></div>
+          <input name="code" type="hidden">
+          <button class="outline-btn btn-block">Entrar</button>
+        </form>
+      </div>
+    </div>`;
+  document.body.classList.add('locked');
+  if (platformAuthOK && reason !== 'long') setTimeout(tryUnlockFace, 350); // the face prompt opens on its own
+}
+async function tryUnlockFace() {
+  const el = $('#lockScreen');
+  const btn = el?.querySelector('.lock-face-btn');
+  if (btn) btn.disabled = true;
+  try {
+    const user = await passkeyLogin();
+    finishUnlock(user);
+  } catch (err) {
+    faceFails++;
+    if (btn) btn.disabled = false;
+    // Three misses (or the device cannot do it): reveal the email + palavra-passe.
+    if (faceFails >= 3) {
+      const pass = el?.querySelector('.lock-pass');
+      pass?.classList.remove('hidden');
+      const sub = el?.querySelector('.lock-sub');
+      if (sub) sub.textContent = 'Não foi possível reconhecer. Use o email e a palavra-passe.';
+    } else if (err?.message && err.name !== 'NotAllowedError') {
+      const sub = el?.querySelector('.lock-sub');
+      if (sub) sub.textContent = err.message;
+    }
+  }
+}
+function finishUnlock(user) {
+  state.user = user;
+  lockShown = false;
+  faceFails = 0;
+  touchActivity();
+  document.body.classList.remove('locked');
+  $('#lockScreen')?.remove();
+  updateHeader(); renderSlip(); render({ keepScroll: true });
+  toast('Sessão desbloqueada', `Bem-vindo de volta, ${user.name.split(' ')[0]}.`);
+}
+
 function openAuth(mode) {
   if (mode === 'register') {
     const max = new Date();
@@ -310,8 +509,13 @@ function openAuth(mode) {
     });
     $('[data-reg-back]', regForm).addEventListener('click', () => showStep(0));
   } else {
+    const face = platformAuthOK;
     openModal('Entrar', `
-      <form data-form="login" novalidate>
+      ${face ? `<div class="pk-login">
+        <button class="primary-btn btn-block pk-login-btn" data-action="passkey-login"><span aria-hidden="true">🙂</span> Entrar com Face ID / impressão digital</button>
+        <div class="pk-login-or">ou com email e palavra-passe</div>
+      </div>` : ''}
+      <form data-form="login" novalidate class="${face ? 'pk-collapsed' : ''}">
         <div class="form-error hidden"></div>
         <div class="field"><label>Email</label><input name="email" type="email" required autocomplete="email" placeholder="nome@email.com"></div>
         <div class="field"><label>Palavra-passe</label><input name="password" type="password" required autocomplete="current-password" placeholder="••••••••"></div>
@@ -2883,13 +3087,36 @@ async function kycCamera() {
 }
 
 function securityView() {
-  return `<h4>Alterar palavra-passe</h4>
+  setTimeout(loadPasskeys);
+  return `<div class="pf-box"><h4>🙂 Entrar com a cara / impressão digital</h4>
+      <p class="muted small">Entre num toque, sem escrever o email nem a palavra-passe. Usa o Face ID / Touch ID / Windows Hello do próprio dispositivo — a sua biometria nunca sai do aparelho.</p>
+      <div id="passkeysBox"><div class="loading">A carregar…</div></div>
+    </div>
+    <h4>Alterar palavra-passe</h4>
     <form data-form="password"><div class="form-grid">
       <div class="field"><label>Palavra-passe atual</label><input name="currentPassword" type="password" required autocomplete="current-password"></div>
       <div class="field"><label>Nova palavra-passe (mín. 8 caracteres)</label><input name="newPassword" type="password" minlength="8" required autocomplete="new-password"></div>
       <div class="field"><label>Confirmar nova palavra-passe</label><input name="confirmPassword" type="password" minlength="8" required autocomplete="new-password"></div>
     </div><div class="form-actions"><button class="primary-btn">Alterar palavra-passe</button></div></form>
     <div class="pf-note">Ao alterar a palavra-passe, as sessões abertas noutros dispositivos são terminadas. Veja-as em <a href="#/perfil/sessoes">Sessões ativas</a>.</div>`;
+}
+function renderPasskeys(list) {
+  const box = $('#passkeysBox');
+  if (!box) return;
+  const canAdd = passkeySupported();
+  const rows = (list || []).map((p) => `<div class="pf-row plain pk-row"><div><b>${esc(p.name || 'Chave de acesso')}</b><small>Adicionada em ${esc(fmtDateShort(p.created_at))}${p.last_used_at ? ` · usada ${esc(fmtDateShort(p.last_used_at))}` : ''}</small></div>
+      <button class="pf-del" data-action="pk-remove" data-id="${p.id}">Remover</button></div>`).join('');
+  box.innerHTML = `${rows || '<p class="muted small">Ainda não tem nenhuma chave de acesso neste dispositivo.</p>'}
+    ${canAdd ? '<button class="outline-btn btn-block pk-add-btn" data-action="pk-add">➕ Adicionar Face ID / impressão digital</button>'
+      : '<p class="muted small">Este dispositivo ou navegador não suporta chaves de acesso.</p>'}`;
+}
+async function loadPasskeys() {
+  if (!$('#passkeysBox')) return;
+  try {
+    const { passkeys } = await api('/api/me/passkeys');
+    if (state.user) state.user.hasPasskey = passkeys.length > 0;
+    renderPasskeys(passkeys);
+  } catch { renderPasskeys([]); }
 }
 
 function preferencesView() {
@@ -4399,6 +4626,9 @@ function updateReady(version) {
 
 async function resume() {
   if (document.hidden || Date.now() - lastResume < 2000) return;
+  // Reopened after being idle: lock first, so the return goes through Face ID before anything loads.
+  maybeLock();
+  if (lockShown) return;
   // Back from the game's frame (a click outside it focuses the page): only the balance.
   if (playingCasino()) { refreshCasinoBalance(); return; }
   lastResume = Date.now();
@@ -4442,9 +4672,18 @@ const formHandlers = {
     }
     state.user = user;
     closeModal();
+    touchActivity();
     toast('Sessão iniciada', `Bem-vindo, ${user.name.split(' ')[0]}.`);
     updateHeader(); renderSlip(); render({ keepScroll: true });
-    setTimeout(askPromos, 2500);
+    // Offer Face ID once (so next time is one tap); otherwise ask about promotions.
+    if (platformAuthOK && !user.hasPasskey && !hasAskedEnroll()) setTimeout(maybeOfferEnroll, 900);
+    else setTimeout(askPromos, 2500);
+  },
+  // The lock screen's email + palavra-passe fallback: sign in and lift the lock.
+  async unlock(form) {
+    const d = formData(form);
+    const { user } = await api('/api/auth/login', { method: 'POST', body: { email: d.email, password: d.password, code: d.code } });
+    finishUnlock(user);
   },
   async register(form) {
     const d = formData(form);
@@ -4455,9 +4694,12 @@ const formHandlers = {
     state.user = user;
     state.pendingBonus = form.bonus?.checked === true;
     closeModal();
+    touchActivity();
     toast('Conta criada', 'Faça o seu primeiro depósito para começar a apostar.');
     updateHeader(); renderSlip();
     location.hash = '#/perfil/carteira';
+    // Offer Face ID for the next sign-in (one tap, no email/password).
+    if (platformAuthOK && !user.hasPasskey) setTimeout(maybeOfferEnroll, 1400);
   },
   async profile(form) {
     const d = formData(form);
@@ -4998,6 +5240,41 @@ document.addEventListener('click', async (e) => {
   if (action === 'close-modal') closeModal();
   else if (action === 'login') openAuth('login');
   else if (action === 'register') openAuth('register');
+  else if (action === 'passkey-login') {
+    actionEl.disabled = true;
+    try {
+      const user = await passkeyLogin();
+      state.user = user;
+      closeModal();
+      touchActivity();
+      toast('Sessão iniciada', `Bem-vindo, ${user.name.split(' ')[0]}.`);
+      updateHeader(); renderSlip(); render({ keepScroll: true });
+    } catch (err) {
+      actionEl.disabled = false;
+      // Cancelling the Face ID prompt is not an error worth shouting about; fall back to the form quietly.
+      const form = $('#modal form[data-form="login"]');
+      form?.classList.remove('pk-collapsed');
+      if (err?.name !== 'NotAllowedError' && err?.message) toast('Não foi possível', err.message, 'error');
+    }
+  }
+  else if (action === 'pk-enroll') {
+    actionEl.disabled = true;
+    try { await enrollPasskey(); markAskedEnroll(); closeModal(); toast('Face ID ativado', 'Da próxima vez entra num toque.'); }
+    catch (err) { actionEl.disabled = false; if (err?.name !== 'NotAllowedError') toast('Não foi possível', err.message || 'Tente novamente.', 'error'); }
+  }
+  else if (action === 'pk-skip') { markAskedEnroll(); closeModal(); setTimeout(askPromos, 600); }
+  else if (action === 'lock-face') tryUnlockFace();
+  else if (action === 'pk-add') {
+    actionEl.disabled = true;
+    try { await enrollPasskey(); toast('Chave de acesso adicionada'); loadPasskeys(); }
+    catch (err) { if (err?.name !== 'NotAllowedError') toast('Não foi possível', err.message || 'Tente novamente.', 'error'); }
+    finally { actionEl.disabled = false; }
+  }
+  else if (action === 'pk-remove') {
+    if (!confirm('Remover esta chave de acesso? Deixará de poder entrar com ela neste dispositivo.')) return;
+    try { const { passkeys } = await api(`/api/me/passkeys/${actionEl.dataset.id}`, { method: 'DELETE' }); state.user.hasPasskey = passkeys.length > 0; renderPasskeys(passkeys); toast('Chave removida'); }
+    catch (err) { toast('Erro', err.message, 'error'); }
+  }
   else if (action === 'casino-first-deposit') {
     if (!state.user) { openAuth('login'); return; }
     state.pendingBonus = true;
@@ -7572,8 +7849,17 @@ async function init() {
   // The board is asked for at once, alongside the settings and the account (not after them).
   const boardReq = api('/api/events');
   boardReq.catch(() => {});
-  const [config] = await Promise.all([api('/api/config').catch(() => null), refreshMe()]);
+  const [config] = await Promise.all([api('/api/config').catch(() => null), refreshMe(), detectPlatformAuth()]);
   state.config = config;
+  // Face unlock: track activity, close the session after a long idle, and — if the app was reopened after a
+  // long absence — lock straight away so the return goes through Face ID.
+  ['pointerdown', 'keydown', 'touchstart', 'visibilitychange'].forEach((ev) => document.addEventListener(ev, () => { if (!document.hidden) touchActivity(); }, { passive: true }));
+  if (state.user) {
+    touchActivity();
+    const away = lastSeenAgo();
+    if (passkeyReady() && away >= LOCK_IDLE_MS) lockNow(away >= LOCK_LONG_MS ? 'long' : 'idle');
+  }
+  setInterval(maybeLock, 30_000);
   // BETBY feed relay: only a browser can read BETBY's public board (the server gets 503), so in the
   // background we fetch it and hand it to our server. The hidden server-side engine does ALL the name
   // matching and locks each game to its mini-field; the browser never sees that logic. Opening a game is

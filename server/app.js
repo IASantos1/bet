@@ -26,6 +26,7 @@ import { rawForAdmin } from './sportscore.js';
 import { resolveTracker } from './thesportslink.js';
 import { createTheSportsCourt } from './thesportscourt.js';
 import { ensurePushTables, unseenWins, markWinsSeen } from './push.js';
+import { ensureWebauthnTables, verifyRegistration, verifyAssertion, newChallenge, rpInfo, b64url as waB64url, fromB64url as waFromB64url } from './webauthn.js';
 import {
   HttpError, createRateLimiter, hashPassword, hashToken, newSessionToken, parseEuros, verifyPassword, isLegacyHash,
 } from './security.js';
@@ -613,7 +614,8 @@ export function createApp(db, {
 
   const userById = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   // The player as the pages see it, with the promotional balances (bonus, free bets) worked out here.
-  const userOut = (u) => ({ ...publicUser(u), freebet: cents(freebetCents(db, u.id)), bonus: cents(bonusBalanceCents(db, u.id)), firstDeposit: firstDeposit(db, u.id) });
+  const hasPasskey = (userId) => { try { return !!db.prepare('SELECT 1 FROM webauthn_credentials WHERE user_id = ? LIMIT 1').get(userId); } catch { return false; } };
+  const userOut = (u) => ({ ...publicUser(u), freebet: cents(freebetCents(db, u.id)), bonus: cents(bonusBalanceCents(db, u.id)), firstDeposit: firstDeposit(db, u.id), hasPasskey: hasPasskey(u.id) });
   // Generates a 6-digit email-confirmation code, stores it and sends it (only when Brevo is configured).
   async function sendEmailCode(userId, email, name) {
     const code = String(Math.floor(100000 + Math.random() * 900000));
@@ -1769,6 +1771,129 @@ export function createApp(db, {
     if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token));
     res.clearCookie(COOKIE, { path: '/' });
     res.json({ ok: true });
+  });
+
+  // ---------- passkeys (Face ID / impressão digital), webauthn.js ----------
+  // "Entrar com a cara": the phone checks the biometric and signs a challenge; we only keep a public key. The
+  // challenge is issued here, stored once and consumed on the matching reply (so it cannot be replayed), with
+  // a short-lived cookie pointing to it.
+  ensureWebauthnTables(db);
+  const WA_COOKIE = 'cb_wa';
+  const WA_TTL = 300_000; // 5 min
+  const listPasskeys = (userId) => db.prepare(
+    'SELECT id, name, created_at, last_used_at FROM webauthn_credentials WHERE user_id = ? ORDER BY created_at DESC'
+  ).all(userId);
+  const deviceLabel = (ua = '') => {
+    const s = String(ua);
+    if (/iphone/i.test(s)) return 'iPhone';
+    if (/ipad/i.test(s)) return 'iPad';
+    if (/android/i.test(s)) return 'Telemóvel Android';
+    if (/mac os x|macintosh/i.test(s)) return 'Mac';
+    if (/windows/i.test(s)) return 'Windows';
+    return 'Este dispositivo';
+  };
+  function stashChallenge(res, kind, userId = null) {
+    const id = newSessionToken();
+    const challenge = newChallenge();
+    db.prepare('DELETE FROM webauthn_challenges WHERE expires_at <= ?').run(nowIso());
+    db.prepare('INSERT INTO webauthn_challenges (id, challenge, user_id, kind, expires_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, challenge, userId, kind, new Date(Date.now() + WA_TTL).toISOString());
+    res.cookie(WA_COOKIE, id, { httpOnly: true, sameSite: 'lax', secure: config.isProduction, maxAge: WA_TTL, path: '/' });
+    return challenge;
+  }
+  function takeChallenge(req, res, kind) {
+    const id = parseCookies(req.headers.cookie)[WA_COOKIE];
+    res.clearCookie(WA_COOKIE, { path: '/' });
+    const row = id ? db.prepare('SELECT * FROM webauthn_challenges WHERE id = ?').get(id) : null;
+    if (row) db.prepare('DELETE FROM webauthn_challenges WHERE id = ?').run(id);
+    if (!row || row.kind !== kind || Date.parse(row.expires_at) <= Date.now()) {
+      throw new HttpError(400, 'Pedido expirado. Tente novamente.');
+    }
+    return row;
+  }
+
+  app.get('/api/me/passkeys', requireUser, (req, res) => res.json({ passkeys: listPasskeys(req.user.id) }));
+
+  // Enrolment (while signed in): the browser options to create a platform passkey.
+  app.post('/api/me/passkey/options', requireUser, (req, res) => {
+    const { rpId } = rpInfo(req);
+    const challenge = stashChallenge(res, 'register', req.user.id);
+    const existing = db.prepare('SELECT cred_id FROM webauthn_credentials WHERE user_id = ?').all(req.user.id);
+    res.json({
+      challenge,
+      rp: { id: rpId, name: 'BET62' },
+      user: { id: waB64url(Buffer.from(`u${req.user.id}`)), name: req.user.email, displayName: req.user.name },
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+      authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
+      attestation: 'none',
+      excludeCredentials: existing.map((c) => ({ type: 'public-key', id: c.cred_id })),
+      timeout: 60_000,
+    });
+  });
+
+  app.post('/api/me/passkey/register', requireUser, (req, res) => {
+    const row = takeChallenge(req, res, 'register');
+    if (row.user_id !== req.user.id) throw new HttpError(400, 'Pedido inválido.');
+    const { rpId, origins } = rpInfo(req);
+    const resp = req.body?.credential?.response;
+    if (!resp?.attestationObject || !resp?.clientDataJSON) throw new HttpError(400, 'Dados em falta.');
+    let out;
+    try {
+      out = verifyRegistration({
+        attestationObject: waFromB64url(resp.attestationObject), clientDataJSON: waFromB64url(resp.clientDataJSON),
+        challenge: row.challenge, origins, rpId,
+      });
+    } catch (err) { throw new HttpError(400, `Não foi possível registar: ${err.message}`); }
+    if (db.prepare('SELECT 1 FROM webauthn_credentials WHERE cred_id = ?').get(out.credId)) {
+      throw new HttpError(409, 'Esta chave já está registada.');
+    }
+    const label = str(req.body?.label, 40) || deviceLabel(req.get('user-agent'));
+    const transports = Array.isArray(resp.transports) ? resp.transports.join(',').slice(0, 60) : null;
+    db.prepare('INSERT INTO webauthn_credentials (user_id, cred_id, public_key, alg, counter, transports, name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(req.user.id, out.credId, JSON.stringify(out.jwk), out.alg, out.signCount, transports, label, nowIso());
+    res.status(201).json({ passkeys: listPasskeys(req.user.id) });
+  });
+
+  app.delete('/api/me/passkeys/:id', requireUser, (req, res) => {
+    db.prepare('DELETE FROM webauthn_credentials WHERE id = ? AND user_id = ?').run(Number(req.params.id), req.user.id);
+    res.json({ passkeys: listPasskeys(req.user.id) });
+  });
+
+  // Sign-in with a passkey: discoverable, so no email needed — the browser offers the saved passkeys and the
+  // device (Face ID / fingerprint) proves it. A passkey already combines possession + biometric, so it needs
+  // no extra code.
+  app.post('/api/auth/passkey/options', (req, res) => {
+    const { rpId } = rpInfo(req);
+    const challenge = stashChallenge(res, 'login', null);
+    res.json({ challenge, rpId, userVerification: 'required', allowCredentials: [], timeout: 60_000 });
+  });
+
+  app.post('/api/auth/passkey/login', (req, res) => {
+    const row = takeChallenge(req, res, 'login');
+    const { rpId, origins } = rpInfo(req);
+    const cred = req.body?.credential;
+    const resp = cred?.response;
+    if (!cred?.id || !resp?.authenticatorData || !resp?.clientDataJSON || !resp?.signature) throw new HttpError(400, 'Dados em falta.');
+    const stored = db.prepare('SELECT * FROM webauthn_credentials WHERE cred_id = ?').get(String(cred.id));
+    if (!stored) throw new HttpError(401, 'Chave não reconhecida. Use o email e a palavra-passe.');
+    const user = userById(stored.user_id);
+    if (!user) throw new HttpError(401, 'Conta não encontrada.');
+    if (user.banned_at) throw new HttpError(403, 'Esta conta está bloqueada. Contacte o apoio.');
+    let out;
+    try {
+      out = verifyAssertion({
+        authenticatorData: waFromB64url(resp.authenticatorData), clientDataJSON: waFromB64url(resp.clientDataJSON),
+        signature: waFromB64url(resp.signature), jwk: JSON.parse(stored.public_key),
+        challenge: row.challenge, origins, rpId, storedCount: stored.counter,
+      });
+    } catch (err) { throw new HttpError(401, `Falha na verificação: ${err.message}`); }
+    db.prepare('UPDATE webauthn_credentials SET counter = ?, last_used_at = ? WHERE id = ?').run(out.signCount, nowIso(), stored.id);
+    startSession(res, user.id, req);
+    if (casino?.enabled && !user.casino_active) {
+      casino.recoverStranded(user).then((back) => { if (back > 0) console.log(`casino: ${(back / 100).toFixed(2)} € presos devolvidos ao utilizador ${user.id} (passkey)`); }).catch(() => {});
+      app.locals.watchStranded?.(user.id);
+    }
+    res.json({ user: userOut(user) });
   });
 
   // ---------- account ----------

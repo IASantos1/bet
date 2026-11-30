@@ -19,6 +19,7 @@
 - **Rate limit** no login (10/15min) e registo (10/h).
 - **2FA (TOTP)** para administradores; password mín. 8 (scrypt).
 - ✅ **2FA obrigatório** para todos os admins em produção (painel bloqueado sem 2FA ativo; ecrã de configuração forçado).
+- ✅ **Chaves de acesso / Passkeys (WebAuthn)**: entrada com Face ID / impressão digital do próprio dispositivo (FIDO2, ES256/RS256 verificado no servidor; a biometria nunca sai do aparelho). Bloqueio por inatividade com desbloqueio pela cara e recurso a email/palavra-passe após 3 tentativas.
 
 ## 3. Bloqueios — ✅ Muito completo
 Banido (`banned_at`), autoexclusão (`excluded_until`), promoções bloqueadas (`promo_blocked`), sanções (AML), manutenção (jogadores veem fechado, admin não). Aplicados em apostas, depósito, casino e afiliado.
