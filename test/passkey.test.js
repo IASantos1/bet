@@ -82,6 +82,14 @@ test('passkey: enrol while signed in, then sign in again with only the passkey',
     assert.equal(passkeys.length, 1);
     assert.equal(passkeys[0].name, 'iPhone de teste');
 
+    // Login options with an email return ONLY that account's keys (so the phone shows just that one);
+    // without an email they stay discoverable (empty = the phone offers every saved passkey).
+    const targeted = await (await fetch(`${base}/api/auth/passkey/options`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'admin@classicbet.local' }) })).json();
+    assert.equal(targeted.allowCredentials.length, 1);
+    assert.equal(targeted.allowCredentials[0].id, b64(auth.credId));
+    const discover = await (await fetch(`${base}/api/auth/passkey/options`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+    assert.equal(discover.allowCredentials.length, 0);
+
     // --- fresh client (no session): sign in with the passkey only ---
     const lOptRes = await fetch(`${base}/api/auth/passkey/options`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const lOpt = await lOptRes.json();

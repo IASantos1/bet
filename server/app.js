@@ -1864,8 +1864,16 @@ export function createApp(db, {
   // no extra code.
   app.post('/api/auth/passkey/options', (req, res) => {
     const { rpId } = rpInfo(req);
+    // With an email, we return only that account's keys, so the phone shows just that one (not every passkey
+    // saved for the site). Without it, the login stays discoverable (the phone offers all saved accounts).
+    const email = str(req.body?.email, 160).toLowerCase();
+    let allowCredentials = [];
+    if (email && EMAIL_RE.test(email)) {
+      const u = db.prepare('SELECT id FROM users WHERE email = ?').get(email);
+      if (u) allowCredentials = db.prepare('SELECT cred_id FROM webauthn_credentials WHERE user_id = ?').all(u.id).map((c) => ({ type: 'public-key', id: c.cred_id }));
+    }
     const challenge = stashChallenge(res, 'login', null);
-    res.json({ challenge, rpId, userVerification: 'required', allowCredentials: [], timeout: 60_000 });
+    res.json({ challenge, rpId, userVerification: 'required', allowCredentials, timeout: 60_000 });
   });
 
   app.post('/api/auth/passkey/login', (req, res) => {

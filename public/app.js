@@ -319,9 +319,15 @@ async function enrollPasskey(label) {
   return passkeys;
 }
 
-async function passkeyLogin() {
+// Remember the last account used on this device, so the Face ID prompt targets only that email (the phone
+// shows just that passkey, not every account saved for the site).
+const LAST_EMAIL = 'bet62.lastEmail';
+const rememberEmail = (e) => { try { if (e) localStorage.setItem(LAST_EMAIL, e); } catch { /* private mode */ } };
+const rememberedEmail = () => { try { return localStorage.getItem(LAST_EMAIL) || ''; } catch { return ''; } };
+
+async function passkeyLogin(email) {
   if (!passkeySupported()) throw new Error('Este dispositivo não suporta chaves de acesso.');
-  const opt = await api('/api/auth/passkey/options', { method: 'POST', body: {} });
+  const opt = await api('/api/auth/passkey/options', { method: 'POST', body: email ? { email } : {} });
   const cred = await navigator.credentials.get({
     publicKey: {
       challenge: wbFromB64url(opt.challenge),
@@ -342,6 +348,7 @@ async function passkeyLogin() {
       userHandle: r.userHandle ? wbToB64url(r.userHandle) : null,
     } } },
   });
+  rememberEmail(user.email);
   return user;
 }
 
@@ -395,6 +402,7 @@ async function lockNow(reason) {
   if (lockShown || !state.user) return;
   lockShown = true;
   faceFails = 0;
+  rememberEmail(state.user.email); // so the unlock face prompt shows only this account
   // Close the server session: while locked, nothing is reachable without unlocking again.
   await api('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
   state.user = null;
@@ -432,7 +440,7 @@ async function tryUnlockFace() {
   const btn = el?.querySelector('.lock-face-btn');
   if (btn) btn.disabled = true;
   try {
-    const user = await passkeyLogin();
+    const user = await passkeyLogin(rememberedEmail());
     finishUnlock(user);
   } catch (err) {
     faceFails++;
@@ -451,6 +459,7 @@ async function tryUnlockFace() {
 }
 function finishUnlock(user) {
   state.user = user;
+  rememberEmail(user.email);
   lockShown = false;
   faceFails = 0;
   touchActivity();
@@ -4673,6 +4682,7 @@ const formHandlers = {
       throw err;
     }
     state.user = user;
+    rememberEmail(user.email);
     closeModal();
     touchActivity();
     toast('Sessão iniciada', `Bem-vindo, ${user.name.split(' ')[0]}.`);
@@ -4695,6 +4705,7 @@ const formHandlers = {
       body: { name: d.name, email: d.email, birthdate: d.birthdate, phone: d.phone, nationality: d.nationality, profession: d.profession, country: d.country, address: d.address, postalCode: d.postalCode, idNumber: d.idNumber, nif: d.nif, password: d.password, acceptTerms: form.acceptTerms.checked, promos: form.promos.checked, welcomeBonusAccepted: form.bonus?.checked === true, ref: referralCode() || undefined },
     });
     state.user = user;
+    rememberEmail(user.email);
     state.pendingBonus = form.bonus?.checked === true;
     closeModal();
     touchActivity();
@@ -5246,7 +5257,8 @@ document.addEventListener('click', async (e) => {
   else if (action === 'passkey-login') {
     actionEl.disabled = true;
     try {
-      const user = await passkeyLogin();
+      const typed = $('#modal input[name="email"]')?.value.trim().toLowerCase();
+      const user = await passkeyLogin(typed || rememberedEmail());
       state.user = user;
       closeModal();
       touchActivity();
