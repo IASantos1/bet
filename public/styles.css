@@ -2855,6 +2855,7 @@ html.light .trk-mom { --ld-home: #3b4652; --ld-away: #22b14c; }
 .pk-login-or::before, .pk-login-or::after, .lock-or::before, .lock-or::after { content: ""; position: absolute; top: 50%; width: 28%; height: 1px; background: var(--line); }
 .pk-login-or::before { left: 0; } .pk-login-or::after { right: 0; }
 form.pk-collapsed { opacity: 0.92; }
+.pk-hint { font-size: 12.5px; color: var(--text-2); background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; }
 .pk-offer { text-align: center; display: grid; gap: 10px; padding: 6px 2px; }
 .pk-offer h3 { margin: 0; }
 .pk-face, .lock-face { font-size: 46px; line-height: 1; }

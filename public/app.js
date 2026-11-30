@@ -351,9 +351,10 @@ const ENROLL_ASKED = 'bet62.pkAsked';
 function enrollAskedKey() { return `${ENROLL_ASKED}.${state.user?.id || '?'}`; }
 function hasAskedEnroll() { try { return localStorage.getItem(enrollAskedKey()) === '1'; } catch { return false; } }
 function markAskedEnroll() { try { localStorage.setItem(enrollAskedKey(), '1'); } catch { /* private mode */ } }
-function maybeOfferEnroll() {
+let pkStale = false; // a passkey login just failed because the server has no matching key → re-offer setup
+function maybeOfferEnroll(force = false) {
   if (!state.user || state.user.role !== 'user') return;
-  if (!platformAuthOK || state.user.hasPasskey || hasAskedEnroll()) return;
+  if (!platformAuthOK || state.user.hasPasskey || (!force && hasAskedEnroll())) return;
   if (!$('#modalBackdrop').classList.contains('hidden') || playingCasino()) return;
   openModal('Entrar mais rápido', `<div class="pk-offer">
       <div class="pk-face" aria-hidden="true">🙂</div>
@@ -513,6 +514,7 @@ function openAuth(mode) {
     openModal('Entrar', `
       ${face ? `<div class="pk-login">
         <button class="primary-btn btn-block pk-login-btn" data-action="passkey-login"><span aria-hidden="true">🙂</span> Entrar com Face ID / impressão digital</button>
+        <div class="pk-hint hidden" id="pkHint"></div>
         <div class="pk-login-or">ou com email e palavra-passe</div>
       </div>` : ''}
       <form data-form="login" novalidate class="${face ? 'pk-collapsed' : ''}">
@@ -4675,8 +4677,9 @@ const formHandlers = {
     touchActivity();
     toast('Sessão iniciada', `Bem-vindo, ${user.name.split(' ')[0]}.`);
     updateHeader(); renderSlip(); render({ keepScroll: true });
-    // Offer Face ID once (so next time is one tap); otherwise ask about promotions.
-    if (platformAuthOK && !user.hasPasskey && !hasAskedEnroll()) setTimeout(maybeOfferEnroll, 900);
+    // Offer Face ID (so next time is one tap); if a passkey login just failed for lack of a server key,
+    // re-offer even if asked before, so the stale key is replaced. Otherwise ask about promotions.
+    if (platformAuthOK && !user.hasPasskey && (pkStale || !hasAskedEnroll())) { const f = pkStale; pkStale = false; setTimeout(() => maybeOfferEnroll(f), 900); }
     else setTimeout(askPromos, 2500);
   },
   // The lock screen's email + palavra-passe fallback: sign in and lift the lock.
@@ -5251,10 +5254,19 @@ document.addEventListener('click', async (e) => {
       updateHeader(); renderSlip(); render({ keepScroll: true });
     } catch (err) {
       actionEl.disabled = false;
-      // Cancelling the Face ID prompt is not an error worth shouting about; fall back to the form quietly.
+      // Cancelling the Face ID prompt is not an error worth shouting about; just fall back to the form.
       const form = $('#modal form[data-form="login"]');
       form?.classList.remove('pk-collapsed');
-      if (err?.name !== 'NotAllowedError' && err?.message) toast('Não foi possível', err.message, 'error');
+      if (err?.name === 'NotAllowedError' || err?.name === 'AbortError') return;
+      // A key the server does not know (reinstalled app, new device, or set up before a reset): guide to
+      // email + palavra-passe. After they sign in, we re-offer Face ID, which replaces the stale key.
+      const hint = $('#pkHint');
+      if (err?.status === 401) pkStale = true;
+      const msg = err?.status === 401
+        ? 'Essa chave já não está ativa aqui. Entre com email e palavra-passe — a seguir pode voltar a ativar o Face ID.'
+        : (err?.message || 'Tente com email e palavra-passe.');
+      if (hint) { hint.textContent = msg; hint.classList.remove('hidden'); } else toast('Entre com email e palavra-passe', msg);
+      setTimeout(() => $('#modal input[name="email"]')?.focus(), 30);
     }
   }
   else if (action === 'pk-enroll') {
