@@ -1104,7 +1104,7 @@ async function loadTab() {
     else if (tab === 'thesports') {
       lastTheSports = await api('/api/admin/thesports');
       const crop = await api('/api/admin/court-crop').catch(() => null);
-      main.innerHTML = adminTheSports(lastTheSports) + (crop ? adminCourtCrop(crop) : '');
+      main.innerHTML = adminTheSports(lastTheSports) + (crop ? adminCourtCrop(crop) : '') + adminNexray();
       applyCourtCropVars();
       // While the tab is open, refresh the live table every 2 s.
       liveTimer = setInterval(async () => {
@@ -1440,6 +1440,18 @@ const ccReadSliders = (s) => ({
   box: Number($(`input[data-cc="box"][data-sport="${s}"]`)?.value),
   up: Number($(`input[data-cc="up"][data-sport="${s}"]`)?.value),
 });
+// Diagnostic inspector for the nexray "court" feed: enter an EventID (from their board) and see whether the
+// ball-position field (XY) is sent for that sport — to evaluate our own mini-field. Aviso: dados licenciados.
+function adminNexray() {
+  return `<div class="panel" id="nexray">
+    <div class="section-head"><h2>Inspetor nexray (court) — descobrir posição de bola</h2></div>
+    <p class="muted">Liga ao WebSocket <code>/court</code> da nexray, subscreve um <b>EventID</b> (o id do jogo no feed deles) e mostra as mensagens cruas — destacando se o campo <b>XY</b> (posição de bola) vem preenchido e em que formato. Serve para avaliar se dá para o nosso minicampo (sobretudo basquete). <b>Aviso:</b> é um feed de dados licenciados (Betradar via betkeydemo); isto só inspeciona para avaliar — servi-lo aos jogadores precisa de licença própria.</p>
+    <div class="form-actions"><label class="field adm-inline">EventID <input id="nxEid" placeholder="02H43X141906999" maxlength="48" autocomplete="off"></label>
+      <button class="ghost-btn btn-sm" data-action="nexray-court">Inspecionar (8s)</button></div>
+    <pre id="nxOut" class="raw-odds hidden"></pre>
+  </div>`;
+}
+
 function adminCourtCrop(d) {
   ccInit(d.crop || {});
   return `<div class="panel court-crop" id="courtCrop">
@@ -3041,6 +3053,15 @@ document.addEventListener('click', async (e) => {
       box.textContent = JSON.stringify(r, null, 2);
       box.classList.remove('hidden');
     } catch (err) { toast('Erro', err.message, 'error'); }
+    actionEl.disabled = false;
+  } else if (action === 'nexray-court') {
+    const box = $('#nxOut');
+    actionEl.disabled = true;
+    if (box) { box.textContent = 'A ligar ao /court e a capturar ~8 s…'; box.classList.remove('hidden'); }
+    try {
+      const r = await api('/api/admin/nexray/court', { method: 'POST', body: { eventId: $('#nxEid')?.value.trim() } });
+      if (box) box.textContent = `${r.xySeen ? '✅ XY PREENCHIDO — há posição de bola!' : '⚠️ XY vazio em todas as mensagens capturadas.'}\n\n${JSON.stringify(r, null, 2)}`;
+    } catch (err) { if (box) box.textContent = err.message; toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
   } else if (action === 'special-settle') {
     const word = { won: 'GANHA', lost: 'PERDIDA', void: 'ANULADA' }[actionEl.dataset.result];

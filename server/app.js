@@ -4174,6 +4174,16 @@ export function createApp(db, {
     } catch (err) { next(err); }
   });
 
+  // nexray "court" feed inspector (diagnostic only): connect to the Socket.IO /court namespace, subscribe to
+  // one EventID and capture a few seconds of frames, to see whether the ball-position field (XY) is sent —
+  // and in what format — for a given sport. Nothing reaches players; this only evaluates a third-party feed.
+  admin.post('/nexray/court', async (req, res, next) => {
+    try {
+      const { inspectCourt } = await import('./nexray.js');
+      res.json(await inspectCourt(req.body?.eventId, { url: str(req.body?.url, 200) || undefined, ms: 8000 }));
+    } catch (err) { next(err); }
+  });
+
   // WinHouse: what /ajax/livestream answers for a game and the HLS address made from it (works with
   // WINHOUSE_HLS off, to check access first). Tokens are shortened: the result is meant to be shared.
   admin.post('/winhouse/video', async (req, res, next) => {
