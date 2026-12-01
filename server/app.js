@@ -4180,7 +4180,7 @@ export function createApp(db, {
   admin.post('/nexray/court', async (req, res, next) => {
     try {
       const { inspectCourt } = await import('./nexray.js');
-      res.json(await inspectCourt(req.body?.eventId, { url: str(req.body?.url, 200) || undefined, ms: 8000 }));
+      res.json(await inspectCourt(req.body?.eventId, { url: str(req.body?.url, 200) || undefined, ms: Number(req.body?.ms) || 15000 }));
     } catch (err) { next(err); }
   });
 

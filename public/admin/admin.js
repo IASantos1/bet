@@ -1447,7 +1447,7 @@ function adminNexray() {
     <div class="section-head"><h2>Inspetor nexray (court) — descobrir posição de bola</h2></div>
     <p class="muted">Liga ao WebSocket <code>/court</code> da nexray, subscreve um <b>EventID</b> (o id do jogo no feed deles) e mostra as mensagens cruas — destacando se o campo <b>XY</b> (posição de bola) vem preenchido e em que formato. Serve para avaliar se dá para o nosso minicampo (sobretudo basquete). <b>Aviso:</b> é um feed de dados licenciados (Betradar via betkeydemo); isto só inspeciona para avaliar — servi-lo aos jogadores precisa de licença própria.</p>
     <div class="form-actions"><label class="field adm-inline">EventID <input id="nxEid" placeholder="02H43X141906999" maxlength="48" autocomplete="off"></label>
-      <button class="ghost-btn btn-sm" data-action="nexray-court">Inspecionar (8s)</button></div>
+      <button class="ghost-btn btn-sm" data-action="nexray-court">Inspecionar (15s)</button></div>
     <pre id="nxOut" class="raw-odds hidden"></pre>
   </div>`;
 }
@@ -3057,10 +3057,11 @@ document.addEventListener('click', async (e) => {
   } else if (action === 'nexray-court') {
     const box = $('#nxOut');
     actionEl.disabled = true;
-    if (box) { box.textContent = 'A ligar ao /court e a capturar ~8 s…'; box.classList.remove('hidden'); }
+    if (box) { box.textContent = 'A ligar ao /court e a capturar ~15 s…'; box.classList.remove('hidden'); }
     try {
-      const r = await api('/api/admin/nexray/court', { method: 'POST', body: { eventId: $('#nxEid')?.value.trim() } });
-      if (box) box.textContent = `${r.xySeen ? '✅ XY PREENCHIDO — há posição de bola!' : '⚠️ XY vazio em todas as mensagens capturadas.'}\n\n${JSON.stringify(r, null, 2)}`;
+      const r = await api('/api/admin/nexray/court', { method: 'POST', body: { eventId: $('#nxEid')?.value.trim(), ms: 15000 } });
+      const flow = r.xySeen ? `✅ XY PREENCHIDO — ${r.xyFrames}/${r.frameCount} frames com bola, ${r.xyDistinct} posições distintas.` : '⚠️ XY vazio em todas as mensagens capturadas.';
+      if (box) box.textContent = `${flow}\n\n${JSON.stringify(r, null, 2)}`;
     } catch (err) { if (box) box.textContent = err.message; toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
   } else if (action === 'special-settle') {

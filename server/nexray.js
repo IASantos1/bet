@@ -10,7 +10,7 @@
 const NS = '42/court,';
 
 /** Connect, subscribe, listen for `ms`, and return the raw + parsed frames (highlighting the XY field). */
-export function inspectCourt(eventId, { url = 'wss://lc.nexray.app/socket.io/?EIO=4&transport=websocket', ms = 8000 } = {}) {
+export function inspectCourt(eventId, { url = 'wss://lc.nexray.app/socket.io/?EIO=4&transport=websocket', ms = 15000 } = {}) {
   const WS = globalThis.WebSocket;
   const id = String(eventId || '').trim();
   if (typeof WS !== 'function') return Promise.resolve({ error: 'Este servidor não tem WebSocket (precisa de Node 22+).' });
@@ -28,10 +28,12 @@ export function inspectCourt(eventId, { url = 'wss://lc.nexray.app/socket.io/?EI
       clearTimeout(timer);
       try { ws.send(`${NS}["Unsubscribe_",{"EventID":"${id}"}]`); } catch { /* closing */ }
       try { ws.close(); } catch { /* already closed */ }
+      const xyFrames = out.frames.filter((f) => f.XY != null && f.XY !== '').length;
       resolve({
         url: out.url, eventId: out.eventId, open: out.open, nsConnected: out.nsConnected, subscribed: out.subscribed,
         xySeen: out.xyValues.size > 0, xyValues: [...out.xyValues].slice(0, 25),
-        frameCount: out.frames.length, frames: out.frames.slice(0, 50), raw: out.raw, error: out.error,
+        frameCount: out.frames.length, xyFrames, xyDistinct: out.xyValues.size,
+        frames: out.frames.slice(0, 80), raw: out.raw, error: out.error,
       });
     };
 
