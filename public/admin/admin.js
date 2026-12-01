@@ -1920,7 +1920,9 @@ function winhousePanel(w) {
       <button class="ghost-btn btn-sm" data-action="winhouse-health">Testar WinHouse</button>
       <button class="ghost-btn btn-sm" data-action="winhouse-markets">Ver mercados do jogo</button>
       <button class="ghost-btn btn-sm" data-action="winhouse-markets" data-live="1">Ver mercados ao vivo</button>
-      <button class="ghost-btn btn-sm" data-action="winhouse-tracker">Ver tracker</button>
+      <button class="ghost-btn btn-sm" data-action="winhouse-tracker">Ver tracker (futebol)</button>
+      <button class="ghost-btn btn-sm" data-action="winhouse-tracker" data-sport-id="2">Tracker basquete</button>
+      <button class="ghost-btn btn-sm" data-action="winhouse-tracker" data-sport-id="5">Tracker ténis</button>
       <button class="ghost-btn btn-sm" data-action="winhouse-video">Ver vídeo (HLS)</button>
       <button class="ghost-btn btn-sm" data-action="winhouse-discover">Descobrir rotas</button>
       <button class="ghost-btn btn-sm" data-action="winhouse-copy">Copiar resultado</button></div>
@@ -3035,7 +3037,7 @@ document.addEventListener('click', async (e) => {
     const box = $('#whOut');
     actionEl.disabled = true;
     try {
-      const r = await api('/api/admin/winhouse/tracker', { method: 'POST', body: { gameId: $('#whGame')?.value.trim() || null } });
+      const r = await api('/api/admin/winhouse/tracker', { method: 'POST', body: { gameId: $('#whGame')?.value.trim() || null, sportId: actionEl.dataset.sportId || null } });
       box.textContent = JSON.stringify(r, null, 2);
       box.classList.remove('hidden');
     } catch (err) { toast('Erro', err.message, 'error'); }

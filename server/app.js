@@ -9,7 +9,7 @@ import { parseLivestream, sessionRefused } from './whlive.js';
 import { divisionOf } from './footballdivisions.js';
 import { COUNTRY_SPORTS, leagueCountry } from './countryleagues.js';
 import { TOUR_GROUPS, tourOf, tourLabel } from './tennistours.js';
-import { LEAGUE_TREES, leagueKey, skippedLeagues, SOURCE as WH_SOURCE, SPORT_MARKETS as WH_SPORT_MARKETS, namedWinnerMarket, eventsOf, liveGamesByRank, cappedClock, sameGame, teamKey } from './winhouse.js';
+import { LEAGUE_TREES, leagueKey, skippedLeagues, SOURCE as WH_SOURCE, SPORT_MARKETS as WH_SPORT_MARKETS, namedWinnerMarket, eventsOf, liveGamesByRank, cappedClock, sameGame, teamKey, SPORTS as WH_SPORTS } from './winhouse.js';
 import { summary as providerSummary } from './providerlimit.js';
 import { nowIso, tx, getSetting, setSetting } from './db.js';
 import { createSkins, SkinError } from './skins.js';
@@ -4152,11 +4152,15 @@ export function createApp(db, {
       if (!winhouseTracker?.enabled) throw new HttpError(409, 'Tracker WinHouse desligado: defina WINHOUSE_BASE_URL (e não WINHOUSE_TRACKER=0).');
       const gameId = /^\d{1,15}$/.test(String(req.body?.gameId || '')) ? String(req.body.gameId) : null;
       if (gameId) return res.json(await winhouseTracker.inspect(gameId));
-      // No game given: football games WinHouse has in play right now (a match already over answers
-      // "This match is no longer live"), best first; up to five until one has a tracker.
+      // No game given: pick a live game of the chosen sport (default football) that WinHouse has in play
+      // right now (a match already over answers "This match is no longer live"), best first; up to five
+      // until one has a tracker. Use "Tracker basquete/ténis" to see whether WinHouse sends ball position
+      // (look for `xy` / `ball` in the raw `data.sample`, or `data.normalized.ball`) for those sports.
+      const sportId = /^\d{1,3}$/.test(String(req.body?.sportId || '')) ? Number(req.body.sportId) : 1;
+      const sportName = WH_SPORTS[sportId] || `desporto ${sportId}`;
       const r = await winhouse.live();
-      const ids = liveGamesByRank(eventsOf(r.body).filter((e) => Number(e.sport_id) === 1 && e.id !== undefined)).map((e) => String(e.id)).slice(0, 5);
-      if (!ids.length) throw new HttpError(404, 'Nenhum jogo de futebol ao vivo na WinHouse agora.');
+      const ids = liveGamesByRank(eventsOf(r.body).filter((e) => Number(e.sport_id) === sportId && e.id !== undefined)).map((e) => String(e.id)).slice(0, 5);
+      if (!ids.length) throw new HttpError(404, `Nenhum jogo de ${sportName} ao vivo na WinHouse agora.`);
       const tried = [];
       let out = null;
       for (const id of ids) {
