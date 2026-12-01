@@ -7161,12 +7161,13 @@ function sportStatsView(e) {
       <div class="stat-bar"><i data-w="${hp}"></i></div></div>`;
   }).join('');
   const groups = [...(x.sets || [])];
-  // Serve statistics streamed during a tennis match.
+  // Serve statistics streamed during a tennis match — shown as a live head-to-head panel (BET62 colours).
+  let livePanel = '';
   const live = state.match.live;
   if (e.sport === 'tenis' && live?.home && live?.away) {
     const liveStats = Object.keys(live.home).filter((k) => Number.isFinite(Number(live.home[k])) && Number.isFinite(Number(live.away[k])))
       .map((k) => ({ label: TENNIS_STAT[k] || k.replace(/_/g, ' '), home: Number(live.home[k]), away: Number(live.away[k]), unit: /pct/.test(k) ? '%' : '' }));
-    if (liveStats.length) groups.unshift({ set: 'Ao vivo', stats: liveStats });
+    if (liveStats.length) livePanel = tennisLivePanel(liveStats, e);
   }
   const sideName = (k) => (k === 'home' ? e.home : k === 'away' ? e.away : '');
   const tables = (x.tables || []).map((t) => `<div class="panel"><h3>${esc(t.title || sideName(t.side))}</h3><div class="table-wrap"><table>
@@ -7176,7 +7177,26 @@ function sportStatsView(e) {
   const title = e.sport === 'tenis' ? 'Parciais' : 'Resultado';
   const body = groups.map((g) => `<div class="panel"><h3>${esc(g.set)}</h3>${bars(g.stats)}</div>`).join('') + tables;
   return `<div class="insight-stack">${detail ? `<div class="panel"><h3>${title}</h3><p class="sets-detail">${esc(detail)}</p></div>` : ''}
-    ${body || '<div class="panel empty">Sem estatísticas detalhadas para este jogo.</div>'}</div>`;
+    ${livePanel}
+    ${body || (livePanel ? '' : '<div class="panel empty">Sem estatísticas detalhadas para este jogo.</div>')}</div>`;
+}
+
+// Live head-to-head stats panel for a tennis match (aces, breaks, 1st-serve %…), in the site's colours:
+// home in green, away in pink, a two-colour bar per stat sized by each side's share. Bar widths are set
+// through the CSSOM from data-w (afterMatchRender), since the page's CSP forbids inline styles.
+function tennisLivePanel(stats, e) {
+  const rows = stats.map((s) => {
+    const total = s.home + s.away;
+    const hp = total > 0 ? Math.max(4, Math.min(96, Math.round((s.home / total) * 100))) : 50;
+    return `<div class="lvs-row">
+      <div class="lvs-top"><b class="h">${esc(`${s.home}${s.unit || ''}`)}</b><span>${esc(s.label)}</span><b class="a">${esc(`${s.away}${s.unit || ''}`)}</b></div>
+      <div class="lvs-bar"><i class="h" data-w="${hp}"></i></div>
+    </div>`;
+  }).join('');
+  return `<div class="panel lvs">
+    <div class="lvs-head"><span class="lvs-dot" aria-hidden="true"></span>Estatísticas ao vivo
+      <span class="lvs-teams"><em class="h">${esc(tname(e, 'home'))}</em> · <em class="a">${esc(tname(e, 'away'))}</em></span></div>
+    ${rows}</div>`;
 }
 
 const TENNIS_STAT = {

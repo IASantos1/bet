@@ -514,6 +514,20 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-sp
 .handicap-odds .odd-btn { min-width: 0; }
 .match-stats-grid { grid-template-columns: 1.2fr 1fr; }
 .match-stats-grid h3 { margin: 0 0 12px; font-size: 14px; }
+/* Live tennis head-to-head stats panel (home green, away pink): one green segment over a pink track. */
+.lvs-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 700; font-size: 14px; margin-bottom: 14px; }
+.lvs-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 0 rgba(233,90,116,.5); animation: lvspulse 1.6s infinite; flex: none; }
+@keyframes lvspulse { 0% { box-shadow: 0 0 0 0 rgba(233,90,116,.5); } 70% { box-shadow: 0 0 0 7px rgba(233,90,116,0); } 100% { box-shadow: 0 0 0 0 rgba(233,90,116,0); } }
+@media (prefers-reduced-motion: reduce) { .lvs-dot { animation: none; } }
+.lvs-teams { margin-left: auto; font-weight: 500; font-size: 11.5px; color: var(--muted); }
+.lvs-teams em { font-style: normal; } .lvs-teams em.h { color: var(--up); } .lvs-teams em.a { color: var(--highlight); }
+.lvs-row { margin-bottom: 13px; }
+.lvs-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; font-variant-numeric: tabular-nums; gap: 8px; }
+.lvs-top b { font-size: 14px; font-weight: 700; flex: none; } .lvs-top b.h { color: var(--up); } .lvs-top b.a { color: var(--highlight); }
+.lvs-top span { color: var(--muted); font-size: 12px; text-align: center; min-width: 0; }
+.lvs-bar { height: 7px; border-radius: 4px; overflow: hidden; background: var(--highlight); }
+.lvs-bar i { display: block; height: 100%; background: var(--up); border-radius: 4px 0 0 4px; }
+
 .stat-row { margin-bottom: 12px; }
 .stat-vals { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; }
 .stat-vals span { color: var(--muted); }
