@@ -7168,6 +7168,8 @@ function sportStatsView(e) {
     const liveStats = Object.keys(live.home).filter((k) => Number.isFinite(Number(live.home[k])) && Number.isFinite(Number(live.away[k])))
       .map((k) => ({ label: TENNIS_STAT[k] || k.replace(/_/g, ' '), home: Number(live.home[k]), away: Number(live.away[k]), unit: /pct/.test(k) ? '%' : '' }));
     if (liveStats.length) livePanel = tennisLivePanel(liveStats, e);
+  } else if (e.sport === 'basquetebol' && live?.home && live?.away) {
+    livePanel = basketLivePanel(live, e);
   }
   const sideName = (k) => (k === 'home' ? e.home : k === 'away' ? e.away : '');
   const tables = (x.tables || []).map((t) => `<div class="panel"><h3>${esc(t.title || sideName(t.side))}</h3><div class="table-wrap"><table>
@@ -7181,22 +7183,45 @@ function sportStatsView(e) {
     ${body || (livePanel ? '' : '<div class="panel empty">Sem estatísticas detalhadas para este jogo.</div>')}</div>`;
 }
 
-// Live head-to-head stats panel for a tennis match (aces, breaks, 1st-serve %…), in the site's colours:
-// home in green, away in pink, a two-colour bar per stat sized by each side's share. Bar widths are set
-// through the CSSOM from data-w (afterMatchRender), since the page's CSP forbids inline styles.
+// One live head-to-head row: home value (green) · label · away value (pink), over a bar sized by the home
+// share. Bar widths are set through the CSSOM from data-w (afterMatchRender), since the CSP forbids inline
+// styles. { home, away, label, unit }.
+function lvsRow(s) {
+  const total = Number(s.home) + Number(s.away);
+  const hp = total > 0 ? Math.max(4, Math.min(96, Math.round((Number(s.home) / total) * 100))) : 50;
+  return `<div class="lvs-row">
+    <div class="lvs-top"><b class="h">${esc(`${s.home}${s.unit || ''}`)}</b><span>${esc(s.label)}</span><b class="a">${esc(`${s.away}${s.unit || ''}`)}</b></div>
+    <div class="lvs-bar"><i class="h" data-w="${hp}"></i></div>
+  </div>`;
+}
+const lvsHead = (e) => `<div class="lvs-head"><span class="lvs-dot" aria-hidden="true"></span>Estatísticas ao vivo
+  <span class="lvs-teams"><em class="h">${esc(tname(e, 'home'))}</em> · <em class="a">${esc(tname(e, 'away'))}</em></span></div>`;
+
+// Live head-to-head stats panel for a tennis match (aces, breaks, 1st-serve %…), in the site's colours.
 function tennisLivePanel(stats, e) {
-  const rows = stats.map((s) => {
-    const total = s.home + s.away;
-    const hp = total > 0 ? Math.max(4, Math.min(96, Math.round((s.home / total) * 100))) : 50;
-    return `<div class="lvs-row">
-      <div class="lvs-top"><b class="h">${esc(`${s.home}${s.unit || ''}`)}</b><span>${esc(s.label)}</span><b class="a">${esc(`${s.away}${s.unit || ''}`)}</b></div>
-      <div class="lvs-bar"><i class="h" data-w="${hp}"></i></div>
-    </div>`;
-  }).join('');
-  return `<div class="panel lvs">
-    <div class="lvs-head"><span class="lvs-dot" aria-hidden="true"></span>Estatísticas ao vivo
-      <span class="lvs-teams"><em class="h">${esc(tname(e, 'home'))}</em> · <em class="a">${esc(tname(e, 'away'))}</em></span></div>
-    ${rows}</div>`;
+  return `<div class="panel lvs">${lvsHead(e)}${stats.map(lvsRow).join('')}</div>`;
+}
+
+// Live basketball panel: the score by quarter, then a head-to-head (points, share, best period). The ball
+// is not provided by the feed, so this is the live read of the game. Built from the quarter stats the
+// tracker streams (state.match.live).
+function basketLivePanel(live, e) {
+  const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const qKeys = Object.keys(live.home || {}).filter((k) => /^(q\d|ot\d?)$/i.test(k)).sort((a, b) => a.localeCompare(b));
+  const th = num(e.homeScore), ta = num(e.awayScore);
+  const hq = qKeys.map((k) => num(live.home[k])), aq = qKeys.map((k) => num(live.away[k]));
+  const grid = qKeys.length ? `<div class="bq">
+    <div class="bq-row bq-head"><span></span>${qKeys.map((k) => `<b>${esc(k.toUpperCase())}</b>`).join('')}<b>T</b></div>
+    <div class="bq-row"><span class="h">${esc(tname(e, 'home'))}</span>${hq.map((v) => `<i>${v}</i>`).join('')}<i class="tot">${th}</i></div>
+    <div class="bq-row"><span class="a">${esc(tname(e, 'away'))}</span>${aq.map((v) => `<i>${v}</i>`).join('')}<i class="tot">${ta}</i></div>
+  </div>` : '';
+  const tot = th + ta;
+  const stats = [
+    { label: 'Pontos', home: th, away: ta },
+    { label: '% dos pontos', home: tot ? Math.round((th / tot) * 100) : 50, away: tot ? Math.round((ta / tot) * 100) : 50, unit: '%' },
+  ];
+  if (hq.length) stats.push({ label: 'Melhor período', home: Math.max(...hq), away: Math.max(...aq) });
+  return `<div class="panel lvs">${lvsHead(e)}${grid}${stats.map(lvsRow).join('')}</div>`;
 }
 
 const TENNIS_STAT = {
