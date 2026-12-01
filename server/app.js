@@ -1440,8 +1440,9 @@ export function createApp(db, {
     try {
       const ev = eventRow(req.params.id);
       if (!ev) throw new HttpError(404, 'Evento não encontrado.');
-      // WinHouse football: statistics and timeline from its match tracker.
-      if (ev.source === 'winhouse' && ev.sport === 'futebol' && winhouseTracker?.enabled && ev.status === 'live') {
+      // WinHouse football and basketball: statistics and the points timeline from its match tracker
+      // (the basketball "corrida do jogo" is built on the client from this timeline).
+      if (ev.source === 'winhouse' && (ev.sport === 'futebol' || ev.sport === 'basquetebol') && winhouseTracker?.enabled && ev.status === 'live') {
         return res.json(await winhouseTracker.matchExtras(ev.external_id));
       }
       const provider = providerFor(ev);

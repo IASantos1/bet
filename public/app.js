@@ -7221,7 +7221,40 @@ function basketLivePanel(live, e) {
     { label: '% dos pontos', home: tot ? Math.round((th / tot) * 100) : 50, away: tot ? Math.round((ta / tot) * 100) : 50, unit: '%' },
   ];
   if (hq.length) stats.push({ label: 'Melhor período', home: Math.max(...hq), away: Math.max(...aq) });
-  return `<div class="panel lvs">${lvsHead(e)}${grid}${stats.map(lvsRow).join('')}</div>`;
+  return `<div class="panel lvs">${lvsHead(e)}${basketMomentum(e)}${grid}${stats.map(lvsRow).join('')}</div>`;
+}
+
+// "Corrida do jogo": the lead (home − away) over the sequence of scoring events, from the points timeline
+// the tracker streams (state.match.extras.incidents). Each event moves the lead by one — the feed emits one
+// event per point — so the curve tracks the real swing: green area where home leads, pink where away does.
+function basketMomentum(e) {
+  const inc = (state.match.extras?.incidents || []).filter((a) => a.type === 'goal' && (a.side === 'home' || a.side === 'away'));
+  if (inc.length < 4) return '';
+  let h = 0, a = 0; const lead = [0];
+  for (const ev of inc) { if (ev.side === 'home') h++; else a++; lead.push(h - a); }
+  const W = 320, H = 116, pad = 14, n = lead.length;
+  const span = Math.max(Math.max(...lead), -Math.min(...lead), 3) + 1;
+  const x = (i) => pad + i * (W - 2 * pad) / (n - 1);
+  const y = (v) => H / 2 - (v / span) * (H / 2 - pad);
+  const linePath = lead.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(' ');
+  const yz = y(0), zf = (yz / H).toFixed(3), last = lead[n - 1];
+  const area = `${linePath} L${x(n - 1).toFixed(1)} ${yz.toFixed(1)} L${x(0).toFixed(1)} ${yz.toFixed(1)} Z`;
+  const col = last >= 0 ? '#51c580' : '#ff6890';
+  const leadLabel = `${last > 0 ? '+' : ''}${last}`;
+  const leader = last > 0 ? tname(e, 'home') : last < 0 ? tname(e, 'away') : 'Empate';
+  const cls = last > 0 ? 'h' : last < 0 ? 'a' : '';
+  return `<div class="bm-wrap">
+    <div class="bm-head"><span>Corrida do jogo</span><b class="${cls}">${last === 0 ? 'Empate' : `${esc(leader)} ${leadLabel}`}</b></div>
+    <svg class="bm" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Vantagem ao longo do jogo">
+      <defs><linearGradient id="bmg" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#51c580" stop-opacity=".4"/><stop offset="${zf}" stop-color="#51c580" stop-opacity="0"/>
+        <stop offset="${zf}" stop-color="#ff6890" stop-opacity="0"/><stop offset="1" stop-color="#ff6890" stop-opacity=".4"/>
+      </linearGradient></defs>
+      <line x1="${pad}" y1="${yz.toFixed(1)}" x2="${W - pad}" y2="${yz.toFixed(1)}" stroke="#3e444b" stroke-width="1" stroke-dasharray="3 4"/>
+      <path d="${area}" fill="url(#bmg)"/>
+      <path d="${linePath}" fill="none" stroke="${col}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="${x(n - 1).toFixed(1)}" cy="${y(last).toFixed(1)}" r="3.5" fill="${col}"/>
+    </svg></div>`;
 }
 
 const TENNIS_STAT = {
