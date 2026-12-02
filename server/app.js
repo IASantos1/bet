@@ -63,7 +63,7 @@ import { playableServers, createVideoProxy, createStreamRelay } from './rapidstr
 import {
   CODE_RE, normalizeCode, profileByCode, attribute, ipHash, affiliateConfig, saveAffiliateConfig, affiliateView, affiliateStats, ensureProfile,
   affiliateReferrals, affiliateCommissions, adminAffiliates, adminCommissions, adminAudit, reconcile, recover, reviewCommission,
-  payCommission, reverseCommission, setAffiliateStatus, setAffiliateModel, onReferredDeposit, refreshProfile, siteUrl, audit as affiliateAudit,
+  payCommission, reverseCommission, setAffiliateStatus, setAffiliateModel, enrollAffiliate, unenrollAffiliate, onReferredDeposit, refreshProfile, siteUrl, audit as affiliateAudit,
 } from './affiliates.js';
 import { previewRevshare, simulateRevshare, closeRevsharePeriod, approveRevsharePeriod, payRevsharePeriod, revshareHistory, saveRevshareCost, reconcileRevshare } from './affiliate-revshare.js';
 import { gradePlayerMarket } from './playermarkets.js';
@@ -4311,6 +4311,7 @@ export function createApp(db, {
     const q = String(req.query.q || '').trim().slice(0, 100);
     const term = `%${q}%`;
     const users = db.prepare(`SELECT u.id, u.name, u.email, u.created_at, p.referral_code, p.status AS affiliate_status,
+        p.enrolled_at, p.model AS affiliate_model,
         a.affiliate_user_id, au.name AS affiliate_name, au.email AS affiliate_email
       FROM users u
       LEFT JOIN affiliate_profiles p ON p.user_id = u.id
@@ -4320,6 +4321,7 @@ export function createApp(db, {
       ORDER BY u.id DESC LIMIT 100`).all(term, term, term, term);
     res.json({ users: users.map((u) => ({ id: u.id, name: u.name, email: u.email, createdAt: u.created_at,
       affiliateCode: u.referral_code, affiliateStatus: u.affiliate_status,
+      enrolled: !!u.enrolled_at, model: u.enrolled_at ? (u.affiliate_model === 'revshare' ? 'revshare' : 'first_deposit') : null,
       assignedAffiliate: u.affiliate_user_id ? { id: u.affiliate_user_id, name: u.affiliate_name, email: u.affiliate_email } : null })) });
   });
   admin.post('/affiliates/manual-assign', (req, res, next) => {
@@ -4401,6 +4403,15 @@ export function createApp(db, {
   admin.post('/affiliates/:userId/model', (req, res) => {
     const r = setAffiliateModel(db, Number(req.params.userId), { actor: req.user.id, model: str(req.body?.model, 20), reason: reasonOf(req) });
     res.json({ profile: r.profile });
+  });
+  // Opt-in enrolment: the operator makes a chosen player an affiliate (on 10% first-deposit or 20% RevShare),
+  // or removes one. Nobody is an affiliate until enrolled here.
+  admin.post('/affiliates/:userId/enroll', (req, res) => {
+    const r = enrollAffiliate(db, Number(req.params.userId), { actor: req.user.id, model: str(req.body?.model, 20), reason: reasonOf(req) });
+    res.json({ profile: r.profile });
+  });
+  admin.post('/affiliates/:userId/unenroll', (req, res) => {
+    res.json(unenrollAffiliate(db, Number(req.params.userId), { actor: req.user.id, reason: reasonOf(req) }));
   });
   admin.get('/affiliates/commissions', (req, res) => {
     const status = COMMISSION_STATES.includes(req.query.status) ? req.query.status : '';

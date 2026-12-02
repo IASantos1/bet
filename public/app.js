@@ -3242,9 +3242,12 @@ async function loadAffiliates() {
   if (!box) return;
   const isRev = me.model === 'revshare';
   if (!me.enabled) {
-    box.innerHTML = `<div class="notice">${isRev
-      ? 'O programa de Revenue Share ainda não está ativo. O modelo prevê 20% do NGR mensal dos convidados.'
-      : 'O programa de convites ainda não está ativo. O modelo prevê 10% do 1.º depósito de cada convidado.'}</div>`;
+    const msg = me.enrolled === false
+      ? 'O programa de afiliados é por convite. Se quiser participar, fale connosco pelo suporte.'
+      : isRev
+        ? 'O programa de Revenue Share ainda não está ativo. O modelo prevê 20% do NGR mensal dos convidados.'
+        : 'O programa de convites ainda não está ativo. O modelo prevê 10% do 1.º depósito de cada convidado.';
+    box.innerHTML = `<div class="notice">${msg}</div>`;
     return;
   }
   const [cls, label] = AFF_STATE[me.status] || ['', me.status];

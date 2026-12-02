@@ -4,7 +4,7 @@ import { openDb, setSetting } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { createApp } from '../server/app.js';
 import { config } from '../server/config.js';
-import { saveAffiliateConfig, affiliateConfig, ensureProfile, attribute, onReferredDeposit, setAffiliateModel } from '../server/affiliates.js';
+import { saveAffiliateConfig, affiliateConfig, ensureProfile, attribute, onReferredDeposit, setAffiliateModel, enrollAffiliate, unenrollAffiliate, adminAffiliates, affiliateView } from '../server/affiliates.js';
 import { previewRevshare, simulateRevshare, closeRevsharePeriod, approveRevsharePeriod, payRevsharePeriod, saveRevshareCost, reconcileRevshare } from '../server/affiliate-revshare.js';
 
 function setup({ casino = false } = {}) {
@@ -19,7 +19,11 @@ function setup({ casino = false } = {}) {
   const user = (name = null) => { n += 1; return Number(db.prepare(
     "INSERT INTO users (email,name,birthdate,password_hash,created_at) VALUES (?,?,'1990-01-01','x',?)"
   ).run(`revshare${n}@example.test`, name || `Jogador ${n}`, new Date().toISOString()).lastInsertRowid); };
-  return { db, admin, user };
+  // Opt-in: an affiliate only earns/recruits once the operator enrols them. Tests enrol explicitly.
+  const enroll = (uid, model = 'revshare') => enrollAffiliate(db, uid, { actor: admin, model, reason: 'inscrever afiliado para o teste' }).profile;
+  // Create a player, enrol them as an affiliate on `model`, and return their referral code.
+  const affiliate = (name = 'Afiliado', model = 'revshare') => { const id = user(name); enroll(id, model); return { id, code: ensureProfile(db, id).referral_code }; };
+  return { db, admin, user, enroll, affiliate };
 }
 
 function addBet(db, userId, { stake, payout, status = 'lost', realStake = stake, realPayout = payout, bonus = 0, free = 0, at = '2026-03-15T12:00:00.000Z' }) {
@@ -50,6 +54,7 @@ test('modelo 1.º depósito: 10% quando ligado, nada quando desligado, e afiliad
   const affiliate = s.user('Afiliado');
   const { profile } = setAffiliateModel(s.db, affiliate, { actor: s.admin, model: 'first_deposit', reason: 'passar para o modelo de 1.º depósito' });
   assert.equal(profile.model, 'first_deposit');
+  s.enroll(affiliate, 'first_deposit'); // opt-in: the affiliate only earns once the operator enrols them
   const referred = s.user('Convidado');
   assert.ok(attribute(s.db, { referredUserId: referred, code: profile.referral_code }));
   // Programme off: no commission, whatever the model.
@@ -71,6 +76,7 @@ test('modelo 1.º depósito: 10% quando ligado, nada quando desligado, e afiliad
   assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM affiliate_commissions').get().n, 1);
   // A second affiliate left on Revenue Share earns nothing through this path.
   const revAff = s.user('Afiliado RevShare');
+  s.enroll(revAff, 'revshare');
   const revCode = ensureProfile(s.db, revAff).referral_code;
   assert.equal(ensureProfile(s.db, revAff).model, 'revshare');
   const revReferred = s.user('Convidado RevShare');
@@ -81,8 +87,7 @@ test('modelo 1.º depósito: 10% quando ligado, nada quando desligado, e afiliad
 
 test('simulação calcula GGR/NGR a 20%, exclui bónus, Free Spins e não credita carteiras', () => {
   const s = setup({ casino: true });
-  const affiliate = s.user('Afiliado');
-  const code = ensureProfile(s.db, affiliate).referral_code;
+  const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
   addBet(s.db, referred, { stake: 10000, payout: 3000, status: 'won' });
@@ -119,8 +124,7 @@ test('simulação calcula GGR/NGR a 20%, exclui bónus, Free Spins e não credit
 
 test('por omissão a comissão é só do desporto — o casino não entra no NGR do afiliado', () => {
   const s = setup(); // default: casino excluded
-  const affiliate = s.user('Afiliado');
-  const code = ensureProfile(s.db, affiliate).referral_code;
+  const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
   // Sports: €30 stake − €18 payout = €12 GGR. Casino: a big loss that must be ignored.
@@ -138,8 +142,7 @@ test('por omissão a comissão é só do desporto — o casino não entra no NGR
 
 test('carryover negativo reduz a comissão do mês seguinte e a simulação é idempotente', () => {
   const s = setup();
-  const affiliate = s.user('Afiliado');
-  const code = ensureProfile(s.db, affiliate).referral_code;
+  const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
   addBet(s.db, referred, { stake: 1000, payout: 6000, status: 'won', at: '2026-01-15T12:00:00.000Z' });
@@ -176,8 +179,7 @@ test('o modelo do afiliado é alterado pelo operador e fica na auditoria', () =>
 
 test('ajustes de custos são auditados e deduzidos do NGR antes dos 20%', () => {
   const s = setup();
-  const affiliate = s.user('Afiliado');
-  const code = ensureProfile(s.db, affiliate).referral_code;
+  const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
   addBet(s.db, referred, { stake: 10000, payout: 0, status: 'lost' });
@@ -225,8 +227,7 @@ test('API administrativa disponibiliza a simulação em modo de teste e permite 
 
 test('Revenue Share usa o mês civil de Portugal e inclui rondas fechadas após a meia-noite local', () => {
   const s = setup({ casino: true });
-  const affiliate = s.user('Afiliado');
-  const code = ensureProfile(s.db, affiliate).referral_code;
+  const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
   s.db.prepare(`INSERT INTO casino_moves
@@ -243,8 +244,7 @@ test('Revenue Share usa o mês civil de Portugal e inclui rondas fechadas após 
 
 test('período real exige aprovação manual e o pagamento é idempotente', () => {
   const s = setup();
-  const affiliate = s.user('Afiliado');
-  const code = ensureProfile(s.db, affiliate).referral_code;
+  const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
   addBet(s.db, referred, { stake: 10000, payout: 0, status: 'lost', at: '2026-03-15T12:00:00.000Z' });
@@ -266,9 +266,61 @@ test('período real exige aprovação manual e o pagamento é idempotente', () =
 });
 
 
+test('opt-in: ninguém é afiliado até o operador inscrever — sem inscrição não aparece, não atribui nem ganha', () => {
+  const s = setup(); // config model revshare, revshareMode test
+  saveAffiliateConfig(s.db, { enabled: true }, { actor: s.admin, reason: 'ligar o modelo de primeiro depósito' });
+  const player = s.user('Jogador curioso');
+  // The player opened the affiliate section: a latent profile exists, but they are NOT an affiliate.
+  const code = ensureProfile(s.db, player).referral_code;
+  assert.equal(affiliateView(s.db, player, { baseUrl: 'https://x' }).enrolled, false);
+  assert.equal(affiliateView(s.db, player, { baseUrl: 'https://x' }).enabled, false);
+  assert.equal(adminAffiliates(s.db, {}).length, 0); // not listed as an affiliate
+  // Their link recruits nobody while they are not enrolled.
+  const guest = s.user('Convidado');
+  assert.equal(attribute(s.db, { referredUserId: guest, code }), null);
+  assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM referral_attributions').get().n, 0);
+
+  // The operator enrols them on first-deposit: now they are a listed affiliate and recruit.
+  enrollAffiliate(s.db, player, { actor: s.admin, model: 'first_deposit', reason: 'convidado aceitou ser afiliado' });
+  assert.equal(affiliateView(s.db, player, { baseUrl: 'https://x' }).enabled, true);
+  assert.equal(adminAffiliates(s.db, {}).length, 1);
+  const guest2 = s.user('Convidado 2');
+  assert.ok(attribute(s.db, { referredUserId: guest2, code }));
+  const dep = Number(s.db.prepare(`INSERT INTO transactions (user_id, type, amount_cents, balance_after_cents, description, ref, created_at)
+    VALUES (?, 'deposit', 5000, 5000, 'Depósito', 'demo:e1', ?)`).run(guest2, new Date().toISOString()).lastInsertRowid);
+  assert.ok(onReferredDeposit(s.db, { userId: guest2, amountCents: 5000, txId: dep, ref: 'demo:e1' }));
+
+  // Removing them from the programme stops future earning and delisting; history (the commission) stays.
+  unenrollAffiliate(s.db, player, { actor: s.admin, reason: 'saiu do programa' });
+  assert.equal(adminAffiliates(s.db, {}).length, 0);
+  assert.equal(affiliateView(s.db, player, { baseUrl: 'https://x' }).enabled, false);
+  const guest3 = s.user('Convidado 3');
+  assert.equal(attribute(s.db, { referredUserId: guest3, code }), null);
+  assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM affiliate_commissions").get().n, 1); // past commission kept
+  assert.ok(s.db.prepare("SELECT 1 FROM affiliate_audit WHERE action='profile.enroll'").get());
+  assert.ok(s.db.prepare("SELECT 1 FROM affiliate_audit WHERE action='profile.unenroll'").get());
+});
+
+test('opt-in RevShare: afiliado não inscrito fica fora da simulação de NGR', () => {
+  const s = setup();
+  const affiliate = s.user('Afiliado não inscrito');
+  const code = ensureProfile(s.db, affiliate).referral_code;
+  // Manual attribution directly (bypasses the enrol gate on attribute), but the affiliate is not enrolled.
+  const referred = s.user('Convidado');
+  s.db.prepare(`INSERT INTO referral_attributions (affiliate_user_id, referred_user_id, referral_code, source, status, attributed_at, effective_from)
+    VALUES (?, ?, ?, 'admin', 'pending', ?, '2026-01-01T00:00:00.000Z')`).run(affiliate, referred, code, '2026-03-01T00:00:00.000Z');
+  addBet(s.db, referred, { stake: 10000, payout: 0, status: 'lost' });
+  const before = previewRevshare(s.db, { period: '2026-03', mode: 'test' });
+  assert.equal(before.rows.find((x) => x.affiliateUserId === affiliate), undefined); // excluded
+  s.enroll(affiliate, 'revshare');
+  const after = previewRevshare(s.db, { period: '2026-03', mode: 'test' });
+  assert.equal(after.rows.find((x) => x.affiliateUserId === affiliate).commission, 2000); // now counted
+});
+
 test('atribuição manual RevShare respeita a data efetiva e exclui atividade anterior', () => {
   const s = setup();
   const affiliate = s.user('Afiliado manual');
+  s.enroll(affiliate, 'revshare');
   const profile = ensureProfile(s.db, affiliate);
   const referred = s.user('Jogador associado manualmente');
   const assignedAt = '2026-11-22T12:00:00.000Z';

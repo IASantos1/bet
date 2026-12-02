@@ -84,7 +84,7 @@ export function previewRevshare(db, { period, mode = 'test' } = {}) {
   const includeCasino = affiliateConfig(db).revshareCasino === true;
   const affiliates = db.prepare(`SELECT p.user_id, p.referral_code, p.admin_status, u.name, u.email, u.banned_at
     FROM affiliate_profiles p JOIN users u ON u.id = p.user_id
-    WHERE p.model = 'revshare' ORDER BY p.user_id`).all();
+    WHERE p.model = 'revshare' AND p.enrolled_at IS NOT NULL ORDER BY p.user_id`).all();
   const rows = affiliates.map((a) => {
     const calc = affiliatePeriod(db, a, period, mode, includeCasino);
     const blocked = !!a.banned_at || ['suspended', 'blocked'].includes(a.admin_status);

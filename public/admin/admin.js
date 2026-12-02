@@ -489,14 +489,14 @@ function adminAffiliates({ config: c, affiliates, reconciliation: r, revshareRec
     <div class="adm-card"><small>Reconciliação histórica</small><strong>${r.ok ? '✔ Certa' : '⚠ Diferença'}</strong><em><button class="ghost-btn btn-sm" data-action="aff-recover">Recuperar comissões antigas</button></em></div>
     <div class="adm-card"><small>Reconciliação RevShare</small><strong>${rr?.ok ? '✔ Certa' : '⚠ A verificar'}</strong><em>${rr ? `${rr.paidCount} pagamentos · ${money(rr.paid)} pagos / ${money(rr.ledger)} no ledger` : 'Sem dados'}</em></div></div>`;
   const cfg = `<form class="panel" data-form="aff-config"><h3>Programa de afiliados · dois modelos</h3>
-    <p class="muted">Cada afiliado é atribuído a um modelo (na tabela de afiliados): <b>Primeiro depósito</b> (10% do 1.º depósito do convidado) ou <b>Revenue Share</b> (20% do NGR mensal dos convidados). Os dois modelos nunca se acumulam para o mesmo afiliado.</p>
-    <label class="adm-switch"><input type="checkbox" name="enabled"${c.enabled ? ' checked' : ''}> Ativar o modelo de primeiro depósito (10% a cada convidado que deposite)</label>
+    <p class="muted"><b>Ninguém é afiliado automaticamente.</b> Use o painel <b>"Tornar jogador em afiliado"</b> acima para inscrever, um a um, quem você escolher — e aí decide se entra em <b>Primeiro depósito</b> (10% do 1.º depósito do convidado) ou <b>Revenue Share</b> (20% do NGR mensal). Os interruptores abaixo são só os <b>interruptores-mestres</b> do programa: ligam/pagam, mas não inscrevem ninguém. Os dois modelos nunca se acumulam para o mesmo afiliado.</p>
+    <label class="adm-switch"><input type="checkbox" name="enabled"${c.enabled ? ' checked' : ''}> Ativar o modelo de primeiro depósito (10%) — só os afiliados inscritos neste modelo ganham</label>
     <label class="field">Modo do Revenue Share<select name="revshareMode">
       <option value="off"${(c.revshareMode || 'off') === 'off' ? ' selected' : ''}>Desativado</option>
       <option value="test"${c.revshareMode === 'test' ? ' selected' : ''}>Modo de teste (sem pagamentos)</option>
       <option value="live"${c.revshareMode === 'live' ? ' selected' : ''}>Produção (paga após aprovação manual)</option>
     </select></label>
-    <label class="field">Modelo predefinido para novos afiliados<select name="model">
+    <label class="field">Modelo sugerido ao inscrever (pode mudar em cada jogador)<select name="model">
       <option value="first_deposit"${c.model !== 'revshare' ? ' selected' : ''}>Primeiro depósito · 10%</option>
       <option value="revshare"${c.model === 'revshare' ? ' selected' : ''}>Revenue Share · 20% do NGR</option>
     </select></label>
@@ -515,6 +515,12 @@ function adminAffiliates({ config: c, affiliates, reconciliation: r, revshareRec
     <div id="affRevshareResult"></div>
     ${historyRows ? `<h4>Simulações guardadas</h4><div class="table-wrap"><table><thead><tr><th>Período</th><th>Afiliado</th><th>GGR</th><th>Custos</th><th>NGR</th><th>Carryover</th><th>Comissão</th><th>Estado</th><th>Ação</th></tr></thead><tbody>${historyRows}</tbody></table></div>` : '<p class="muted">Ainda não existem simulações guardadas.</p>'}
     </div>`;
+  const enroll = `<div class="panel"><h3>Tornar jogador em afiliado</h3>
+    <p class="muted"><b>Ninguém é afiliado automaticamente.</b> Procure o jogador por nome, email ou ID e escolha com que modelo entra: <b>1.º depósito · 10%</b> ou <b>RevShare · 20% do NGR</b>. Só os jogadores que inscrever aqui aparecem na lista de afiliados, ganham comissão e podem convidar. Tudo fica na auditoria.</p>
+    <div class="form-actions"><label class="field">Procurar jogador (nome, email ou ID)<input id="affEnrollQ" placeholder="Nome, email ou ID"></label>
+      <button class="ghost-btn" type="button" data-action="aff-enroll-search">Procurar</button></div>
+    <div id="affEnrollResults"><p class="muted">Procure o jogador que pretende tornar afiliado.</p></div>
+  </div>`;
   const manualAssign = `<div class="panel"><h3>Associar jogadores manualmente</h3>
     <p class="muted">Escolha o afiliado, procure os jogadores e selecione vários de uma vez. A associação fica registada na auditoria e não substitui atribuições existentes.</p>
     <div class="adm-grid">
@@ -538,7 +544,8 @@ function adminAffiliates({ config: c, affiliates, reconciliation: r, revshareRec
       <td><span class="pill ${a.status === 'active' ? 'won' : a.status === 'pending' ? 'pending' : 'lost'}">${AFF_STATUS[a.status] || a.status}</span>${a.adminReason ? `<br><small class="muted">${esc(a.adminReason)}</small>` : ''}</td>
       <td class="num">${a.clicks}</td><td class="num">${a.referrals}</td>
       <td><div class="form-actions">${a.adminStatus ? `<button class="ghost-btn btn-sm" data-action="aff-status" data-status="active" data-id="${a.userId}">Reativar</button>` : `<button class="ghost-btn btn-sm" data-action="aff-status" data-status="suspended" data-id="${a.userId}">Suspender</button>`}
-        ${a.adminStatus !== 'blocked' ? `<button class="danger-btn btn-sm" data-action="aff-status" data-status="blocked" data-id="${a.userId}">Bloquear</button>` : ''}</div></td></tr>`).join('')}
+        ${a.adminStatus !== 'blocked' ? `<button class="danger-btn btn-sm" data-action="aff-status" data-status="blocked" data-id="${a.userId}">Bloquear</button>` : ''}
+        <button class="danger-btn btn-sm" data-action="aff-unenroll" data-id="${a.userId}">Remover do programa</button></div></td></tr>`).join('')}
     </tbody></table></div>` : '<p class="muted">Ainda não há afiliados (o código é criado quando o jogador abre a secção no perfil).</p>';
   const actions = (x) => [
     x.status === 'pending' ? `<button class="primary-btn btn-sm" data-action="aff-review" data-decision="approve" data-id="${x.id}">Aprovar</button>` : '',
@@ -558,8 +565,8 @@ function adminAffiliates({ config: c, affiliates, reconciliation: r, revshareRec
     ${auditLog.map((l) => `<tr><td>${esc(fmtDateTime(l.created_at))}</td><td>${l.actor_user_id ?? '—'}</td><td>${esc(l.action)}</td><td>${esc(l.entity_type)} ${esc(l.entity_id ?? '')}</td><td>${esc(l.result)}</td>
       <td><small class="muted">${esc(l.metadata ? JSON.stringify(l.metadata) : '')}</small></td></tr>`).join('')}
     </tbody></table></div>` : '<p class="muted">Sem registos.</p>';
-  return `${rec}${cfg}${revshare}${manualAssign}
-    <div class="panel"><h3>Afiliados</h3><form class="form-actions" data-form="aff-search"><input name="q" value="${esc(state.affQ || '')}" placeholder="Código, nome ou email"><button class="ghost-btn">Procurar</button></form>${affs}</div>
+  return `${rec}${cfg}${enroll}${revshare}${manualAssign}
+    <div class="panel"><h3>Afiliados inscritos</h3><p class="muted">Apenas os jogadores que inscreveu acima. Mude o modelo no seletor ou remova do programa.</p><form class="form-actions" data-form="aff-search"><input name="q" value="${esc(state.affQ || '')}" placeholder="Código, nome ou email"><button class="ghost-btn">Procurar</button></form>${affs}</div>
     <div class="panel"><h3>Comissões históricas de primeiro depósito</h3>${comms}</div>
     <div class="panel"><h3>Auditoria (só de leitura)</h3>${log}</div>`;
 }
@@ -2452,6 +2459,52 @@ document.addEventListener('click', async (e) => {
       loadTab();
     } catch (err) { toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
+    return;
+  }
+  if (action === 'aff-enroll-search') {
+    const q = ($('#affEnrollQ')?.value || '').trim();
+    if (q.length < 2) return toast('Pesquisa', 'Escreva pelo menos 2 caracteres.', 'error');
+    actionEl.disabled = true;
+    try {
+      const r = await api(`/api/admin/affiliates/manual-users?q=${encodeURIComponent(q)}`);
+      const box = $('#affEnrollResults');
+      box.innerHTML = r.users.length ? `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Estado</th><th>Ação</th></tr></thead><tbody>${r.users.map((u) =>
+        `<tr><td>${esc(u.name)}<br><small class="muted">${esc(u.email)} · #${u.id}</small></td>
+        <td>${u.enrolled ? `<span class="pill won">Afiliado · ${u.model === 'revshare' ? '20% NGR' : '10%'}</span>` : '<span class="muted">Não afiliado</span>'}</td>
+        <td><div class="form-actions">${u.enrolled
+          ? `<button class="danger-btn btn-sm" data-action="aff-unenroll" data-id="${u.id}">Remover do programa</button>`
+          : `<button class="ghost-btn btn-sm" data-action="aff-enroll" data-id="${u.id}" data-model="first_deposit">Tornar afiliado · 10%</button>
+             <button class="primary-btn btn-sm" data-action="aff-enroll" data-id="${u.id}" data-model="revshare">Tornar afiliado · 20% NGR</button>`}</div></td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="muted">Nenhum jogador encontrado.</p>';
+    } catch (err) { toast('Erro', err.message, 'error'); }
+    actionEl.disabled = false;
+    return;
+  }
+  if (action === 'aff-enroll') {
+    const id = actionEl.dataset.id;
+    const model = actionEl.dataset.model === 'revshare' ? 'revshare' : 'first_deposit';
+    const label = model === 'revshare' ? 'RevShare · 20% do NGR' : '1.º depósito · 10%';
+    const reason = prompt(`Motivo para tornar o jogador #${id} afiliado (${label}) — fica na auditoria:`);
+    if (reason == null) return;
+    actionEl.disabled = true;
+    try {
+      await api(`/api/admin/affiliates/${id}/enroll`, { method: 'POST', body: { model, reason } });
+      toast('Feito', `Jogador #${id} inscrito como afiliado (${label}).`);
+      loadTab();
+    } catch (err) { toast('Erro', err.message, 'error'); actionEl.disabled = false; }
+    return;
+  }
+  if (action === 'aff-unenroll') {
+    const id = actionEl.dataset.id;
+    if (!confirm(`Remover o jogador #${id} do programa de afiliados? Deixa de ganhar comissão e de convidar (o histórico fica guardado).`)) return;
+    const reason = prompt('Motivo da remoção — fica na auditoria:');
+    if (reason == null) return;
+    actionEl.disabled = true;
+    try {
+      await api(`/api/admin/affiliates/${id}/unenroll`, { method: 'POST', body: { reason } });
+      toast('Feito', `Jogador #${id} removido do programa de afiliados.`);
+      loadTab();
+    } catch (err) { toast('Erro', err.message, 'error'); actionEl.disabled = false; }
     return;
   }
   if (action === 'open-menu') { $('.adm')?.classList.add('menu-open'); return; }

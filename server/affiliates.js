@@ -195,6 +195,8 @@ export function attribute(db, { referredUserId, code, ip = null, source = 'link'
   if (profile.user_id === referredUserId) return result('self_referral');
   const affiliate = db.prepare('SELECT banned_at FROM users WHERE id = ?').get(profile.user_id);
   if (!affiliate || affiliate.banned_at || profile.admin_status === 'blocked') return result('affiliate_blocked', { affiliate: profile.user_id });
+  // Opt-in: only an affiliate the operator enrolled recruits guests. A latent profile does nothing.
+  if (!profile.enrolled_at) return result('affiliate_not_enrolled', { affiliate: profile.user_id });
   return tx(db, () => {
     const exists = db.prepare('SELECT * FROM referral_attributions WHERE referred_user_id = ?').get(referredUserId);
     if (exists) return exists; // an attribution is never replaced
@@ -251,7 +253,7 @@ export function onReferredDeposit(db, { userId, amountCents, txId, ref, demo = f
   const attribution = db.prepare('SELECT * FROM referral_attributions WHERE referred_user_id = ?').get(Number(userId));
   if (!attribution) return null;
   const profile = db.prepare('SELECT * FROM affiliate_profiles WHERE user_id = ?').get(attribution.affiliate_user_id);
-  if (!profile || profile.model !== 'first_deposit') return null; // this affiliate is on Revenue Share
+  if (!profile || !profile.enrolled_at || profile.model !== 'first_deposit') return null; // not enrolled, or on Revenue Share
   if (!(amountCents >= cfg.minDepositCents)) return null; // only the first *eligible* deposit earns
   // Idempotent: a repeated webhook (or a later deposit) finds the existing row and stops here.
   if (db.prepare('SELECT 1 FROM affiliate_commissions WHERE referred_user_id = ?').get(Number(userId))) return null;
@@ -393,6 +395,40 @@ export function setAffiliateModel(db, userId, { actor, model, reason }) {
 }
 
 /**
+ * Opt-in enrolment: the operator makes a chosen player an affiliate on a model (first_deposit or
+ * revshare). Only enrolled affiliates earn, are listed and recruit. Re-enrolling keeps the first
+ * enrolment date and can change the model; it also clears any operator suspension.
+ */
+export function enrollAffiliate(db, userId, { actor, model = 'first_deposit', reason }) {
+  const why = String(reason || '').trim();
+  if (!['first_deposit', 'revshare'].includes(model)) throw new HttpError(400, 'Modelo de afiliado inválido.');
+  if (why.length < 3) throw new HttpError(400, 'Indique o motivo.');
+  const user = db.prepare('SELECT id, role, banned_at FROM users WHERE id = ?').get(Number(userId));
+  if (!user || user.role !== 'user') throw new HttpError(400, 'Jogador inválido.');
+  if (user.banned_at) throw new HttpError(409, 'A conta está suspensa.');
+  const p = ensureProfile(db, Number(userId));
+  tx(db, () => {
+    db.prepare(`UPDATE affiliate_profiles SET model = ?, enrolled_at = COALESCE(enrolled_at, ?), enrolled_by = ?,
+      admin_status = NULL, admin_reason = NULL, updated_at = ? WHERE id = ?`).run(model, nowIso(), actor ?? null, nowIso(), p.id);
+    audit(db, { actor, action: 'profile.enroll', entityType: 'profile', entityId: p.user_id, result: model, meta: { reason: why, model, wasEnrolled: !!p.enrolled_at, from: p.model } });
+  });
+  return refreshProfile(db, p.user_id, { actor });
+}
+
+/** Opt-out: the operator removes a player from the programme. Earning and recruiting stop; history stays. */
+export function unenrollAffiliate(db, userId, { actor, reason }) {
+  const why = String(reason || '').trim();
+  if (why.length < 3) throw new HttpError(400, 'Indique o motivo.');
+  const p = db.prepare('SELECT * FROM affiliate_profiles WHERE user_id = ?').get(Number(userId));
+  if (!p || !p.enrolled_at) throw new HttpError(409, 'Este jogador não é afiliado.');
+  tx(db, () => {
+    db.prepare('UPDATE affiliate_profiles SET enrolled_at = NULL, updated_at = ? WHERE id = ?').run(nowIso(), p.id);
+    audit(db, { actor, action: 'profile.unenroll', entityType: 'profile', entityId: p.user_id, result: 'removed', meta: { reason: why, model: p.model } });
+  });
+  return { ok: true, userId: p.user_id };
+}
+
+/**
  * Recovery: referred players whose first confirmed deposit has no commission yet (the hook failed,
  * the server stopped mid-way) get it now, through the same idempotent path. Returns how many.
  */
@@ -427,10 +463,12 @@ export function affiliateView(db, userId, { baseUrl }) {
   const status = !user || user.banned_at || profile.admin_status === 'blocked' ? 'blocked'
     : profile.admin_status === 'suspended' || (user.excluded_until && user.excluded_until > nowIso()) ? 'suspended' : 'active';
   const model = profile.model === 'revshare' ? 'revshare' : 'first_deposit';
+  const enrolled = !!profile.enrolled_at;
   return {
-    // The programme is only "on" for this player when their model's own switch is on: the
-    // first-deposit model uses enabled, the Revenue Share model needs production (live).
-    enabled: model === 'first_deposit' ? !!cfg.enabled : cfg.revshareMode === 'live',
+    // The programme is only "on" for this player when the operator enrolled them (opt-in) AND their
+    // model's own switch is on: the first-deposit model uses enabled, the Revenue Share needs production.
+    enabled: enrolled && (model === 'first_deposit' ? !!cfg.enabled : cfg.revshareMode === 'live'),
+    enrolled,
     model,
     referralCode: profile.referral_code,
     referralUrl: `${baseUrl}/${profile.referral_code}`,
@@ -480,10 +518,10 @@ export function adminAffiliates(db, { q = '', limit = 100 } = {}) {
       (SELECT COALESCE(SUM(commission_cents), 0) FROM affiliate_commissions c WHERE c.affiliate_user_id = p.user_id AND c.status = 'paid') AS paid_cents,
       (SELECT COALESCE(SUM(commission_cents), 0) FROM affiliate_commissions c WHERE c.affiliate_user_id = p.user_id AND c.status IN ('pending', 'approved')) AS open_cents
     FROM affiliate_profiles p JOIN users u ON u.id = p.user_id
-    WHERE (? = '%%' OR p.referral_code LIKE ? OR u.email LIKE ? OR u.name LIKE ?)
+    WHERE p.enrolled_at IS NOT NULL AND (? = '%%' OR p.referral_code LIKE ? OR u.email LIKE ? OR u.name LIKE ?)
     ORDER BY referrals DESC, p.id DESC LIMIT ?`).all(term, term, term, term, Math.min(500, Number(limit) || 100))
     .map((r) => ({
-      userId: r.user_id, name: r.name, email: r.email, code: r.referral_code, model: r.model === 'revshare' ? 'revshare' : 'first_deposit', status: r.admin_status === 'blocked' ? 'blocked' : r.admin_status === 'suspended' ? 'suspended' : 'active', adminStatus: r.admin_status, adminReason: r.admin_reason,
+      userId: r.user_id, name: r.name, email: r.email, code: r.referral_code, model: r.model === 'revshare' ? 'revshare' : 'first_deposit', status: r.admin_status === 'blocked' ? 'blocked' : r.admin_status === 'suspended' ? 'suspended' : 'active', adminStatus: r.admin_status, adminReason: r.admin_reason, enrolledAt: r.enrolled_at,
       activatedAt: r.first_qualifying_deposit_at, clicks: r.clicks, referrals: r.referrals, qualified: r.qualified,
       eligibleBalance: eur(eligibleBalance(db, { id: r.user_id, balance_cents: r.balance_cents })), paid: eur(r.paid_cents), open: eur(r.open_cents),
     }));

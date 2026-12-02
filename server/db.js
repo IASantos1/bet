@@ -818,6 +818,11 @@ function migrate(db) {
   // through the model they were already on.
   const affProfileCols = new Set(db.prepare('PRAGMA table_info(affiliate_profiles)').all().map((c) => c.name));
   if (!affProfileCols.has('model')) db.exec("ALTER TABLE affiliate_profiles ADD COLUMN model TEXT NOT NULL DEFAULT 'first_deposit'");
+  // Opt-in affiliate enrolment: a profile is only a real affiliate (earns, is listed, recruits) when the
+  // operator enrols it. enrolled_at NULL = latent profile (a player who opened the section) but not an
+  // affiliate. Existing profiles become NULL on this migration, so the operator re-picks who takes part.
+  if (!affProfileCols.has('enrolled_at')) db.exec('ALTER TABLE affiliate_profiles ADD COLUMN enrolled_at TEXT');
+  if (!affProfileCols.has('enrolled_by')) db.exec('ALTER TABLE affiliate_profiles ADD COLUMN enrolled_by INTEGER');
 
   // Monthly affiliate Revenue Share: immutable financial snapshots by affiliate / month / mode.
   db.exec(`
