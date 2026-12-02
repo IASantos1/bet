@@ -453,6 +453,9 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     'Índice live': `/api/v4/live/brand/${brandId}/${locale}/0`,
     'Índice prematch': `/api/v4/prematch/brand/${brandId}/${locale}/0`,
     'Catálogo de mercados': `/api/v3/descriptions/brand/${brandId}/markets/${marketLocale}`,
+    // The "side" feed maps each game to its tracker widget: { provider (statscore/betgenius/oddin),
+    // event_id } — i.e. which positional provider + id BETBY uses for that game's mini-field/XY.
+    'Side feed (trackers)': `/api/v1/side/brand/${brandId}/0`,
   };
   async function raw(path) {
     let p = String(path || '').trim().replaceAll('{brand}', brandId).replaceAll('{locale}', locale).replaceAll('{marketLocale}', marketLocale);

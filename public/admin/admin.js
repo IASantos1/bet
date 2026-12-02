@@ -1842,6 +1842,7 @@ function adminFeed(f) {
       <button class="ghost-btn btn-sm" data-action="bb-raw-preset" data-path="/api/v4/live/brand/{brand}/{locale}/0">Índice live</button>
       <button class="ghost-btn btn-sm" data-action="bb-raw-preset" data-path="/api/v4/prematch/brand/{brand}/{locale}/0">Índice prematch</button>
       <button class="ghost-btn btn-sm" data-action="bb-raw-preset" data-path="/api/v3/descriptions/brand/{brand}/markets/pt">Catálogo de mercados</button>
+      <button class="ghost-btn btn-sm" data-action="bb-raw-preset" data-path="/api/v1/side/brand/{brand}/0">Side feed (trackers/XY)</button>
     </div>
     <pre id="bbRawOut" class="raw-odds hidden"></pre></div>
   <div class="panel"><h3>Transmissões RapidAPI (teste) <span class="pill ${f.rapidStream ? 'won' : ''}">${f.rapidStream ? 'Ligado' : 'Desligado'}</span></h3>
