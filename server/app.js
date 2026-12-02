@@ -3607,6 +3607,13 @@ export function createApp(db, {
       res.json(await betbyCollector.raw(str(req.body?.path, 400)));
     } catch (err) { next(err); }
   });
+  // Side feed resolved to its items (the per-game tracker provider + event id mapping).
+  admin.post('/betby/side', async (_req, res, next) => {
+    try {
+      if (!betbyCollector) return res.json({ error: 'Coletor BETBY não iniciado.' });
+      res.json(await betbyCollector.sideItems());
+    } catch (err) { next(err); }
+  });
   admin.post('/betby/check', async (_req, res, next) => {
     try {
       if (betbyCollector?.on) await betbyCollector.poll().catch(() => {});

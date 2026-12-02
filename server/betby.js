@@ -477,5 +477,18 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     } finally { clearTimeout(timer); }
   }
 
-  return { on, poll, diagnose, status, raw, stores, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }) } };
+  // The side feed in two steps: cursor 0 returns only an index (its `version`); the real per-game
+  // tracker entries (`items`: which positional provider + event id backs each game's mini-field/XY)
+  // come from requesting that version as the cursor. Does both and returns the items. Diagnostic only.
+  async function sideItems() {
+    const index = await raw(`/api/v1/side/brand/${brandId}/0`);
+    const version = index?.json?.version;
+    if (version == null) return { error: 'Índice do side feed sem versão.', index };
+    const data = await raw(`/api/v1/side/brand/${brandId}/${version}`);
+    const items = data?.json?.items;
+    return { version, url: data?.url, status: data?.status, bytes: data?.bytes,
+      count: Array.isArray(items) ? items.length : null, items: items ?? data?.json ?? data?.bodyPreview ?? null };
+  }
+
+  return { on, poll, diagnose, status, raw, sideItems, stores, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }) } };
 }
