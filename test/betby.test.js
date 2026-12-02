@@ -120,3 +120,23 @@ test('off when collect is false', () => {
   assert.equal(createBetby({ collect: false, brandId: 'B1' }).on, false);
   assert.equal(createBetby({ collect: true, brandId: '' }).on, false);
 });
+
+test('raw: discovery is pinned to the configured BETBY host (anti-SSRF) and rejects traversal', async () => {
+  const calls = [];
+  const b = createBetby({ collect: false, brandId: 'B1', locale: 'en-gb', baseUrl: 'https://demoapi.betby.com' },
+    { fetchImpl: async (url) => { calls.push(url); return { status: 200, headers: { get: () => null }, text: async () => '{"ok":true}' }; } });
+  // {brand}/{locale} are filled in and the request goes to the configured host.
+  const ok = await b.raw('/api/v4/live/brand/{brand}/{locale}/0');
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.json, { ok: true });
+  assert.equal(calls[0], 'https://demoapi.betby.com/api/v4/live/brand/B1/en-gb/0');
+  // Protocol-relative and parent-traversal are rejected WITHOUT any fetch.
+  for (const bad of ['//evil.example.com/x', '/api/../../secret']) {
+    const r = await b.raw(bad);
+    assert.ok(r.error, `should reject: ${bad}`);
+  }
+  assert.equal(calls.length, 1); // neither rejected path hit the network
+  // A pasted absolute URL is neutralized into a PATH on the pinned host — it can never reach another host.
+  await b.raw('https://evil.example.com/x');
+  assert.ok(calls.every((u) => u.startsWith('https://demoapi.betby.com/')), 'every fetch stays on the pinned host');
+});

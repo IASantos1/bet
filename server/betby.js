@@ -444,5 +444,35 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
 
   const status = () => ({ on, lastRunAt, lastOkAt, lastError, live: stores.live.size, prematch: stores.prematch.size, markets: catalog?.markets?.size || 0 });
 
-  return { on, poll, diagnose, status, stores, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }) } };
+  // Admin route discovery: fetch ONE path from the configured BETBY base URL (the demo API by default)
+  // and return the raw answer, so the operator can learn which routes exist and the shape of their data
+  // (to evaluate what we can build). The host is ALWAYS the configured BETBY base — the admin value is a
+  // PATH only, never another host (no SSRF). {brand}/{locale} are filled in for convenience. Diagnostic
+  // only; nothing here is served to players, and serving licensed data live still needs a proper licence.
+  const KNOWN_PATHS = {
+    'Índice live': `/api/v4/live/brand/${brandId}/${locale}/0`,
+    'Índice prematch': `/api/v4/prematch/brand/${brandId}/${locale}/0`,
+    'Catálogo de mercados': `/api/v3/descriptions/brand/${brandId}/markets/${marketLocale}`,
+  };
+  async function raw(path) {
+    let p = String(path || '').trim().replaceAll('{brand}', brandId).replaceAll('{locale}', locale).replaceAll('{marketLocale}', marketLocale);
+    if (!p.startsWith('/')) p = `/${p}`;
+    if (p.startsWith('//') || p.includes('..') || p.length > 400 || !/^\/[A-Za-z0-9/_.\-?=&%:@{}]*$/.test(p)) {
+      return { error: 'Caminho inválido: tem de ser um caminho (/api/…) do próprio feed BETBY, não um URL.', base: baseUrl, known: KNOWN_PATHS };
+    }
+    const url = `${baseUrl}${p}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(url, { headers: { accept: 'application/json', 'user-agent': 'BET62-collector/1.0' }, signal: controller.signal });
+      const text = await res.text();
+      const out = { url, base: baseUrl, status: res.status, blockReason: res.headers.get('bb-rsn') || null, contentType: res.headers.get('content-type') || null, bytes: text.length, known: KNOWN_PATHS };
+      try { out.json = JSON.parse(text); } catch { out.bodyPreview = text.slice(0, 4000); }
+      return out;
+    } catch (e) {
+      return { url, base: baseUrl, error: String(e?.message || e), known: KNOWN_PATHS };
+    } finally { clearTimeout(timer); }
+  }
+
+  return { on, poll, diagnose, status, raw, stores, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }) } };
 }

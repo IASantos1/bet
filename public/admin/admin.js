@@ -1834,6 +1834,16 @@ function adminFeed(f) {
   <div class="panel"><h3>Coletor de mercados BETBY</h3>
     <p class="muted">Lê os mercados de jogador da BETBY no servidor (que a WinHouse não tem) para os oferecermos e liquidarmos nós, com a GOAL API a dizer quem marcou. Opt-in: <strong>BETBY_COLLECT=1</strong> + <strong>BETBY_BRAND_ID</strong> nas Variables. Só funciona se a BETBY tiver autorizado o IP do servidor (senão: HTTP 503 <code>bb-rsn: bc</code>). A verificação mostra se o servidor alcança a BETBY e a forma crua dos mercados e do catálogo de nomes.</p>
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="bb-check">Verificar coletor BETBY</button></div><div id="bbCheck"></div></div>
+  <div class="panel"><h3>Descobrir rotas da BETBY (demo)</h3>
+    <p class="muted">Pede <b>uma rota</b> ao feed da BETBY configurado (por omissão <code>demoapi.betby.com</code>) e mostra a resposta crua — para descobrir que rotas existem e a forma dos dados. O servidor só aceita um <b>caminho</b> (<code>/api/…</code>), nunca outro host; <code>{brand}</code> e <code>{locale}</code> são preenchidos automaticamente. <b>Diagnóstico apenas:</b> nada é servido a jogadores, e exibir ao vivo dados licenciados exige licença própria.</p>
+    <div class="form-actions"><input id="bbPath" placeholder="/api/v4/live/brand/{brand}/{locale}/0" maxlength="400" autocomplete="off">
+      <button class="ghost-btn btn-sm" data-action="bb-raw">Pedir rota</button></div>
+    <div class="form-actions">
+      <button class="ghost-btn btn-sm" data-action="bb-raw-preset" data-path="/api/v4/live/brand/{brand}/{locale}/0">Índice live</button>
+      <button class="ghost-btn btn-sm" data-action="bb-raw-preset" data-path="/api/v4/prematch/brand/{brand}/{locale}/0">Índice prematch</button>
+      <button class="ghost-btn btn-sm" data-action="bb-raw-preset" data-path="/api/v3/descriptions/brand/{brand}/markets/pt">Catálogo de mercados</button>
+    </div>
+    <pre id="bbRawOut" class="raw-odds hidden"></pre></div>
   <div class="panel"><h3>Transmissões RapidAPI (teste) <span class="pill ${f.rapidStream ? 'won' : ''}">${f.rapidStream ? 'Ligado' : 'Desligado'}</span></h3>
     <p class="muted">${f.rapidStream ? 'Segunda fonte de vídeo do futebol ao vivo, em teste ao lado da TV da WinHouse (que não é alterada). Mostra que jogos a API tem agora, que servidores dá e quais dos nossos jogos ao vivo cobre. Só servidores HLS diretos em HTTPS tocam no browser.'
       : 'Defina nas Variables do Railway <strong>RAPIDAPI_KEY</strong> (a chave do RapidAPI), <strong>RAPIDAPI_STREAM_LIST_PATH</strong> (a rota da lista de jogos) e <strong>RAPIDAPI_STREAM_PATH</strong> (a rota de um jogo, com {id}) e faça redeploy. O host por omissão é football-live-stream-api.p.rapidapi.com (RAPIDAPI_STREAM_HOST para outro).'}</p>
@@ -2721,6 +2731,22 @@ document.addEventListener('click', async (e) => {
       const { steps } = await api('/api/admin/betby/check', { method: 'POST', body: {} });
       $('#bbCheck').innerHTML = `<div class="table-wrap"><table><tbody>${steps.map((x) => `<tr><td>${x.ok ? '✅' : '❌'} ${esc(x.name)}</td><td>${esc(x.detail || '')}</td></tr>`).join('')}</tbody></table></div>`;
     } catch (err) { toast('Erro', err.message, 'error'); }
+    actionEl.disabled = false;
+    return;
+  }
+  if (action === 'bb-raw' || action === 'bb-raw-preset') {
+    if (action === 'bb-raw-preset') { const i = $('#bbPath'); if (i) i.value = actionEl.dataset.path || ''; }
+    const path = ($('#bbPath')?.value || '').trim();
+    if (!path) return toast('Rota', 'Escreva um caminho /api/… ou use um atalho.', 'error');
+    const out = $('#bbRawOut');
+    actionEl.disabled = true;
+    if (out) { out.textContent = `A pedir ${path}…`; out.classList.remove('hidden'); }
+    try {
+      const r = await api('/api/admin/betby/raw', { method: 'POST', body: { path } });
+      const head = r.error ? `❌ ${r.error}`
+        : `${r.status === 200 ? '✅' : '⚠️'} HTTP ${r.status ?? '—'}${r.blockReason ? ` · bb-rsn: ${r.blockReason}` : ''} · ${r.bytes ?? 0} bytes\n${r.url || ''}`;
+      if (out) out.textContent = `${head}\n\n${JSON.stringify(r.json ?? r.bodyPreview ?? r, null, 2).slice(0, 12000)}`;
+    } catch (err) { if (out) out.textContent = err.message; toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
     return;
   }
