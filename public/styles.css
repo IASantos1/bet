@@ -867,12 +867,9 @@ body.no-scroll { overflow: hidden; }
 .trk-goal i { position: absolute; inset: 0; background-image: repeating-linear-gradient(0deg, #ffffff66 0, #ffffff66 1px, transparent 1px, transparent 4px), repeating-linear-gradient(90deg, #ffffff66 0, #ffffff66 1px, transparent 1px, transparent 4px); }
 /* Momentum arrow: from the attacking side's own goal line to the ball. */
 .trk-arrow { position: absolute; inset: 0; pointer-events: none; transition: clip-path 900ms cubic-bezier(.22, 1, .36, 1); clip-path: polygon(0 0, 0 0, 0 0); }
-.trk-arrow.home.neutral { background: linear-gradient(to right, #ffffff12, #ffffff4d); }
-.trk-arrow.away.neutral { background: linear-gradient(to left, #ffffff12, #ffffff4d); }
-.trk-arrow.home.attacking { background: linear-gradient(to right, rgba(255, 138, 30, .06), rgba(255, 138, 30, .5)); }
-.trk-arrow.away.attacking { background: linear-gradient(to left, rgba(255, 138, 30, .06), rgba(255, 138, 30, .5)); }
-.trk-arrow.home.danger { background: linear-gradient(to right, rgba(224, 16, 16, .08), rgba(224, 16, 16, .6)); animation: trkPulse 900ms ease-in-out infinite; }
-.trk-arrow.away.danger { background: linear-gradient(to left, rgba(224, 16, 16, .08), rgba(224, 16, 16, .6)); animation: trkPulse 900ms ease-in-out infinite; }
+.trk-arrow.home.neutral, .trk-arrow.away.neutral { background: #ffffff38; }
+.trk-arrow.home.attacking, .trk-arrow.away.attacking { background: rgba(255, 138, 30, .4); }
+.trk-arrow.home.danger, .trk-arrow.away.danger { background: rgba(224, 16, 16, .48); animation: trkPulse 900ms ease-in-out infinite; }
 .trk-trails { position: absolute; inset: 0; pointer-events: none; }
 .trk-trail { position: absolute; height: 4px; border-radius: 4px; transform-origin: 0 50%; margin-top: -2px; background: linear-gradient(90deg, #ffffff00 0%, #ffffffcc 100%); animation: trkTrail 3000ms ease-out forwards; }
 .trk-trail.hot { height: 5px; background: linear-gradient(90deg, #ffffff00 0%, #ffd65ae6 60%, #fff 100%); filter: drop-shadow(0 0 5px #ffc83ca6); }

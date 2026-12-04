@@ -7637,14 +7637,18 @@ function updateTracker({ instant = false } = {}) {
       trail.style.transform = `rotate(${Math.atan2(dy, dx)}rad)`;
       box.append(trail);
       trail.addEventListener('animationend', () => trail.remove());
-      // A dot marking each ball position: the long comet leaves a point at every step (as in the mockup).
-      const dot = document.createElement('i');
-      dot.className = `trk-trail-dot ${danger ? 'hot' : ''}`;
-      dot.style.left = `${from.x}%`;
-      dot.style.top = `${from.y}%`;
-      box.append(dot);
-      dot.addEventListener('animationend', () => dot.remove());
-      while (box.children.length > 32) box.firstElementChild.remove();
+      // A dot at each point along the ball's path, so the comet reads as a continuous trail (as in the mockup).
+      const steps = Math.min(12, Math.max(3, Math.round(len / 9)));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const dot = document.createElement('i');
+        dot.className = `trk-trail-dot ${danger ? 'hot' : ''}`;
+        dot.style.left = `${from.x + (b.x - from.x) * t}%`;
+        dot.style.top = `${from.y + (b.y - from.y) * t}%`;
+        box.append(dot);
+        dot.addEventListener('animationend', () => dot.remove());
+      }
+      while (box.children.length > 60) box.firstElementChild.remove();
     }
   }
   m.prevBall = null;
