@@ -788,7 +788,7 @@ body.no-scroll { overflow: hidden; }
 .trk-score { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 5px; font-size: 17px; line-height: 1.1; }
 .trk-score > span { color: #6b7380; }
 .trk-score small { flex-basis: 100%; text-align: center; color: #ff4d55; font-size: 10px; }
-.trk-turf { padding: 9px 12px; background: repeating-linear-gradient(90deg, #1f7a3e 0, #1f7a3e 8%, #237044 8%, #237044 16%); }
+.trk-turf { padding: 9px 12px; background: repeating-linear-gradient(90deg, #2f9e57 0, #2f9e57 8%, #2b934f 8%, #2b934f 16%); }
 .trk-pitch { position: relative; width: 100%; aspect-ratio: 1.55 / 1; border: 2px solid #ffffffd9; background: radial-gradient(ellipse at 50% 0%, #ffffff14, transparent 55%), repeating-linear-gradient(90deg, #2f9e57 0, #2f9e57 8%, #2b934f 8%, #2b934f 16%); }
 .trk-pitch > i { position: absolute; display: block; }
 /* The house mark, large and see-through, across the middle of the pitch (under the lines and the play). */
@@ -850,11 +850,11 @@ body.no-scroll { overflow: hidden; }
 .trk-arc.l { left: 1.8%; clip-path: inset(0 0 0 80%); }
 .trk-arc.r { right: 1.8%; clip-path: inset(0 80% 0 0); }
 /* Corner arcs, each a quarter circle on the corner point, and corner flags in the turf margin. */
-.trk-corner { width: 30px; height: 30px; border: 2px solid #ffffffcc; border-radius: 50%; }
-.trk-corner.c-tl { top: -15px; left: -15px; clip-path: inset(50% 0 0 50%); }
-.trk-corner.c-tr { top: -15px; right: -15px; clip-path: inset(50% 50% 0 0); }
-.trk-corner.c-bl { bottom: -15px; left: -15px; clip-path: inset(0 0 50% 50%); }
-.trk-corner.c-br { bottom: -15px; right: -15px; clip-path: inset(0 50% 50% 0); }
+.trk-corner { width: 5.6cqw; height: 5.6cqw; border: 2px solid #ffffffcc; border-radius: 50%; }
+.trk-corner.c-tl { top: -2.8cqw; left: -2.8cqw; clip-path: inset(50% 0 0 50%); }
+.trk-corner.c-tr { top: -2.8cqw; right: -2.8cqw; clip-path: inset(50% 50% 0 0); }
+.trk-corner.c-bl { bottom: -2.8cqw; left: -2.8cqw; clip-path: inset(0 0 50% 50%); }
+.trk-corner.c-br { bottom: -2.8cqw; right: -2.8cqw; clip-path: inset(0 50% 50% 0); }
 .trk-flag { width: 1.5px; height: 9px; background: #ffffffe0; }
 .trk-flag::after { content: ''; position: absolute; top: 0; left: 1.5px; border-top: 2.5px solid transparent; border-bottom: 2.5px solid transparent; border-left: 6px solid #e11d2a; }
 .trk-flag.f-tl { top: -9px; left: -1px; }
