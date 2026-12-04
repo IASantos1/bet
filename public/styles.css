@@ -788,12 +788,12 @@ body.no-scroll { overflow: hidden; }
 .trk-score { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 5px; font-size: 17px; line-height: 1.1; }
 .trk-score > span { color: #6b7380; }
 .trk-score small { flex-basis: 100%; text-align: center; color: #ff4d55; font-size: 10px; }
-.trk-turf { padding: 9px 12px; background: repeating-linear-gradient(90deg, #146030 0, #146030 8%, #17693a 8%, #17693a 16%); }
-.trk-pitch { position: relative; width: 100%; aspect-ratio: 1.55 / 1; border: 2px solid #ffffffbf; background: radial-gradient(ellipse at 50% 0%, #ffffff14, transparent 55%), repeating-linear-gradient(90deg, #1c8a44 0, #1c8a44 8%, #22964c 8%, #22964c 16%); }
+.trk-turf { padding: 9px 12px; background: repeating-linear-gradient(90deg, #1f7a3e 0, #1f7a3e 8%, #237044 8%, #237044 16%); }
+.trk-pitch { position: relative; width: 100%; aspect-ratio: 1.55 / 1; border: 2px solid #ffffffd9; background: radial-gradient(ellipse at 50% 0%, #ffffff14, transparent 55%), repeating-linear-gradient(90deg, #2f9e57 0, #2f9e57 8%, #2b934f 8%, #2b934f 16%); }
 .trk-pitch > i { position: absolute; display: block; }
 /* The house mark, large and see-through, across the middle of the pitch (under the lines and the play). */
 .trk-pitch { container-type: inline-size; }
-.trk-mark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; user-select: none; font-weight: 900; font-style: italic; font-size: 40px; font-size: 19cqw; letter-spacing: -.02em; line-height: 1; color: #ffffff38; }
+.trk-mark { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; pointer-events: none; user-select: none; font-weight: 900; font-style: italic; font-size: 40px; font-size: 19cqw; letter-spacing: -.02em; line-height: 1; color: #ffffff38; }
 .trk-mark span { color: #0d111440; }
 /* The 3D clips (goal, corner) over the pitch; a tap closes them. */
 /* The football pitch is 3D (public/trk3d.js): its canvas fills the pitch box; the 2D drawing is hidden. */
@@ -850,11 +850,11 @@ body.no-scroll { overflow: hidden; }
 .trk-arc.l { left: 1.8%; clip-path: inset(0 0 0 80%); }
 .trk-arc.r { right: 1.8%; clip-path: inset(0 80% 0 0); }
 /* Corner arcs, each a quarter circle on the corner point, and corner flags in the turf margin. */
-.trk-corner { width: 24px; height: 24px; border: 2px solid #ffffffb8; border-radius: 50%; }
-.trk-corner.c-tl { top: -12px; left: -12px; clip-path: inset(50% 0 0 50%); }
-.trk-corner.c-tr { top: -12px; right: -12px; clip-path: inset(50% 50% 0 0); }
-.trk-corner.c-bl { bottom: -12px; left: -12px; clip-path: inset(0 0 50% 50%); }
-.trk-corner.c-br { bottom: -12px; right: -12px; clip-path: inset(0 50% 50% 0); }
+.trk-corner { width: 30px; height: 30px; border: 2px solid #ffffffcc; border-radius: 50%; }
+.trk-corner.c-tl { top: -15px; left: -15px; clip-path: inset(50% 0 0 50%); }
+.trk-corner.c-tr { top: -15px; right: -15px; clip-path: inset(50% 50% 0 0); }
+.trk-corner.c-bl { bottom: -15px; left: -15px; clip-path: inset(0 0 50% 50%); }
+.trk-corner.c-br { bottom: -15px; right: -15px; clip-path: inset(0 50% 50% 0); }
 .trk-flag { width: 1.5px; height: 9px; background: #ffffffe0; }
 .trk-flag::after { content: ''; position: absolute; top: 0; left: 1.5px; border-top: 2.5px solid transparent; border-bottom: 2.5px solid transparent; border-left: 6px solid #e11d2a; }
 .trk-flag.f-tl { top: -9px; left: -1px; }
@@ -867,18 +867,18 @@ body.no-scroll { overflow: hidden; }
 .trk-goal i { position: absolute; inset: 0; background-image: repeating-linear-gradient(0deg, #ffffff66 0, #ffffff66 1px, transparent 1px, transparent 4px), repeating-linear-gradient(90deg, #ffffff66 0, #ffffff66 1px, transparent 1px, transparent 4px); }
 /* Momentum arrow: from the attacking side's own goal line to the ball. */
 .trk-arrow { position: absolute; inset: 0; pointer-events: none; transition: clip-path 900ms cubic-bezier(.22, 1, .36, 1); clip-path: polygon(0 0, 0 0, 0 0); }
-.trk-arrow.home.neutral { background: linear-gradient(to right, #5a5a5a3d, #2d2d2d80); }
-.trk-arrow.away.neutral { background: linear-gradient(to left, #5a5a5a3d, #2d2d2d80); }
-.trk-arrow.home.attacking { background: linear-gradient(to right, rgba(232, 224, 70, .05), rgba(232, 224, 70, .5)); }
-.trk-arrow.away.attacking { background: linear-gradient(to left, rgba(232, 224, 70, .05), rgba(232, 224, 70, .5)); }
-.trk-arrow.home.danger { background: linear-gradient(to right, rgba(235, 110, 55, .08), rgba(226, 54, 49, .62)); animation: trkPulse 900ms ease-in-out infinite; }
-.trk-arrow.away.danger { background: linear-gradient(to left, rgba(235, 110, 55, .08), rgba(226, 54, 49, .62)); animation: trkPulse 900ms ease-in-out infinite; }
+.trk-arrow.home.neutral { background: linear-gradient(to right, #ffffff12, #ffffff4d); }
+.trk-arrow.away.neutral { background: linear-gradient(to left, #ffffff12, #ffffff4d); }
+.trk-arrow.home.attacking { background: linear-gradient(to right, rgba(255, 138, 30, .06), rgba(255, 138, 30, .5)); }
+.trk-arrow.away.attacking { background: linear-gradient(to left, rgba(255, 138, 30, .06), rgba(255, 138, 30, .5)); }
+.trk-arrow.home.danger { background: linear-gradient(to right, rgba(224, 16, 16, .08), rgba(224, 16, 16, .6)); animation: trkPulse 900ms ease-in-out infinite; }
+.trk-arrow.away.danger { background: linear-gradient(to left, rgba(224, 16, 16, .08), rgba(224, 16, 16, .6)); animation: trkPulse 900ms ease-in-out infinite; }
 .trk-trails { position: absolute; inset: 0; pointer-events: none; }
 .trk-trail { position: absolute; height: 4px; border-radius: 4px; transform-origin: 0 50%; margin-top: -2px; background: linear-gradient(90deg, #ffffff00 0%, #ffffffcc 100%); animation: trkTrail 3000ms ease-out forwards; }
 .trk-trail.hot { height: 5px; background: linear-gradient(90deg, #ffffff00 0%, #ffd65ae6 60%, #fff 100%); filter: drop-shadow(0 0 5px #ffc83ca6); }
 .trk-trail-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; margin: -3.5px 0 0 -3.5px; background: #ffffffd0; animation: trkTrail 3000ms ease-out forwards; }
 .trk-trail-dot.hot { background: #ffd65a; filter: drop-shadow(0 0 5px #ffc83ca6); }
-.trk-ball { position: absolute; z-index: 5; left: 50%; top: 50%; width: 13px; height: 13px; transform: translate(-50%, -50%); transition: left 900ms cubic-bezier(.22, 1, .36, 1), top 900ms cubic-bezier(.22, 1, .36, 1); filter: drop-shadow(0 2px 2px #0009); }
+.trk-ball { position: absolute; z-index: 5; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%, -50%); transition: left 900ms cubic-bezier(.22, 1, .36, 1), top 900ms cubic-bezier(.22, 1, .36, 1); filter: drop-shadow(0 2px 2px #0009); }
 .trk-ball.instant { transition: none; }
 .trk-ball.idle { opacity: .55; }
 .trk-ball-svg { width: 100%; height: 100%; display: block; animation: trkSpin 2.4s linear infinite; }
