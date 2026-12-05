@@ -1733,12 +1733,13 @@ function casinoProviderMark(provider, className = 'casino-provider-mark') {
 }
 // A width step class for a progress bar (0–100% in tens) — avoids inline styles (CSP).
 const pwClass = (pct) => `pw-${Math.min(100, Math.max(0, Math.round((Number(pct) || 0) / 10) * 10))}`;
-function promoCard({ type, icon, eyebrow, title, copy, cta, action, disabled, pct = null, ready = false }) {
+function promoCard({ type, icon, eyebrow, title, copy, cta, action, disabled, pct = null, ready = false, desc = '' }) {
   const bar = pct === null ? '' : `<div class="pb-progress"><i class="${pwClass(pct)}"></i></div>`;
+  const descLine = desc ? `<span class="pb-desc">${esc(desc)}</span>` : '';
   return `<article class="promo-banner pb-${type}${ready ? ' pb-ready' : ''}">
       <span class="pb-shine" aria-hidden="true"></span>
       <div class="pb-icon" aria-hidden="true">${icon}</div>
-      <div class="pb-body"><small class="pb-eyebrow">${eyebrow}</small><strong class="pb-title">${esc(title)}</strong><p class="pb-copy">${copy}</p>${bar}</div>
+      <div class="pb-body"><small class="pb-eyebrow">${eyebrow}</small><strong class="pb-title">${esc(title)}</strong>${descLine}<p class="pb-copy">${copy}</p>${bar}</div>
       <button class="pb-cta" data-action="${action}"${disabled ? ' disabled' : ''}>${esc(cta)}</button>
     </article>`;
 }
@@ -1768,9 +1769,9 @@ function casinoPromoCards() {
       : `Depósitos esta semana: ${money(deposited)}. Prémios em configuração.`;
   return promoCard({ type: 'first', icon: '🎁', eyebrow: 'BOAS-VINDAS · €20 → 100 FS', title: 'Primeiro depósito', copy: firstCopy,
       cta: firstLabel, action: 'casino-first-deposit', disabled: !firstChecked || firstDone || firstUnavailable, ready: !firstDone && !firstUnavailable && !!state.user })
-    + promoCard({ type: 'scratch', icon: '🎟️', eyebrow: `RASPADINHA · ${money(deposited)} / €10`, title: 'Raspadinha da semana', copy: scratchCopy,
+    + promoCard({ type: 'scratch', icon: '🎟️', eyebrow: `RASPADINHA · ${money(deposited)} / €10`, title: 'Raspadinha da semana', desc: 'Free Spins + Free Bets', copy: scratchCopy,
       cta: scratch.used ? 'Já utilizada' : 'Raspar', action: 'casino-weekly-scratch', disabled: !scratch.eligible, pct: deposited / 10 * 100, ready: !!scratch.eligible })
-    + promoCard({ type: 'wheel', icon: '🎡', eyebrow: `GIRO DA SORTE · ${money(deposited)} / €15`, title: 'Giro da sorte', copy: wheelCopy,
+    + promoCard({ type: 'wheel', icon: '🎡', eyebrow: `GIRO DA SORTE · ${money(deposited)} / €15`, title: 'Giro da sorte', desc: 'Free Spins', copy: wheelCopy,
       cta: wheel.used ? 'Já utilizado' : wheel.configured ? 'Girar' : 'Em breve', action: 'casino-weekly-wheel', disabled: !wheel.eligible, pct: deposited / 15 * 100, ready: !!wheel.eligible });
 }
 // The promotions banners as a home-page section (shown below the casino games row).
