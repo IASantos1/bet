@@ -22,7 +22,15 @@ const SCRATCH_PRIZES = [
   { amountCents: 0, weight: 9, lose: true },                            // sem prémio (3 painéis não iguais)
 ];
 const SCRATCH_LABELS = SCRATCH_PRIZES.filter((p) => !p.lose).map((p) => p.label);
+// Filler pools by family, so the grid always mixes Free Spins (B) and Free Bets (F) instead of being all B.
+const B_LABELS = SCRATCH_PRIZES.filter((p) => p.kind === 'free_spins').map((p) => p.label);
+const F_LABELS = SCRATCH_PRIZES.filter((p) => p.kind === 'freebet').map((p) => p.label);
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+// A filler from one family (B or F), not the won label and not already at 2; null if none left.
+const pickFiller = (fam, counts, winLabel) => {
+  const avail = (fam === 'F' ? F_LABELS : B_LABELS).filter((c) => c !== winLabel && (counts[c] || 0) < 2);
+  return avail.length ? avail[randomInt(avail.length)] : null;
+};
 // The 8 straight lines of a 3×3 grid (rows, columns, diagonals): the winning trio must never sit on one of
 // these, so it looks scattered (not "5 5 5" down a column) like a real scratch card.
 const GRID_LINES = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
@@ -39,12 +47,15 @@ function scratchGrid(winLabel) {
   const grid = new Array(9).fill(null);
   const counts = {};
   if (winLabel) { for (const p of scatteredWinPositions()) grid[p] = winLabel; counts[winLabel] = 3; }
+  // Fill the remaining cells alternating B/F families so both appear spread across the card (not all B).
+  let fam = randomInt(2) ? 'F' : 'B';
   for (let i = 0; i < 9; i++) {
     if (grid[i] !== null) continue;
-    let c;
-    do { c = SCRATCH_LABELS[randomInt(SCRATCH_LABELS.length)]; } while (c === winLabel || (counts[c] || 0) >= 2);
+    let c = pickFiller(fam, counts, winLabel) || pickFiller(fam === 'F' ? 'B' : 'F', counts, winLabel);
+    if (!c) { do { c = SCRATCH_LABELS[randomInt(SCRATCH_LABELS.length)]; } while (c === winLabel || (counts[c] || 0) >= 2); }
     counts[c] = (counts[c] || 0) + 1;
     grid[i] = c;
+    fam = fam === 'F' ? 'B' : 'F';
   }
   return grid;
 }
