@@ -27,21 +27,25 @@ test('casino rewards require weekly deposits, grant the scratch value as free sp
     assert.throws(() => tx(db, () => scratchWeekly(db, id)), /Deposite pelo menos €10/);
     deposit(db, id, 10);
     const result = tx(db, () => scratchWeekly(db, id));
-    assert.ok(['free_spins', 'none'].includes(result.type));
+    assert.ok(['free_spins', 'freebet', 'none'].includes(result.type));
     const p = result.details.panels;
     assert.ok(Array.isArray(p) && p.length === 9); // 3×3 match-3 grid
     const tally = (arr) => arr.reduce((m, v) => (m[v] = (m[v] || 0) + 1, m), {});
     const t = tally(p);
     const row = db.prepare("SELECT * FROM casino_weekly_rewards WHERE user_id = ? AND kind = 'scratch'").get(id);
     assert.equal(row.status, 'revealed');
-    assert.ok([45, 22, 10, 2, 1, 20].includes(row.weight));
+    assert.ok([45, 22, 10, 2, 1, 6, 3, 9].includes(row.weight));
     assert.ok(row.roll >= 0 && row.roll < 100);
-    if (result.type === 'free_spins') {
-      assert.ok([50, 100, 150, 200, 250].includes(result.amountCents)); // 5/10/15/20/25 rodadas
-      assert.ok([5, 10, 15, 20, 25].includes(result.details.spins));
-      assert.equal(t[String(result.details.spins)], 3); // the won label appears exactly 3 times
+    if (result.type !== 'none') {
+      assert.equal(t[result.details.label], 3); // the won symbol appears exactly 3 times
       assert.ok(Object.values(t).filter((n) => n >= 3).length === 1); // only one triple
-      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM casino_spins WHERE user_id = ?").get(id).n, 1);
+      if (result.type === 'free_spins') {
+        assert.ok([50, 100, 150, 200, 250].includes(result.amountCents)); // B5/B10/B15/B20/B25 rodadas
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM casino_spins WHERE user_id = ?").get(id).n, 1);
+      } else {
+        assert.ok([100, 300, 500, 1000].includes(result.amountCents)); // F1/F3/F5/F10 em euros
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM freebets WHERE user_id = ? AND status = 'active'").get(id).n, 1);
+      }
     } else {
       assert.equal(result.amountCents, 0);
       assert.ok(Math.max(...Object.values(t)) < 3); // no triple on a loss
@@ -49,6 +53,36 @@ test('casino rewards require weekly deposits, grant the scratch value as free sp
     }
     assert.equal(casinoRewardSummary(db, id).scratch.used, true);
     assert.equal(tx(db, () => scratchWeekly(db, id)).id, result.id);
+  } finally {
+    db.close();
+  }
+});
+
+test('scratch dá Free Spins (B) e também Free Bets (F), com símbolos e prémios corretos', () => {
+  const { db } = setup();
+  try {
+    let spinsSeen = 0; let betsSeen = 0;
+    for (let i = 0; i < 160; i++) {
+      const uid = Number(db.prepare(`INSERT INTO users (email, name, birthdate, password_hash, created_at)
+        VALUES (?, 'Jogador', '1990-01-01', 'x', ?)`).run(`fsfb${i}@example.com`, nowIso()).lastInsertRowid);
+      deposit(db, uid, 20); // boas-vindas (não conta)
+      deposit(db, uid, 10); // depósito semanal elegível
+      const r = tx(db, () => scratchWeekly(db, uid));
+      const t = (r.details.panels || []).reduce((m, v) => (m[v] = (m[v] || 0) + 1, m), {});
+      if (r.type === 'free_spins') {
+        spinsSeen += 1;
+        assert.ok(/^B(5|10|15|20|25)$/.test(r.details.label));
+        assert.equal(t[r.details.label], 3);
+      } else if (r.type === 'freebet') {
+        betsSeen += 1;
+        assert.ok(/^F(1|3|5|10)$/.test(r.details.label));
+        assert.equal(t[r.details.label], 3);
+        assert.ok([100, 300, 500, 1000].includes(r.amountCents));
+        assert.equal(db.prepare("SELECT COUNT(*) AS n FROM freebets WHERE user_id = ? AND status = 'active'").get(uid).n, 1);
+      }
+    }
+    assert.ok(spinsSeen > 0, 'esperava ver Free Spins');
+    assert.ok(betsSeen > 0, 'esperava ver Free Bets em 160 tentativas');
   } finally {
     db.close();
   }
@@ -254,13 +288,13 @@ test('scratch match-3 grid: over many draws both win and loss happen; the 9-cell
       assert.equal(p.length, 9);
       const t = p.reduce((m, v) => (m[v] = (m[v] || 0) + 1, m), {});
       const triples = Object.values(t).filter((n) => n >= 3).length;
-      if (r.type === 'free_spins') {
+      if (r.type !== 'none') {
         wins++;
         assert.equal(triples, 1);
-        assert.equal(t[String(r.details.spins)], 3);
+        const won = r.details.label;
+        assert.equal(t[won], 3);
         // The winning trio must be scattered — never a straight row, column or diagonal.
         const lines = [[0, 1, 2], [3, 4, 5], [6, 7, 8], [0, 3, 6], [1, 4, 7], [2, 5, 8], [0, 4, 8], [2, 4, 6]];
-        const won = String(r.details.spins);
         const pos = p.map((v, i) => (v === won ? i : -1)).filter((i) => i >= 0);
         assert.ok(!lines.some((l) => l[0] === pos[0] && l[1] === pos[1] && l[2] === pos[2]), `winning trio in a line: ${pos}`);
       } else { losses++; assert.equal(triples, 0); }
@@ -294,7 +328,7 @@ test('weekdays only: the scratch/wheel are closed at weekends (Lisbon) and open 
 
     // Friday: open.
     assert.equal(casinoRewardSummary(db, id, fri).scratch.eligible, true);
-    assert.ok(['free_spins', 'none'].includes(tx(db, () => scratchWeekly(db, id, { now: fri })).type));
+    assert.ok(['free_spins', 'freebet', 'none'].includes(tx(db, () => scratchWeekly(db, id, { now: fri })).type));
   } finally {
     db.close();
   }

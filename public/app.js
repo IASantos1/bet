@@ -4962,8 +4962,8 @@ async function openScratchGame(source = 'weekly') {
   const box = document.querySelector('#modal .scratch-reveal');
   if (!card) { playWinReveal(box, reward); return; }
   initScratchCard(card, () => {
-    // Highlight the three matching cells on a win.
-    const winLabel = reward.type === 'free_spins' ? String(reward.details?.spins || '') : null;
+    // Highlight the three matching cells on a win (the won symbol: B5…B25 for Free Spins, F1…F10 for Free Bets).
+    const winLabel = reward.type !== 'none' ? String(reward.details?.label || '') : null;
     if (winLabel) card.querySelectorAll('.sc-cell').forEach((c) => { if (c.querySelector('.sc-val')?.textContent === winLabel) c.classList.add('match'); });
     playWinReveal(box, reward);
   });

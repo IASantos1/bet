@@ -6,15 +6,20 @@ import {
 } from './promotions.js';
 
 const DAY = 86_400_000;
-// Scratch outcomes (match-3 card): win a Free Spins amount (3 equal panels) or lose (panels not all equal).
-// Free Spins at €0,10 a spin: 5/10/15/20/25 rodadas, the small ones far more likely; 25 the rarest.
+// Scratch outcomes (match-3 card): win a prize (3 equal panels) or lose (panels not all equal). Two prize
+// families, each with its own symbol prefix: Free Spins "B" (bónus) at €0,10 a spin — B5/B10/B15/B20/B25
+// rodadas — and Free Bets "F" in euros — F1/F3/F5/F10. Small prizes far more likely; weights total 100.
 const SCRATCH_PRIZES = [
-  { amountCents: 50, weight: 45, label: '5' },   // 5 rodadas
-  { amountCents: 100, weight: 22, label: '10' }, // 10 rodadas
-  { amountCents: 150, weight: 10, label: '15' }, // 15 rodadas
-  { amountCents: 200, weight: 2, label: '20' },  // 20 rodadas
-  { amountCents: 250, weight: 1, label: '25' },  // 25 rodadas
-  { amountCents: 0, weight: 20, lose: true },    // sem prémio (3 painéis não iguais)
+  { kind: 'free_spins', amountCents: 50,   weight: 45, label: 'B5' },   // 5 rodadas
+  { kind: 'free_spins', amountCents: 100,  weight: 22, label: 'B10' },  // 10 rodadas
+  { kind: 'free_spins', amountCents: 150,  weight: 10, label: 'B15' },  // 15 rodadas
+  { kind: 'free_spins', amountCents: 200,  weight: 2,  label: 'B20' },  // 20 rodadas
+  { kind: 'free_spins', amountCents: 250,  weight: 1,  label: 'B25' },  // 25 rodadas
+  { kind: 'freebet',    amountCents: 100,  weight: 6,  label: 'F1' },   // Free Bet €1
+  { kind: 'freebet',    amountCents: 300,  weight: 3,  label: 'F3' },   // Free Bet €3
+  { kind: 'freebet',    amountCents: 500,  weight: 1,  label: 'F5' },   // Free Bet €5
+  { kind: 'freebet',    amountCents: 1000, weight: 1,  label: 'F10' },  // Free Bet €10
+  { amountCents: 0, weight: 9, lose: true },                            // sem prémio (3 painéis não iguais)
 ];
 const SCRATCH_LABELS = SCRATCH_PRIZES.filter((p) => !p.lose).map((p) => p.label);
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = randomInt(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -307,13 +312,24 @@ function scratchPrize(db, userId, week, depositsCents, kind = 'scratch') {
   const now = nowIso();
   const ref = `casino-${kind}:${userId}:${week.key}`;
   const win = !prize.lose;
-  const type = win ? 'free_spins' : 'none';
+  const prizeKind = win ? (prize.kind === 'freebet' ? 'freebet' : 'free_spins') : 'none';
   const panels = scratchGrid(win ? prize.label : null); // 9 cells: exactly 3 equal on a win, no triple on a loss
-  const spins = win ? issueFreeSpins(db, userId, prize.amountCents, ref, `raspadinha semanal ${week.key}`, now) : null;
-  const details = win
-    ? { roll, panels, spinsId: spins.spinsId, spins: spins.spins, spinValueCents: spins.spinValueCents }
-    : { roll, panels, lose: true };
-  const amountCents = win ? prize.amountCents : 0;
+  let type, amountCents, details, grantDesc;
+  if (prizeKind === 'free_spins') {
+    const spins = issueFreeSpins(db, userId, prize.amountCents, ref, `raspadinha semanal ${week.key}`, now);
+    type = 'free_spins'; amountCents = prize.amountCents;
+    details = { roll, panels, label: prize.label, spinsId: spins.spinsId, spins: spins.spins, spinValueCents: spins.spinValueCents };
+    grantDesc = `${spins.spins} Free Spins`;
+  } else if (prizeKind === 'freebet') {
+    const fb = grantFreebet(db, userId, { amountCents: prize.amountCents, source: 'casino_scratch', ref, validityDays: 7, minOdds: 1.5, now, description: `Raspadinha ${week.key}` });
+    type = 'freebet'; amountCents = prize.amountCents;
+    details = { roll, panels, label: prize.label, freebetId: fb ? fb.id : null };
+    grantDesc = `Free Bet €${(prize.amountCents / 100).toFixed(2)}`;
+  } else {
+    type = 'none'; amountCents = 0;
+    details = { roll, panels, lose: true };
+    grantDesc = 'sem prémio';
+  }
   if (existing?.status === 'issued') {
     db.prepare(`UPDATE casino_weekly_rewards SET deposits_cents = ?, reward_type = ?,
       reward_cents = ?, weight = ?, roll = ?, status = 'revealed', details_json = ?, created_at = ?
@@ -323,7 +339,7 @@ function scratchPrize(db, userId, week, depositsCents, kind = 'scratch') {
   }
   const saved = saveReward(db, { userId, kind, weekKey: week.key, depositsCents, type, amountCents, weight: prize.weight, roll, details });
   log(db, userId, kind === 'scratch' ? 'casinoScratch' : 'casinoWheelScratch', ref, win ? 'granted' : 'lost',
-    win ? `${spins.spins} Free Spins; peso ${prize.weight}/100; sorteio ${roll}` : `sem prémio; peso ${prize.weight}/100; sorteio ${roll}`);
+    `${grantDesc}; peso ${prize.weight}/100; sorteio ${roll}`);
   return exposeReward(saved);
 }
 
