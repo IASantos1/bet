@@ -800,11 +800,23 @@ const TEAM_PHOTO = {
   chelsea: ['chelsea'],
   tottenham: ['tottenham', 'tottenham hotspur', 'spurs'],
   juventus: ['juventus', 'juve'],
+  frankfurt: ['eintracht frankfurt', 'frankfurt', 'e frankfurt', 'eintr frankfurt'],
+  arsenal: ['arsenal'],
+  lille: ['lille', 'losc', 'losc lille', 'lille osc'],
+  lyon: ['lyon', 'olympique lyonnais', 'olympique lyon', 'ol lyon'],
 };
+// Clubs with more than one photo (lyon.jpg, lyon-2.jpg…): each game always gets the same one, picked from its id.
+const PHOTO_VARIANTS = { lyon: 2 };
 const teamKey = (n) => String(n || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ')
   .split(/\s+/).filter((w) => w && !/^(fc|cf|ac|afc|ssc|sc|as|bc|calcio)$/.test(w)).join(' ');
 const PHOTO_BY_NAME = new Map(Object.entries(TEAM_PHOTO).flatMap(([slug, names]) => names.map((n) => [n, slug])));
-const homePhoto = (e) => PHOTO_BY_NAME.get(teamKey(e.home)) || PHOTO_BY_NAME.get(teamKey(e.homeShort)) || null;
+const homePhoto = (e) => {
+  const slug = PHOTO_BY_NAME.get(teamKey(e.home)) || PHOTO_BY_NAME.get(teamKey(e.homeShort));
+  if (!slug) return null;
+  const n = PHOTO_VARIANTS[slug] || 1;
+  const i = n > 1 ? [...String(e.id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % n : 0;
+  return i ? `${slug}-${i + 1}` : slug;
+};
 function matchBanner(e) {
   const sels = e.selections || [];
   const photo = homePhoto(e);
