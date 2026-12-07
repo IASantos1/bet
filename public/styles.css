@@ -2230,6 +2230,9 @@ html.light .combo-legs li::after { background: #22b14c; }
 .mb-banner.tp-leverkusen { background-image: url('/img/teams/leverkusen.jpg'); }
 .mb-banner.tp-atletico { background-image: url('/img/teams/atletico.jpg'); }
 .mb-banner.tp-liverpool { background-image: url('/img/teams/liverpool.jpg'); }
+.mb-banner.tp-osasuna { background-image: url('/img/teams/osasuna.jpg'); }
+.mb-banner.tp-malaga { background-image: url('/img/teams/malaga.jpg'); }
+.mb-banner.tp-sevilla-2 { background-image: url('/img/teams/sevilla-2.jpg'); }
 .mb-head { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
 /* Banner text in Roboto (league and day Regular, team names and time Bold), as on the reference sportsbook. */
 .mb-head > span, .mb-teams { font-family: Roboto, Inter, system-ui, sans-serif; }
