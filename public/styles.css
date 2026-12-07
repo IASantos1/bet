@@ -2203,6 +2203,18 @@ html.light .combo-legs li::after { background: #22b14c; }
   box-shadow: 0 10px 30px rgba(0, 0, 0, .35); isolation: isolate; }
 .mb-banner::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgba(8, 14, 40, .15) 0%, rgba(8, 14, 40, .35) 45%, rgba(10, 16, 36, .92) 78%); }
 .mb-banner a { color: inherit; text-decoration: none; }
+/* The home team's photo instead of the stadium (public/app.js TEAM_PHOTO). */
+.mb-banner.mb-photo { background-position: center 30%; }
+.mb-banner.tp-man-united { background-image: url('/img/teams/man-united.jpg'); }
+.mb-banner.tp-rb-leipzig { background-image: url('/img/teams/rb-leipzig.jpg'); }
+.mb-banner.tp-sevilla { background-image: url('/img/teams/sevilla.jpg'); }
+.mb-banner.tp-atalanta { background-image: url('/img/teams/atalanta.jpg'); }
+.mb-banner.tp-napoli { background-image: url('/img/teams/napoli.jpg'); }
+.mb-banner.tp-roma { background-image: url('/img/teams/roma.jpg'); }
+.mb-banner.tp-betis { background-image: url('/img/teams/betis.jpg'); }
+.mb-banner.tp-chelsea { background-image: url('/img/teams/chelsea.jpg'); }
+.mb-banner.tp-tottenham { background-image: url('/img/teams/tottenham.jpg'); }
+.mb-banner.tp-juventus { background-image: url('/img/teams/juventus.jpg'); }
 .mb-head { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
 .mb-head .side-flag { width: 22px; height: 22px; }
 .mb-shirts { position: relative; display: flex; justify-content: center; height: 112px; margin: 2px 0 0; }

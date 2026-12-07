@@ -786,8 +786,28 @@ function compCountry(e) {
   for (const c of state.leagueTree?.[e.sport] || []) if (c.leagues.some((l) => l.name === e.competition)) return c.country;
   return null;
 }
+// The home team's photo as the banner background (public/img/teams/<slug>.jpg); the stadium otherwise. Matched
+// on the exact name once club prefixes/suffixes are dropped, so "Manchester City", women's or youth sides never
+// borrow another club's photo.
+const TEAM_PHOTO = {
+  'man-united': ['manchester united', 'man united', 'man utd', 'manchester utd'],
+  'rb-leipzig': ['rb leipzig', 'leipzig', 'rasenballsport leipzig'],
+  sevilla: ['sevilla'],
+  atalanta: ['atalanta'],
+  napoli: ['napoli'],
+  roma: ['roma'],
+  betis: ['real betis', 'betis', 'real betis balompie'],
+  chelsea: ['chelsea'],
+  tottenham: ['tottenham', 'tottenham hotspur', 'spurs'],
+  juventus: ['juventus', 'juve'],
+};
+const teamKey = (n) => String(n || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ')
+  .split(/\s+/).filter((w) => w && !/^(fc|cf|ac|afc|ssc|sc|as|bc|calcio)$/.test(w)).join(' ');
+const PHOTO_BY_NAME = new Map(Object.entries(TEAM_PHOTO).flatMap(([slug, names]) => names.map((n) => [n, slug])));
+const homePhoto = (e) => PHOTO_BY_NAME.get(teamKey(e.home)) || PHOTO_BY_NAME.get(teamKey(e.homeShort)) || null;
 function matchBanner(e) {
   const sels = e.selections || [];
+  const photo = homePhoto(e);
   const country = compCountry(e);
   // Each outcome's chance from the prices (the margin taken out), as a bar under its button.
   const inv = sels.map((x) => (x.odds > 1 ? 1 / x.odds : 0));
@@ -801,7 +821,7 @@ function matchBanner(e) {
   const cut = w.lastIndexOf(' ');
   const when = e.status === 'live' ? `<span class="mb-score">${e.homeScore ?? 0} - ${e.awayScore ?? 0}</span>${liveClock(e)}`
     : cut > 0 ? `<span class="mb-day">${esc(w.slice(0, cut))}</span><span class="mb-time">${esc(w.slice(cut + 1))}</span>` : `<span class="mb-time">${esc(w)}</span>`;
-  return `<div class="mb-card"><article class="mb-banner">
+  return `<div class="mb-card"><article class="mb-banner${photo ? ` mb-photo tp-${photo}` : ''}">
     <a class="mb-head" href="#/jogo/${e.id}">${sportBadge(e.sport, 22)}${country ? countryFlag(country) : ''}<span>${esc(leagueShort(e.competition))}</span><strong class="brand-word small mb-brand">BET<span>62</span></strong></a>
     <a class="mb-shirts" href="#/jogo/${e.id}" aria-label="${esc(`${e.home} vs ${e.away}`)}"><span class="mb-kit home">${bannerShirt(tname(e, 'home'), e.homeKit, 'home', e.homeFlag || e.homeLogo || e.homeLogoAlt)}</span><span class="mb-kit away">${bannerShirt(tname(e, 'away'), e.awayKit, 'away', e.awayFlag || e.awayLogo || e.awayLogoAlt)}</span></a>
     <a class="mb-teams" href="#/jogo/${e.id}"><b title="${esc(e.home)}">${esc(tname(e, 'home'))}</b><span class="mb-when">${when}</span><b title="${esc(e.away)}">${esc(tname(e, 'away'))}</b></a>
