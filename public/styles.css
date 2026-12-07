@@ -1,6 +1,8 @@
 /* Fredoka (SIL Open Font License, public/fonts/fredoka-LICENSE.txt): the rounded "bubble" face of the promotions. */
 @font-face { font-family: 'Fredoka'; font-style: normal; font-weight: 600; font-display: swap; src: url('/fonts/fredoka-latin-600-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Fredoka'; font-style: normal; font-weight: 700; font-display: swap; src: url('/fonts/fredoka-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Roboto'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/roboto-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Roboto'; font-style: normal; font-weight: 700; font-display: swap; src: url('/fonts/roboto-latin-700-normal.woff2') format('woff2'); }
 :root {
   /* Palette (WinHouse theme). Marca */
   --brand: #67788c; --on-brand: #ffffff; --logo: #67788c; --register: #42946b; --login: #67788c;
@@ -2223,6 +2225,9 @@ html.light .combo-legs li::after { background: #22b14c; }
 .mb-banner.tp-lyon { background-image: url('/img/teams/lyon.jpg'); }
 .mb-banner.tp-lyon-2 { background-image: url('/img/teams/lyon-2.jpg'); }
 .mb-head { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
+/* Banner text in Roboto (league and day Regular, team names and time Bold), as on the reference sportsbook. */
+.mb-head > span, .mb-teams { font-family: Roboto, Inter, system-ui, sans-serif; }
+.mb-head > span { font-weight: 400; font-size: 16px; }
 .mb-head .side-flag { width: 22px; height: 22px; }
 .mb-shirts { position: relative; display: flex; justify-content: center; height: 112px; margin: 2px 0 0; }
 .mb-kit { position: absolute; top: 2px; width: 104px; filter: drop-shadow(0 10px 14px rgba(0, 0, 0, .5)); }
@@ -2230,11 +2235,11 @@ html.light .combo-legs li::after { background: #22b14c; }
 .mb-kit.away { left: calc(50% - 18px); transform: rotate(7deg); z-index: 1; }
 .mb-shirt { display: block; width: 100%; height: auto; }
 .mb-teams { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; margin: 0; }
-.mb-teams b { font-size: 18px; font-weight: 800; line-height: 1.15; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); overflow-wrap: break-word; hyphens: auto; }
+.mb-teams b { font-size: 19px; font-weight: 700; line-height: 1.15; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); overflow-wrap: break-word; hyphens: auto; }
 .mb-teams b:first-child { text-align: right; }
 .mb-when { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-.mb-day { font-size: 12px; font-weight: 700; opacity: .85; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
-.mb-time, .mb-score { font-size: 20px; font-weight: 800; white-space: nowrap; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
+.mb-day { font-size: 13px; font-weight: 400; opacity: .92; white-space: nowrap; }
+.mb-time, .mb-score { font-size: 20px; font-weight: 700; white-space: nowrap; text-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
 .mb-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .mb-odds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .mb-odds.one { grid-template-columns: 1fr; }
