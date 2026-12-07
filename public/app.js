@@ -811,11 +811,13 @@ const TEAM_PHOTO = {
   liverpool: ['liverpool'],
   osasuna: ['osasuna', 'ca osasuna', 'club atletico osasuna'],
   malaga: ['malaga', 'malaga club de futbol'],
+  mallorca: ['mallorca', 'rcd mallorca', 'real mallorca'],
+  cordoba: ['cordoba', 'cordoba club de futbol'],
 };
 // Other clubs that share a photo club's name once "fc/sc…" is dropped (Barcelona SC is Ecuadorian).
 const PHOTO_NOT = new Set(['barcelona sc', 'barcelona s c', 'barcelona guayaquil']);
 // Clubs with more than one photo (lyon.jpg, lyon-2.jpg…): each game always gets the same one, picked from its id.
-const PHOTO_VARIANTS = { lyon: 2, sevilla: 2 };
+const PHOTO_VARIANTS = { lyon: 2, sevilla: 3 };
 const teamKey = (n) => String(n || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ')
   .split(/\s+/).filter((w) => w && !/^(fc|cf|ac|afc|ssc|sc|as|bc|calcio)$/.test(w)).join(' ');
 const PHOTO_BY_NAME = new Map(Object.entries(TEAM_PHOTO).flatMap(([slug, names]) => names.map((n) => [n, slug])));
