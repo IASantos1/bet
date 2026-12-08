@@ -1872,19 +1872,21 @@ function casinoPromoHero() {
     const tag = attrs.startsWith('href') ? 'a' : 'button';
     return `<${tag} class="ph-cta ${cls}" ${attrs}><span>${esc(label)}</span><i aria-hidden="true">›</i></${tag}>`;
   };
+  // On a phone each banner is its own picture (1080 × 940: title and art in it), with only our button over it.
+  const mob = (img) => `<img class="ph-mob" src="/img/promo/${img}" alt="" aria-hidden="true" loading="lazy" decoding="async">`;
   const natal = `<article class="ph-card ph-main ph-natal">
-      <div class="ph-scene" aria-hidden="true"><img class="ph-bg" src="/img/promo/natal.jpg" alt="" fetchpriority="high" decoding="async"></div>
+      <div class="ph-scene" aria-hidden="true"><img class="ph-bg" src="/img/promo/natal.jpg" alt="" fetchpriority="high" decoding="async"></div>${mob('m-natal.jpg')}
       <h2 class="sr-only">Semana do Natal no Casino: jogue, ganhe e celebre a magia do Natal!</h2>
       ${cta('Participar já', natalLink(), 'ph-natal-cta')}
     </article>`;
-  const side = ({ type, pill, head, sub, img, button }) => `<article class="ph-card ph-dark ph-${type}">
-      <img class="ph-art ph-photo" src="/img/promo/${img}" alt="" aria-hidden="true" loading="lazy" decoding="async">
+  const side = ({ type, pill, head, sub, img, mobImg, button }) => `<article class="ph-card ph-dark ph-${type}">
+      <img class="ph-art ph-photo" src="/img/promo/${img}" alt="" aria-hidden="true" loading="lazy" decoding="async">${mob(mobImg)}
       <div class="ph-copy"><span class="ph-pill">${pill}</span><h2 class="ph-head">${head}</h2>${sub ? `<p class="ph-sub">${esc(sub)}</p>` : ''}${button}</div>
     </article>`;
   const cards = [
     natal,
-    side({ type: 'vip', pill: '⭐ Bónus de depósito', head: 'Descubra os <em>seus bónus</em>', img: 'natal-gift.jpg', button: cta('Obter bónus', 'href="#/bonus"') }),
-    side({ type: 'rank', pill: '🏆 Classificação mensal', head: '<em>Classificação Mensal</em>', sub: 'Participe na corrida', img: 'natal-trophy.jpg', button: cta('Participar', 'href="#/classificacao/mensal"') }),
+    side({ type: 'vip', pill: '⭐ Bónus de depósito', head: 'Descubra os <em>seus bónus</em>', img: 'natal-gift.jpg', mobImg: 'm-bonus.jpg', button: cta('Obter bónus', 'href="#/bonus"') }),
+    side({ type: 'rank', pill: '🏆 Classificação mensal', head: '<em>Classificação Mensal</em>', sub: 'Participe na corrida', img: 'natal-trophy.jpg', mobImg: 'm-rank.jpg', button: cta('Participar', 'href="#/classificacao/mensal"') }),
   ];
   setTimeout(watchPromoHero, 0);
   return `<section class="ph" aria-roledescription="carrossel" aria-label="Promoções do casino">
