@@ -2942,3 +2942,53 @@ body.locked { overflow: hidden; }
 .lock-face-btn { height: 50px; font-size: 15px; }
 .lock-pass { display: grid; gap: 10px; text-align: left; margin-top: 4px; }
 .lock-pass form { display: grid; gap: 10px; }
+
+/* ---------- casino promotions banners (top of the casino): one big and two stacked on a computer,
+   a swipe carousel with dots on a phone. BET62 green with the lime accent; art in /img/promo. ---------- */
+.ph { margin: 0 0 18px; }
+.ph-track { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); grid-template-rows: 1fr 1fr; gap: 14px; }
+.ph-card { position: relative; isolation: isolate; overflow: hidden; display: flex; align-items: center; min-height: 170px; padding: 20px 22px; border-radius: 22px; color: #fff;
+  background: radial-gradient(120% 140% at 82% 45%, #2fb34a 0%, #178a33 34%, #0d5424 66%, #082e15 100%);
+  box-shadow: inset 0 0 0 1px rgba(124, 255, 107, .18), 0 14px 34px rgba(0, 0, 0, .35); }
+.ph-card::after { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(6, 30, 14, .55) 0%, rgba(6, 30, 14, 0) 58%); }
+.ph-main { grid-row: span 2; min-height: 360px; padding: 34px 38px; }
+.ph-mark { position: absolute; z-index: -2; right: 4%; top: 50%; transform: translateY(-50%); font: 700 clamp(120px, 22vw, 300px)/1 Fredoka, Inter, sans-serif; color: transparent;
+  -webkit-text-stroke: 2px rgba(124, 255, 107, .13); letter-spacing: -.04em; pointer-events: none; }
+.ph-card:not(.ph-main) .ph-mark { font-size: 170px; }
+.ph-art { position: absolute; z-index: -1; right: -2%; top: 50%; width: 52%; max-width: 330px; height: auto; transform: translateY(-50%); filter: drop-shadow(0 16px 26px rgba(0, 0, 0, .4)); pointer-events: none; }
+.ph-main .ph-art { width: 50%; max-width: 470px; right: 2%; }
+.ph-copy { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; max-width: 60%; }
+.ph-main .ph-copy { max-width: 56%; gap: 14px; }
+.ph-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 10px; background: rgba(6, 22, 12, .55); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.ph-head { margin: 0; font: 700 26px/1.02 Fredoka, Inter, sans-serif; letter-spacing: -.01em; text-shadow: 0 2px 10px rgba(0, 0, 0, .35); }
+.ph-main .ph-head { font-size: 50px; }
+.ph-head em { font-style: normal; color: var(--viva, #7cff6b); }
+.ph-sub { margin: 0; font-size: 13.5px; line-height: 1.4; color: rgba(255, 255, 255, .86); }
+.ph-main .ph-sub { font-size: 16px; max-width: 420px; }
+.ph-cta { display: inline-flex; align-items: center; gap: 14px; padding: 6px 6px 6px 18px; border: 0; border-radius: 14px; cursor: pointer;
+  background: linear-gradient(180deg, #d4ff9e 0%, #7cff6b 55%, #4fd44a 100%); color: #0a0e17; font: 700 15px/1 Fredoka, Inter, sans-serif;
+  box-shadow: 0 6px 0 #2a8f2c, 0 10px 22px rgba(124, 255, 107, .28); transition: transform .12s, box-shadow .12s; }
+.ph-cta i { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #0a0e17; color: #7cff6b; font: 700 22px/1 Inter, sans-serif; font-style: normal; }
+.ph-main .ph-cta { font-size: 18px; padding: 8px 8px 8px 24px; }
+.ph-main .ph-cta i { width: 42px; height: 42px; }
+.ph-cta:active { transform: translateY(4px); box-shadow: 0 2px 0 #2a8f2c, 0 6px 14px rgba(124, 255, 107, .2); }
+.ph-cta:disabled { cursor: default; filter: saturate(.35) brightness(.85); box-shadow: 0 4px 0 #3b5e3a; }
+.ph-dots { display: none; }
+@media (max-width: 900px) {
+  .ph-track { display: flex; gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; padding-bottom: 2px; }
+  .ph-track::-webkit-scrollbar { display: none; }
+  .ph-card, .ph-main { flex: 0 0 88%; min-height: 300px; padding: 22px 20px; align-items: flex-start; scroll-snap-align: start; }
+  .ph-main .ph-copy, .ph-copy { max-width: 78%; gap: 12px; min-height: 256px; }
+  .ph-cta { margin-top: auto; }
+  .ph-head, .ph-main .ph-head { font-size: clamp(30px, 9.5vw, 44px); }
+  .ph-sub, .ph-main .ph-sub { font-size: 14px; max-width: 78%; }
+  .ph-art, .ph-main .ph-art { width: 58%; right: -7%; top: auto; bottom: -6%; transform: none; }
+  .ph-card .ph-mark, .ph-card:not(.ph-main) .ph-mark { font-size: 46vw; }
+  .ph-cta, .ph-main .ph-cta { font-size: 16px; padding: 6px 6px 6px 18px; }
+  .ph-main .ph-cta i { width: 36px; height: 36px; }
+  .ph-dots { display: flex; justify-content: center; gap: 8px; margin-top: 12px; }
+  .ph-dots i { width: 8px; height: 8px; border-radius: 99px; background: rgba(255, 255, 255, .3); transition: width .2s, background .2s; }
+  .ph-dots i.on { width: 30px; background: #fff; }
+  html.light .ph-dots i { background: rgba(0, 0, 0, .2); }
+  html.light .ph-dots i.on { background: #178a33; }
+}

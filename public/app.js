@@ -1791,7 +1791,7 @@ function promoCard({ type, icon, eyebrow, title, copy, cta, action, disabled, pc
       <button class="pb-cta" data-action="${action}"${disabled ? ' disabled' : ''}>${esc(cta)}</button>
     </article>`;
 }
-function casinoPromoCards() {
+function casinoPromoData() {
   const r = state.casinoRewards || {};
   const firstChecked = !state.user || !!r.firstDeposit;
   const firstDone = !!state.user && firstChecked && (r.firstDeposit ? r.firstDeposit.hasDeposited : !state.user.firstDeposit);
@@ -1815,12 +1815,36 @@ function casinoPromoCards() {
       : deposited >= 15 && wheel.reason ? `Disponível após resolver: ${esc(wheel.reason)}.`
         : `Deposite mais <b>${money(Math.max(0, 15 - deposited))}</b> esta semana.`
       : `Depósitos esta semana: ${money(deposited)}. Prémios em configuração.`;
-  return promoCard({ type: 'first', icon: '🎁', eyebrow: 'BOAS-VINDAS · €20 → 100 FS', title: 'Primeiro depósito', copy: firstCopy,
-      cta: firstLabel, action: 'casino-first-deposit', disabled: !firstChecked || firstDone || firstUnavailable, ready: !firstDone && !firstUnavailable && !!state.user })
-    + promoCard({ type: 'scratch', icon: '🎟️', eyebrow: `RASPADINHA · ${money(deposited)} / €10`, title: 'Raspadinha da semana', desc: 'Free Spins + Free Bets', copy: scratchCopy,
-      cta: scratch.used ? 'Já utilizada' : 'Raspar', action: 'casino-weekly-scratch', disabled: !scratch.eligible, pct: deposited / 10 * 100, ready: !!scratch.eligible })
-    + promoCard({ type: 'wheel', icon: '🎡', eyebrow: `GIRO DA SORTE · ${money(deposited)} / €15`, title: 'Giro da sorte', desc: 'Free Spins', copy: wheelCopy,
-      cta: wheel.used ? 'Já utilizado' : wheel.configured ? 'Girar' : 'Em breve', action: 'casino-weekly-wheel', disabled: !wheel.eligible, pct: deposited / 15 * 100, ready: !!wheel.eligible });
+  return [{ type: 'first', icon: '🎁', eyebrow: 'BOAS-VINDAS · €20 → 100 FS', title: 'Primeiro depósito', copy: firstCopy,
+      cta: firstLabel, action: 'casino-first-deposit', disabled: !firstChecked || firstDone || firstUnavailable, ready: !firstDone && !firstUnavailable && !!state.user },
+    { type: 'scratch', icon: '🎟️', eyebrow: `RASPADINHA · ${money(deposited)} / €10`, title: 'Raspadinha da semana', desc: 'Free Spins + Free Bets', copy: scratchCopy,
+      cta: scratch.used ? 'Já utilizada' : 'Raspar', action: 'casino-weekly-scratch', disabled: !scratch.eligible, pct: deposited / 10 * 100, ready: !!scratch.eligible },
+    { type: 'wheel', icon: '🎡', eyebrow: `GIRO DA SORTE · ${money(deposited)} / €15`, title: 'Giro da sorte', desc: 'Free Spins', copy: wheelCopy,
+      cta: wheel.used ? 'Já utilizado' : wheel.configured ? 'Girar' : 'Em breve', action: 'casino-weekly-wheel', disabled: !wheel.eligible, pct: deposited / 15 * 100, ready: !!wheel.eligible }];
+}
+const casinoPromoCards = () => casinoPromoData().map(promoCard).join('');
+
+// The casino's top banners (one big and two stacked on a computer, a carousel on a phone): the
+// welcome offer, the weekly scratch card and the lucky wheel, each with its own art.
+const PROMO_HERO = {
+  first: { pill: '🎁 Bónus de boas-vindas', head: 'Ganhe <em>100 Free Spins</em>', sub: 'Deposite €20 no primeiro depósito e comece a jogar com rodadas grátis.', art: 'gift' },
+  scratch: { pill: '🎟️ Raspadinha semanal', head: 'Raspe e <em>ganhe</em>', sub: 'Free Spins + Free Bets', art: 'scratch' },
+  wheel: { pill: '👑 Giro da sorte', head: 'Gire a <em>roleta</em>', sub: 'Free Spins todas as semanas', art: 'wheel' },
+};
+function casinoPromoHero() {
+  const cards = casinoPromoData().map((d, i) => {
+    const h = PROMO_HERO[d.type];
+    return `<article class="ph-card ph-${d.type}${i ? '' : ' ph-main'}">
+      <span class="ph-mark" aria-hidden="true">62</span>
+      <img class="ph-art" src="/img/promo/${h.art}.svg" alt="" aria-hidden="true"${i ? ' loading="lazy"' : ''} decoding="async">
+      <div class="ph-copy"><span class="ph-pill">${h.pill}</span><h2 class="ph-head">${h.head}</h2><p class="ph-sub">${esc(h.sub)}</p>
+        <button class="ph-cta" data-action="${d.action}"${d.disabled ? ' disabled' : ''}><span>${esc(d.cta)}</span><i aria-hidden="true">›</i></button></div>
+    </article>`;
+  });
+  return `<section class="ph" aria-roledescription="carrossel" aria-label="Promoções do casino">
+    <div class="ph-track" id="phTrack">${cards.join('')}</div>
+    <div class="ph-dots" aria-hidden="true">${cards.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>
+  </section>`;
 }
 // The promotions banners as a home-page section (shown below the casino games row).
 function promoBanners() {
@@ -1837,7 +1861,7 @@ function casinoBrowseTools(f) {
       casinoProviderMark(p) + '<span>' + esc(p.name) + '</span></button>'
   ).join('') + '</nav>' : '';
   return '<section class=' + q + 'casino-browse-tools' + q + ' aria-label=' + q + 'Pesquisar e escolher fornecedor' + q + '>' + search +
-    '<div class=' + q + 'casino-mobile-promos' + q + '>' + casinoPromoCards() + '</div>' + strip + '</section>';
+    strip + '</section>';
 }
 async function ensureCasinoRewards(force = false) {
   if (!state.user) { state.casinoRewards = null; state.casinoRewardsUserId = null; return; }
@@ -2009,6 +2033,14 @@ document.addEventListener('scroll', (e) => {
   const terms = $('#cbanTerms');
   const b = (state.casinoBanners || [])[i];
   if (terms && b) terms.innerHTML = cbanTerms(b);
+}, true);
+// The promotions banners' dots follow the card on screen (phone carousel).
+document.addEventListener('scroll', (e) => {
+  if (e.target?.id !== 'phTrack') return;
+  const t = e.target;
+  const step = t.children[1] ? t.children[1].offsetLeft - t.children[0].offsetLeft : t.clientWidth;
+  const i = Math.round(t.scrollLeft / Math.max(1, step));
+  $$('.ph-dots i').forEach((d, k) => d.classList.toggle('on', k === i));
 }, true);
 /** A personal, expandable casino banner shown only while the player has active free spins. */
 function freeSpinsBar() {
@@ -2245,7 +2277,7 @@ function casinoPage() {
       <button class="link-btn" data-casino-cat="">‹ Voltar ao casino</button></div>` : '';
   // The featured games lead the page; promotions follow before the category and provider controls,
   // followed by the lobby rows.
-  return `${hero}${filtered ? '' : casinoBanners()}${casinoTabs(f)}${casinoBrowseTools(f)}${filtered ? '' : freeSpinsBar()}
+  return `${filtered ? '' : casinoPromoHero()}${filtered ? '' : casinoBanners()}${casinoTabs(f)}${casinoBrowseTools(f)}${hero}${filtered ? '' : freeSpinsBar()}
     ${lobby || `${provHead}<section class="section">
       <div class="game-grid grid" id="casinoGrid">${c.games.length ? c.games.map(casinoGameCard).join('') : `<div class="empty">${c.loading ? 'A carregar…' : 'Sem jogos neste filtro.'}</div>`}</div>
       ${more ? `<div class="load-more"><button class="outline-btn" data-action="casino-more" id="casinoMore" ${c.loading ? 'disabled' : ''}>${c.loading ? 'A carregar…' : `Mostrar mais jogos (${c.games.length} de ${c.total})`}</button></div>` : ''}
