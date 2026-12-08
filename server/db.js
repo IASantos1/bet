@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS transactions (
   id                  INTEGER PRIMARY KEY,
   user_id             INTEGER NOT NULL REFERENCES users(id),
-  type                TEXT    NOT NULL CHECK (type IN ('deposit', 'withdrawal', 'withdrawal_refund', 'bet', 'payout', 'refund', 'casino_out', 'casino_in', 'admin_credit', 'admin_debit', 'bonus_convert', 'chargeback', 'casino_bet', 'casino_win', 'free_spin_win', 'cashout', 'affiliate_commission', 'affiliate_reversal', 'vip_reward')),
+  type                TEXT    NOT NULL CHECK (type IN ('deposit', 'withdrawal', 'withdrawal_refund', 'bet', 'payout', 'refund', 'casino_out', 'casino_in', 'admin_credit', 'admin_debit', 'bonus_convert', 'chargeback', 'casino_bet', 'casino_win', 'free_spin_win', 'cashout', 'affiliate_commission', 'affiliate_reversal', 'vip_reward', 'race_prize')),
   amount_cents        INTEGER NOT NULL,
   balance_after_cents INTEGER NOT NULL,
   description         TEXT    NOT NULL,
@@ -525,6 +525,19 @@ CREATE TABLE IF NOT EXISTS vip_claims (
 );
 CREATE INDEX IF NOT EXISTS idx_vip_claims_user ON vip_claims(user_id, kind);
 
+-- The prizes paid by the betting races (races.js): each place of each period once.
+CREATE TABLE IF NOT EXISTS race_prizes (
+  id           INTEGER PRIMARY KEY,
+  ref          TEXT    NOT NULL UNIQUE,
+  kind         TEXT    NOT NULL,
+  period       TEXT    NOT NULL,
+  pos          INTEGER NOT NULL,
+  user_id      INTEGER NOT NULL REFERENCES users(id),
+  points       INTEGER NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  created_at   TEXT    NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS affiliate_audit (
   id            INTEGER PRIMARY KEY,
   actor_user_id INTEGER,
@@ -811,7 +824,7 @@ function migrate(db) {
   const campSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'campaigns'").get()?.sql || '';
   if (campSql && !campSql.includes("'push'")) rebuildKeeping(db, 'campaigns');
   const txSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transactions'").get()?.sql || '';
-  if (!txSql.includes("'affiliate_commission'") || !txSql.includes("'vip_reward'")) {
+  if (!txSql.includes("'affiliate_commission'") || !txSql.includes("'race_prize'")) {
     rebuild(db, 'transactions', `INSERT INTO transactions (id, user_id, type, amount_cents, balance_after_cents, description, ref, created_at)
       SELECT id, user_id, type, amount_cents, balance_after_cents, description, ref, created_at FROM transactions_old`);
   }

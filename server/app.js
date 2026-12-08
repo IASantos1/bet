@@ -68,6 +68,7 @@ import {
 import { previewRevshare, simulateRevshare, closeRevsharePeriod, approveRevsharePeriod, payRevsharePeriod, revshareHistory, saveRevshareCost, reconcileRevshare } from './affiliate-revshare.js';
 import { gradePlayerMarket } from './playermarkets.js';
 import { VIP_TIERS, VIP_LEVELS, vipState, claimVip } from './vip.js';
+import { raceView, racesConfig, saveRacesConfig, RACES } from './races.js';
 import { decodeJwt, maskTokens } from './jwtpeek.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -1138,6 +1139,12 @@ export function createApp(db, {
     const tiers = VIP_TIERS.map((t) => ({ key: t.key, name: t.name, rakeback: t.rakeback, xp: t.levels[0][0], pct: t.levels[0][1] }));
     const levels = VIP_LEVELS.map((l) => ({ i: l.i, name: l.name, tier: l.tier, roman: l.roman, xp: l.xp, pct: l.pct }));
     res.json({ tiers, levels, me: req.user ? vipOut(vipState(db, req.user)) : null });
+  });
+  // "Corridas de apostas" (races.js): one race (daily / weekly / monthly) now, names masked.
+  app.get('/api/races', (req, res) => {
+    const kind = Object.keys(RACES).includes(req.query.kind) ? req.query.kind : 'weekly';
+    const cfg = racesConfig(db);
+    res.json({ race: raceView(db, kind, req.user), on: Object.fromEntries(Object.keys(RACES).map((k) => [k, cfg[k].length > 0])) });
   });
   app.post('/api/vip/claim', requireUser, maintenanceGuard(), (req, res) => {
     const r = claimVip(db, req.user, String(req.body?.kind || 'all'));
@@ -3457,6 +3464,15 @@ export function createApp(db, {
     });
   }));
   admin.put('/promotions/config', (req, res) => res.json({ config: savePromoConfig(db, req.body || {}) }));
+  // The betting races' prizes per place (€), and the VIP margins.
+  admin.get('/races', (_req, res) => res.json({ races: racesConfig(db), vip: { ...getSetting(db, 'vip.config', {}) } }));
+  admin.put('/races', (req, res) => {
+    const races = saveRacesConfig(db, req.body?.races || {});
+    const v = req.body?.vip || {};
+    const num = (x, d, lo, hi) => { const n = Number(String(x ?? '').replace(',', '.')); return Number.isFinite(n) && n >= lo && n <= hi ? n : d; };
+    setSetting(db, 'vip.config', { casinoEdge: num(v.casinoEdge, 3, 0.5, 15), sportsEdge: num(v.sportsEdge, 5, 0.5, 20) });
+    res.json({ races, vip: getSetting(db, 'vip.config', {}) });
+  });
   admin.put('/casino-rewards/config', (req, res) => res.json({ casinoRewards: saveCasinoRewardsConfig(db, req.body || {}) }));
   // Preview: clear the current admin's own scratch/wheel for this week so it can be tested again.
   admin.post('/casino-rewards/reset-test', (req, res) => res.json(tx(db, () => resetWeeklyRewardTest(db, req.user.id))));

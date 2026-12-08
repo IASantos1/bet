@@ -1,3 +1,4 @@
+import { settleRaces } from './races.js';
 import { config } from './config.js';
 import { openDb, getSetting, setSetting, tx } from './db.js';
 import { seed } from './seed.js';
@@ -190,6 +191,9 @@ const promoJobs = () => {
     tx(db, () => expireDue(db));
     const n = tx(db, () => runCashback(db));
     if (n) console.log(`Promoções: cashback creditado a ${n} jogador(es)`);
+    // The betting races whose day / week / month has ended: their prizes paid (each place once).
+    const r = settleRaces(db);
+    if (r) console.log(`Corridas: ${r} prémio(s) pagos`);
   } catch (err) { console.warn(`promoções: ${err.message}`); }
 };
 setTimeout(promoJobs, 15_000).unref();

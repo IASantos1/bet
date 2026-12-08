@@ -3114,3 +3114,132 @@ html:is(.light, :not(.light)) .topbar .vip-top-btn { color: #eaffc9; }
 }
 /* The casino's big banner: the VIP crown art sits a little higher. */
 .ph-vip .ph-art { top: 46%; }
+
+/* ---------- casino banners v3: the Christmas week (photo, moves), "Descubra os seus bónus", the monthly race ---------- */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.ph-card { --mx: 0; --my: 0; --px: 0; --py: 0; --hs: 1; }
+.ph-natal { padding: 0; min-height: 340px; container-type: size; background: #06120a; box-shadow: inset 0 0 0 1px rgba(124, 255, 107, .35), 0 0 24px rgba(124, 255, 107, .12), 0 14px 34px rgba(0, 0, 0, .4); }
+.ph-natal::after { display: none; }
+.ph-scene { position: absolute; inset: 0; z-index: -1; overflow: hidden; border-radius: inherit; }
+.ph-bg { display: block; width: 100%; height: 100%; object-fit: cover; object-position: left center; will-change: transform;
+  transform: translate3d(calc(var(--mx) * -14px + var(--px) * -18px), calc(var(--my) * -9px + var(--py) * -12px), 0) scale(calc(1.07 * var(--hs)));
+  transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
+.ph-natal-cta { position: absolute; left: 24.4cqh; top: 76.4cqh; height: 15cqh; width: 65.7cqh; justify-content: space-between; padding: 0 1.6cqh 0 9cqh; border-radius: 999px; color: #fff;
+  font: 700 6.2cqh/1 Fredoka, Inter, sans-serif; background: linear-gradient(180deg, #63e35a 0%, #23a334 60%, #168427 100%);
+  border: 2px solid #c6ff9a; box-shadow: 0 0 22px rgba(124, 255, 107, .65), inset 0 2px 0 rgba(255, 255, 255, .35); text-shadow: 0 1px 2px rgba(0, 0, 0, .35); }
+.ph-natal-cta i { width: auto; height: 72%; aspect-ratio: 1; border-radius: 50%; background: #0a1f10; color: #7cff6b; }
+.ph-natal-cta:active { transform: translateY(2px); }
+/* The two side banners: dark with the lime edge, the picture on the right fading into the card. */
+.ph-card.ph-dark { min-height: 0; background: radial-gradient(120% 140% at 85% 50%, #164a22 0%, #0b2412 45%, #050d07 100%);
+  box-shadow: inset 0 0 0 1px rgba(124, 255, 107, .35), 0 0 22px rgba(124, 255, 107, .1), 0 14px 30px rgba(0, 0, 0, .4); }
+.ph-card.ph-dark::after { background: linear-gradient(90deg, rgba(5, 13, 7, .7) 0%, rgba(5, 13, 7, 0) 60%); }
+.ph-art.ph-photo { width: auto; max-width: none; height: 108%; right: 1%; top: 50%; filter: none;
+  -webkit-mask-image: radial-gradient(closest-side, #000 62%, transparent 100%); mask-image: radial-gradient(closest-side, #000 62%, transparent 100%);
+  transform: translate3d(calc(var(--mx) * 12px + var(--px) * -16px), calc(-50% + var(--my) * 9px + var(--py) * -10px), 0) scale(var(--hs));
+  transition: transform .35s cubic-bezier(.2, .8, .2, 1); animation: ph-float 5s ease-in-out infinite; }
+@keyframes ph-float { 0%, 100% { translate: 0 0; rotate: 0deg; } 50% { translate: 0 -6px; rotate: -1.2deg; } }
+.ph-dark .ph-head { font-size: 30px; }
+.ph-dark .ph-head em { color: #7cff6b; }
+.ph-rank .ph-head { color: #7cff6b; }
+@media (hover: hover) and (min-width: 901px) {
+  .ph-card:hover { --hs: 1.05; }
+  .ph-card.ph-dark:hover .ph-art.ph-photo, .ph-natal:hover .ph-bg { filter: brightness(1.08) saturate(1.08); }
+  .ph-card:hover .ph-art.ph-photo { transform: translate3d(calc(var(--mx) * 12px), calc(-50% + var(--my) * 9px), 0) scale(1.08); }
+}
+@media (max-width: 900px) {
+  .ph-natal { height: 300px; min-height: 0; }
+  .ph-card.ph-dark { height: 300px; }
+  .ph-art.ph-photo { height: 62%; top: auto; bottom: 4%; right: 2%; transform: translate3d(calc(var(--px) * -26px), calc(var(--py) * -12px), 0); }
+  .ph-dark .ph-head { font-size: clamp(28px, 8.5vw, 38px); }
+}
+@media (prefers-reduced-motion: reduce) { .ph-art.ph-photo { animation: none; } .ph-bg, .ph-art.ph-photo { transition: none; } }
+
+/* The casino tabs as in the design: line icons, dark chips, the open one green with the lime edge. */
+.casino-mode .casino-chip, .casino-chip { height: 44px; padding: 0 16px; border-radius: 14px; gap: 9px; font-weight: 600; color: var(--text);
+  background: var(--panel); border: 1px solid var(--line); box-shadow: none; }
+.casino-chip svg { width: 19px; height: 19px; flex: none; }
+.casino-mode .casino-chip.active, .casino-chip.active { color: #fff; background: linear-gradient(180deg, #1f7a31, #11501f); border-color: #7cff6b;
+  box-shadow: 0 0 14px rgba(124, 255, 107, .35), inset 0 1px 0 rgba(255, 255, 255, .15); }
+.casino-mode .casino-chip:hover:not(.active) { border-color: rgba(124, 255, 107, .5); }
+/* Search with the two menus beside it ("Populares" and the providers). */
+.cb-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; }
+.cb-row .casino-search-field { display: flex; width: 100%; }
+.cb-select { position: relative; display: block; }
+.cb-select select { appearance: none; -webkit-appearance: none; height: 48px; max-width: 240px; padding: 0 40px 0 16px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--text); font: 700 14px/1 Inter, sans-serif; cursor: pointer; }
+.cb-select.on select { border-color: #7cff6b; box-shadow: 0 0 0 1px rgba(124, 255, 107, .35); }
+.cb-select svg { position: absolute; right: 14px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); pointer-events: none; color: var(--text-2); }
+@media (max-width: 700px) {
+  .cb-row { grid-template-columns: 1fr 1fr; }
+  .cb-row .casino-search-field { grid-column: 1 / -1; display: flex; height: 46px; }
+  .cb-select select { width: 100%; max-width: none; height: 44px; font-size: 13px; }
+}
+
+/* ---------- "Corridas de apostas" (#/classificacao) ---------- */
+.lb-hero { position: relative; display: flex; align-items: center; gap: 22px; padding: 22px 26px; border-radius: 22px; color: #fff; overflow: hidden;
+  background: radial-gradient(120% 140% at 15% 50%, #164a22 0%, #0b2412 45%, #050d07 100%); box-shadow: inset 0 0 0 1px rgba(124, 255, 107, .35), 0 14px 30px rgba(0, 0, 0, .35); }
+.lb-trophy { flex: none; width: 170px; height: auto; -webkit-mask-image: radial-gradient(closest-side, #000 62%, transparent 100%); mask-image: radial-gradient(closest-side, #000 62%, transparent 100%);
+  animation: ph-float 5s ease-in-out infinite; }
+.lb-hero h1 { margin: 10px 0 6px; font: 700 40px/1 Fredoka, Inter, sans-serif; }
+.lb-hero h1 em { font-style: normal; color: #7cff6b; }
+.lb-hero p { margin: 0 0 6px; color: rgba(255, 255, 255, .85); font-size: 14px; max-width: 620px; }
+.lb-hero .primary-btn { margin-top: 12px; }
+.rc-tabs { display: flex; gap: 8px; margin: 16px 0 12px; }
+.rc-tabs a { position: relative; padding: 11px 20px; border-radius: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-weight: 700; text-decoration: none; }
+.rc-tabs a.active { color: #fff; background: linear-gradient(180deg, #1f7a31, #11501f); border-color: #7cff6b; box-shadow: 0 0 14px rgba(124, 255, 107, .3); }
+.rc-tabs a i { position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: #7cff6b; box-shadow: 0 0 8px #7cff6b; }
+.rc-panel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 14px; padding: 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
+.rc-prize, .rc-cd { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 14px; background: var(--panel2); }
+.rc-prize small, .rc-cd > small { color: var(--text-3); font-weight: 700; }
+.rc-prize b { font: 700 40px/1 Fredoka, Inter, sans-serif; color: var(--viva, #7cff6b); }
+.rc-cd-row { display: flex; align-items: flex-start; gap: 8px; }
+.rc-cd-row > span { font: 700 26px/1.3 Fredoka, Inter, sans-serif; color: var(--text-3); }
+.rc-cd-box { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 62px; padding: 10px 8px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
+.rc-cd-box b { font: 700 28px/1 Fredoka, Inter, sans-serif; font-variant-numeric: tabular-nums; }
+.rc-cd-box small { color: var(--text-3); font-size: 11.5px; }
+.rc-ends { margin: 0; color: var(--text-3); font-size: 12.5px; }
+.rc-none, .rc-panel .loading { grid-column: 1 / -1; margin: 0; padding: 14px; border-radius: 12px; text-align: center; color: var(--text-3); background: var(--panel2); }
+.lb-me { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin-top: 14px; padding: 14px 18px; border-radius: 16px; background: var(--panel); border: 1px dashed rgba(124, 255, 107, .45); }
+.lb-me b { font: 700 28px/1 Fredoka, Inter, sans-serif; color: var(--viva, #7cff6b); }
+.lb-me small { flex-basis: 100%; color: var(--text-3); }
+.rc-board { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 14px; align-items: start; }
+.lb-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.lb-list li { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+.lb-list li.me { border-color: #7cff6b; box-shadow: 0 0 0 1px rgba(124, 255, 107, .3); }
+.lb-list li.top1 { background: linear-gradient(90deg, rgba(240, 180, 41, .18), var(--panel) 60%); }
+.lb-list li.top2 { background: linear-gradient(90deg, rgba(200, 210, 215, .16), var(--panel) 60%); }
+.lb-list li.top3 { background: linear-gradient(90deg, rgba(184, 115, 60, .18), var(--panel) 60%); }
+.lb-n { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: var(--panel2); font-weight: 800; color: var(--text-2); }
+.lb-name { flex: 1; min-width: 0; font-weight: 700; }
+.lb-name em { font-style: normal; color: var(--viva, #7cff6b); font-weight: 600; }
+.lb-prize { color: var(--viva, #7cff6b); font-weight: 700; font-size: 13px; }
+.lb-list b { font-variant-numeric: tabular-nums; }
+.rc-pay { padding: 16px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); }
+.rc-pay h3 { margin: 0 0 10px; font-size: 16px; }
+.rc-pay ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.rc-pay li { display: flex; justify-content: space-between; padding: 8px 10px; border-radius: 10px; background: var(--panel2); font-size: 13.5px; }
+.rc-pay li b { color: var(--viva, #7cff6b); }
+.rc-how { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.rc-how article { padding: 18px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); }
+.rc-how span { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: rgba(124, 255, 107, .14); font-size: 22px; }
+.rc-how h3 { margin: 12px 0 6px; font-size: 16px; }
+.rc-how p { margin: 0; color: var(--text-3); font-size: 13.5px; }
+@media (max-width: 900px) {
+  .lb-hero { flex-direction: column; align-items: flex-start; padding: 18px; }
+  .lb-trophy { width: 130px; align-self: center; }
+  .lb-hero h1 { font-size: 32px; }
+  .rc-tabs a { flex: 1; text-align: center; padding: 11px 8px; }
+  .rc-panel { grid-template-columns: 1fr; padding: 12px; }
+  .rc-cd-box { min-width: 0; flex: 1; }
+  .rc-cd-box b { font-size: 24px; }
+  .rc-board, .rc-how { grid-template-columns: 1fr; }
+}
+/* The Christmas picture wants ~2.3:1: a wider big column and compact side banners on a computer. */
+@media (min-width: 901px) {
+  .ph-track:has(.ph-natal) { grid-template-columns: minmax(0, 2.15fr) minmax(0, 1fr); }
+  .ph-card.ph-dark { padding: 16px 18px; }
+  .ph-dark .ph-copy { gap: 8px; }
+  .ph-dark .ph-head { font-size: 26px; }
+  .ph-dark .ph-pill { padding: 5px 10px; font-size: 12.5px; }
+  .ph-dark .ph-sub { font-size: 13px; }
+}

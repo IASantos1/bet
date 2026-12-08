@@ -118,3 +118,4 @@ test('routes: the tiers for everyone, the player\'s rewards and their collection
     assert.equal((await call('POST', '/api/vip/claim', { kind: 'all' })).status, 409);
   } finally { server.close(); }
 });
+

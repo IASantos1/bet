@@ -84,7 +84,7 @@ const TX_LABEL = {
   deposit: 'Depósito', withdrawal: 'Levantamento', withdrawal_refund: 'Levantamento devolvido',
   casino_out: 'Para o casino', casino_in: 'Do casino',
   bet: 'Aposta', payout: 'Prémio', refund: 'Reembolso', bonus_convert: 'Bónus convertido', chargeback: 'Depósito revertido',
-  cashout: 'Cash out', casino_bet: 'Casino (aposta)', casino_win: 'Casino (ganho)', free_spin_win: 'Ganhos de Free Spins', vip_reward: 'Recompensa VIP',
+  cashout: 'Cash out', casino_bet: 'Casino (aposta)', casino_win: 'Casino (ganho)', free_spin_win: 'Ganhos de Free Spins', vip_reward: 'Recompensa VIP', race_prize: 'Prémio de corrida',
 };
 const STATUS_LABEL = {
   open: 'Em aberto', won: 'Ganha', lost: 'Perdida', void: 'Anulada', cashout: 'Cash out', pending: 'Pendente', approved: 'Aprovado',
@@ -1824,29 +1824,140 @@ function casinoPromoData() {
 }
 const casinoPromoCards = () => casinoPromoData().map(promoCard).join('');
 
-// The casino's top banners (one big and two stacked on a computer, a carousel on a phone): "Descubra
-// os seus bónus" (the VIP page, #/bonus) big, then the weekly scratch card and the lucky wheel.
-const PROMO_HERO = {
-  scratch: { pill: '🎟️ Raspadinha semanal', head: 'Raspe e <em>ganhe</em>', sub: 'Free Spins + Free Bets', art: 'scratch' },
-  wheel: { pill: '👑 Giro da sorte', head: 'Gire a <em>roleta</em>', sub: 'Free Spins todas as semanas', art: 'wheel' },
-};
+// The casino's top banners (one big and two stacked on a computer, a carousel on a phone): the
+// Christmas week (its Christmas collection), "Descubra os seus bónus" (the VIP page) and the monthly
+// ranking. Their pictures move with the mouse on a computer and with the scroll / swipe on a phone
+// (--mx/--my/--px/--py, set by watchPromoHero).
+function natalLink() {
+  const row = (state.casinoLobby?.rows || []).find((r) => r.key === 'collection' && /natal|christmas|xmas/i.test(r.title || ''));
+  return row ? `href="#/casino/colecao/${row.id}"` : 'data-action="casino-natal"';
+}
 function casinoPromoHero() {
-  const card = ({ type, main, pill, head, sub, art, cta }) => `<article class="ph-card ph-${type}${main ? ' ph-main' : ''}">
-      <span class="ph-mark" aria-hidden="true">62</span>
-      <img class="ph-art" src="/img/promo/${art}.svg" alt="" aria-hidden="true"${main ? '' : ' loading="lazy"'} decoding="async">
-      <div class="ph-copy"><span class="ph-pill">${pill}</span><h2 class="ph-head">${head}</h2><p class="ph-sub">${esc(sub)}</p>${cta}</div>
+  const cta = (label, attrs, cls = '') => {
+    const tag = attrs.startsWith('href') ? 'a' : 'button';
+    return `<${tag} class="ph-cta ${cls}" ${attrs}><span>${esc(label)}</span><i aria-hidden="true">›</i></${tag}>`;
+  };
+  const natal = `<article class="ph-card ph-main ph-natal">
+      <div class="ph-scene" aria-hidden="true"><img class="ph-bg" src="/img/promo/natal.jpg" alt="" fetchpriority="high" decoding="async"></div>
+      <h2 class="sr-only">Semana do Natal no Casino: jogue, ganhe e celebre a magia do Natal!</h2>
+      ${cta('Participar já', natalLink(), 'ph-natal-cta')}
     </article>`;
-  const button = (label, attrs) => `<${attrs.startsWith('href') ? 'a' : 'button'} class="ph-cta" ${attrs}><span>${esc(label)}</span><i aria-hidden="true">›</i></${attrs.startsWith('href') ? 'a' : 'button'}>`;
-  const cards = [card({ type: 'vip', main: true, pill: '👑 Bónus de depósito e VIP', head: 'Descubra os <em>seus bónus</em>', art: 'vip',
-    sub: 'Suba de escalão, receba reembolso todos os dias e rakeback em cada aposta.', cta: button('Obter bónus', 'href="#/bonus"') })];
-  for (const d of casinoPromoData().filter((x) => PROMO_HERO[x.type])) {
-    const h = PROMO_HERO[d.type];
-    cards.push(card({ type: d.type, pill: h.pill, head: h.head, sub: h.sub, art: h.art, cta: button(d.cta, `data-action="${d.action}"${d.disabled ? ' disabled' : ''}`) }));
-  }
+  const side = ({ type, pill, head, sub, img, button }) => `<article class="ph-card ph-dark ph-${type}">
+      <img class="ph-art ph-photo" src="/img/promo/${img}" alt="" aria-hidden="true" loading="lazy" decoding="async">
+      <div class="ph-copy"><span class="ph-pill">${pill}</span><h2 class="ph-head">${head}</h2>${sub ? `<p class="ph-sub">${esc(sub)}</p>` : ''}${button}</div>
+    </article>`;
+  const cards = [
+    natal,
+    side({ type: 'vip', pill: '⭐ Bónus de depósito', head: 'Descubra os <em>seus bónus</em>', img: 'natal-gift.jpg', button: cta('Obter bónus', 'href="#/bonus"') }),
+    side({ type: 'rank', pill: '🏆 Classificação mensal', head: '<em>Classificação Mensal</em>', sub: 'Participe na corrida', img: 'natal-trophy.jpg', button: cta('Participar', 'href="#/classificacao/mensal"') }),
+  ];
+  setTimeout(watchPromoHero, 0);
   return `<section class="ph" aria-roledescription="carrossel" aria-label="Promoções do casino">
     <div class="ph-track" id="phTrack">${cards.join('')}</div>
     <div class="ph-dots" aria-hidden="true">${cards.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>
   </section>`;
+}
+// The banners' pictures follow the mouse (computer) or the page / carousel scroll (phone).
+let promoHeroRaf = 0;
+function promoHeroScroll() {
+  if (promoHeroRaf) return;
+  promoHeroRaf = requestAnimationFrame(() => {
+    promoHeroRaf = 0;
+    const vh = window.innerHeight || 1;
+    const vw = window.innerWidth || 1;
+    for (const card of document.querySelectorAll('.ph-card')) {
+      const r = card.getBoundingClientRect();
+      const py = Math.max(-1, Math.min(1, ((r.top + r.height / 2) - vh / 2) / (vh / 2)));
+      const px = Math.max(-1, Math.min(1, ((r.left + r.width / 2) - vw / 2) / (vw / 2)));
+      card.style.setProperty('--py', py.toFixed(3));
+      card.style.setProperty('--px', px.toFixed(3));
+    }
+  });
+}
+function watchPromoHero() {
+  const track = document.getElementById('phTrack');
+  if (!track || track.dataset.watch) return;
+  track.dataset.watch = '1';
+  track.addEventListener('scroll', promoHeroScroll, { passive: true });
+  for (const card of track.querySelectorAll('.ph-card')) {
+    card.addEventListener('mousemove', (e) => {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty('--mx', (((e.clientX - r.left) / r.width) * 2 - 1).toFixed(3));
+      card.style.setProperty('--my', (((e.clientY - r.top) / r.height) * 2 - 1).toFixed(3));
+    });
+    card.addEventListener('mouseleave', () => { card.style.setProperty('--mx', '0'); card.style.setProperty('--my', '0'); });
+  }
+  promoHeroScroll();
+}
+window.addEventListener('scroll', () => { if (document.getElementById('phTrack')) promoHeroScroll(); }, { passive: true });
+
+// ---------- "Corridas de apostas" (#/classificacao/diario|semanal|mensal, server/races.js) ----------
+const RACE_TABS = [['diario', 'daily', 'Diário', 'diária'], ['semanal', 'weekly', 'Semanalmente', 'semanal'], ['mensal', 'monthly', 'Mensal', 'mensal']];
+const raceTab = (sub) => RACE_TABS.find((t) => t[0] === sub) || RACE_TABS[1];
+async function ensureRace(kind, force = false) {
+  const uid = state.user?.id || null;
+  const r = state.race;
+  if (!force && r && r.kind === kind && r.uid === uid && (Date.now() - r.at < 60_000 || r.loading)) return;
+  state.race = { ...(r && r.kind === kind && r.uid === uid ? r : {}), kind, uid, at: Date.now(), loading: true };
+  try { const d = await api(`/api/races?kind=${kind}`); state.race = { ...d.race, on: d.on, kind, uid, at: Date.now(), loading: false }; }
+  catch (err) { state.race = { ...state.race, loading: false, error: err.message }; }
+  if (currentRoute().page === 'classificacao') render({ keepScroll: true });
+}
+// The countdown's four numbers, from the race's end.
+function raceLeft(endsAt) {
+  const ms = Math.max(0, Date.parse(endsAt || '') - Date.now());
+  if (!Number.isFinite(ms)) return null;
+  const s = Math.floor(ms / 1000);
+  return [Math.floor(s / 86_400), Math.floor(s / 3600) % 24, Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, '0'));
+}
+setInterval(() => {
+  const r = state.race;
+  if (!r?.active || currentRoute().page !== 'classificacao') return;
+  const left = raceLeft(r.endsAt);
+  document.querySelectorAll('[data-cd]').forEach((el) => { el.textContent = left ? left[Number(el.dataset.cd)] : '—'; });
+  if (left && left.every((x) => x === '00')) ensureRace(r.kind, true);
+}, 1000);
+function boardPage(sub) {
+  const [slug, kind, tabLabel, adj] = raceTab(sub);
+  ensureRace(kind);
+  const r = state.race?.kind === kind ? state.race : null;
+  const on = r?.active;
+  const left = on ? raceLeft(r.endsAt) : null;
+  const pts = (n) => `${new Intl.NumberFormat('pt-PT').format(n || 0)} pts`;
+  const medal = (pos) => (pos === 1 ? vipMedal('ouro', 'sm') : pos === 2 ? vipMedal('prata', 'sm') : pos === 3 ? vipMedal('bronze', 'sm') : `<span class="lb-n">${pos}</span>`);
+  const cd = (i, label) => `<div class="rc-cd-box"><b data-cd="${i}">${left ? left[i] : '—'}</b><small>${label}</small></div>`;
+  const ends = on ? new Intl.DateTimeFormat('pt-PT', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Lisbon' }).format(new Date(r.endsAt)) : '';
+  const hero = `<section class="lb-hero"><img class="lb-trophy" src="/img/promo/natal-trophy.jpg" alt="" aria-hidden="true">
+      <div><small class="ph-pill">🏆 Corridas de apostas</small><h1>Corrida <em>${esc(adj)}</em></h1>
+        <p>Acompanhe o resultado das suas apostas e a classificação atual. Veja o prémio total da corrida selecionada, o horário de encerramento e os primeiros colocados.</p>
+        <details class="vip-how"><summary>Como funcionam os pontos</summary><div>
+          <p>Cada <b>€1 apostado com dinheiro real</b> no casino ou no desporto durante a corrida vale <b>1 ponto</b>. Free bets, saldo de bónus e apostas anuladas não contam.</p>
+          <p>A corrida diária vai das 00:00 às 24:00, a semanal de segunda a domingo e a mensal do dia 1 ao último dia do mês (hora de Lisboa).</p>
+          <p>No fim, os lugares da tabela de prémios recebem o prémio em <b>saldo real</b>. Jogue com responsabilidade. 18+</p></div></details>
+        ${state.user ? '' : '<button class="primary-btn" data-action="vip-login">Entrar para participar</button>'}</div></section>`;
+  const tabs = `<nav class="rc-tabs" aria-label="Corridas">${RACE_TABS.map(([sl, k, label]) => `<a href="#/classificacao/${sl}" class="${sl === slug ? 'active' : ''}">${esc(label)}${r?.on?.[k] ? ' <i aria-hidden="true"></i>' : ''}</a>`).join('')}</nav>`;
+  const panel = `<section class="rc-panel">
+      <div class="rc-prize"><small>Prémio ${esc(adj)} da corrida</small><b>${on ? money(r.prize) : '—'}</b></div>
+      <div class="rc-cd"><small>A corrida termina em</small><div class="rc-cd-row">${cd(0, 'Dias')}<span>:</span>${cd(1, 'Horas')}<span>:</span>${cd(2, 'Minutos')}<span>:</span>${cd(3, 'Segundos')}</div>${on ? `<p class="rc-ends">Encerra ${esc(ends)}</p>` : ''}</div>
+      ${!r || (r.loading && !('active' in r)) ? '<div class="loading">A carregar…</div>' : on ? '' : `<p class="rc-none">Nenhuma corrida ${esc(adj)} está disponível no momento.</p>`}
+    </section>`;
+  let board = '';
+  if (on) {
+    const me = r.me ? `<section class="lb-me"><span>A sua posição</span><b>${r.me.pos ? `${r.me.pos}.º` : '—'}</b><span>${pts(r.me.points)}${r.me.prize ? ` · prémio ${money(r.me.prize)}` : ''}</span>
+        ${r.me.pos ? '' : '<small>Aposte durante a corrida para entrar na classificação.</small>'}</section>` : '';
+    const shown = state.raceAll ? r.top : r.top.slice(0, 10);
+    const list = r.top.length ? `<ol class="lb-list">${shown.map((x) => `<li class="${x.me ? 'me' : ''}${x.pos <= 3 ? ` top${x.pos}` : ''}">${medal(x.pos)}<span class="lb-name">${esc(x.name)}${x.me ? ' <em>(você)</em>' : ''}</span><span class="lb-prize">${x.prize ? money(x.prize) : ''}</span><b>${pts(x.points)}</b></li>`).join('')}</ol>`
+      : '<p class="vip-empty">Ainda ninguém pontuou nesta corrida. Seja o primeiro!</p>';
+    const payouts = `<div class="rc-pay"><h3>Lugares vencedores</h3><ol>${r.payouts.map((p) => `<li><span>${p.pos}.º lugar</span><b>${money(p.amount)}</b></li>`).join('')}</ol></div>`;
+    board = `${me}<section class="section vip-sec"><div class="vip-head"><div><h2>Classificação do casino</h2><p>${r.players} ${r.players === 1 ? 'jogador' : 'jogadores'} na corrida.</p></div>
+        ${r.top.length > 10 ? `<button class="vip-btn" data-action="race-all">${state.raceAll ? 'Ver menos' : 'Ver classificação'}</button>` : ''}</div>
+        <div class="rc-board">${list}${payouts}</div></section>`;
+  }
+  const how = `<section class="section vip-sec"><div class="vip-head"><div><h2>Como funcionam as corridas</h2></div></div><div class="rc-how">
+      <article><span>🎰</span><h3>Jogue jogos elegíveis</h3><p>As apostas contabilizadas na corrida selecionada contribuem para a sua pontuação.</p></article>
+      <article><span>📊</span><h3>Verifique a sua posição</h3><p>Confira a classificação atual e a sua posição no quadro.</p></article>
+      <article><span>🏆</span><h3>Veja os lugares vencedores</h3><p>A tabela de prémios publicada mostra quais posições recebem um prémio.</p></article></div></section>`;
+  return `<div class="vip-page"><div class="page-title"><h1>Corridas de apostas</h1></div>${hero}${tabs}${panel}${board}${how}</div>${footer()}`;
 }
 
 // ---------- "Descubra os seus bónus": the VIP programme (#/bonus, server/vip.js) ----------
@@ -1944,14 +2055,15 @@ function promoBanners() {
 }
 function casinoBrowseTools(f) {
   const providers = (state.casino.providers || []).filter((p) => !p.maintenance);
-  const q = String.fromCharCode(34);
-  const search = '<label class=' + q + 'casino-search-field' + q + '><svg viewBox=' + q + '0 0 24 24' + q + ' aria-hidden=' + q + 'true' + q + '><circle cx=' + q + '11' + q + ' cy=' + q + '11' + q + ' r=' + q + '6.5' + q + '></circle><path d=' + q + 'm16 16 4 4' + q + '></path></svg><input id=' + q + 'casinoSearch' + q + ' type=' + q + 'search' + q + ' placeholder=' + q + 'Procurar jogo ou fornecedor' + q + ' value=' + q + esc(f.q || '') + q + ' autocomplete=' + q + 'off' + q + ' enterkeyhint=' + q + 'search' + q + '></label>';
-  const strip = providers.length ? '<nav class=' + q + 'casino-provider-strip' + q + ' aria-label=' + q + 'Fornecedores de casino' + q + '>' + providers.map((p) =>
-    '<button type=' + q + 'button' + q + ' class=' + q + 'casino-provider-tile' + (String(f.provider) === String(p.id) ? ' active' : '') + q + ' data-casino-prov=' + q + esc(p.id) + q + ' aria-label=' + q + 'Fornecedor ' + esc(p.name) + q + '>' +
-      casinoProviderMark(p) + '<span>' + esc(p.name) + '</span></button>'
-  ).join('') + '</nav>' : '';
-  return '<section class=' + q + 'casino-browse-tools' + q + ' aria-label=' + q + 'Pesquisar e escolher fornecedor' + q + '>' + search +
-    strip + '</section>';
+  const inTabs = new Set(TAB_ORDER.map(([k]) => k));
+  const kinds = casinoCats().filter((c) => c.key && !inTabs.has(c.key));
+  const kindNow = kinds.find((c) => c.key === f.category);
+  const chev = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+  return `<section class="casino-browse-tools cb-row" aria-label="Pesquisar e escolher jogos">
+    <label class="casino-search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg><input id="casinoSearch" type="search" placeholder="Pesquisar jogos" value="${esc(f.q || '')}" autocomplete="off" enterkeyhint="search"></label>
+    <label class="cb-select${kindNow ? ' on' : ''}"><select data-casino-sel="cat" aria-label="Mais tipos de jogo"><option value="">Populares</option>${kinds.map((c) => `<option value="${esc(c.key)}"${c.key === f.category ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>${chev}</label>
+    <label class="cb-select${f.provider ? ' on' : ''}"><select data-casino-sel="prov" aria-label="Fornecedor"><option value="">Todos os fornecedores</option>${providers.map((p) => `<option value="${esc(p.id)}"${String(f.provider) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${chev}</label>
+  </section>`;
 }
 async function ensureCasinoRewards(force = false) {
   if (!state.user) { state.casinoRewards = null; state.casinoRewardsUserId = null; return; }
@@ -1974,9 +2086,27 @@ async function ensureCasinoRewards(force = false) {
   } catch { /* reward cards keep their safe, locked state until the summary is available */ }
   finally { state.casinoRewardsLoading = false; }
 }
+// The tabs as in the casino's design: "Início de Jogos", then these kinds of game in this order (each
+// shown when the lobby has it); the other kinds are in the "Populares" menu beside the search.
+const TAB_ORDER = [['', 'Início de Jogos', 'home'], ['exclusivos', 'Jogos originais', 'gem'], ['slots', 'Caça-níqueis', 'slots'], ['ao-vivo', 'Casino ao Vivo', 'live'],
+  ['concursos', 'Concursos ao vivo', 'trophy'], ['mesa', 'Jogos de mesa', 'cards'], ['novos', 'Novidades', 'star'], ['blackjack', 'Blackjack', 'spade'], ['roleta', 'Roleta', 'wheel']];
+const TAB_ICON = {
+  home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10"/><path d="M10 20v-5h4v5"/>',
+  gem: '<path d="M6 3h12l3 6-9 12L3 9Z"/><path d="M3 9h18M9 3l3 18 3-18"/>',
+  slots: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 5v14M16 5v14"/><path d="M4.5 10.5h2l-1.4 3M10.5 10.5h3l-2 3M17.5 10.5h2l-1.4 3"/>',
+  live: '<circle cx="9" cy="8" r="3"/><path d="M3 20c.6-3.4 3-5 6-5s5.4 1.6 6 5"/><circle cx="18" cy="9" r="2.2"/><path d="M16.5 14.6c2.3.2 3.8 1.8 4.5 4.4"/>',
+  trophy: '<path d="M8 4h8v5a4 4 0 0 1-8 0Z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4"/><path d="M12 13v4M8.5 20h7M10 17h4"/>',
+  cards: '<rect x="4" y="5" width="10" height="14" rx="1.5" transform="rotate(-10 9 12)"/><rect x="10" y="5" width="10" height="14" rx="1.5"/><path d="M15 10.5l1.6 2-1.6 2-1.6-2Z"/>',
+  star: '<path d="m12 3 2.6 5.6 6 .6-4.5 4.1 1.3 6L12 16.3 6.6 19.3l1.3-6L3.4 9.2l6-.6Z"/>',
+  spade: '<path d="M12 3c3 4 7 6 7 10a4 4 0 0 1-6.5 3.1L13 20h-2l.5-3.9A4 4 0 0 1 5 13c0-4 4-6 7-10Z"/>',
+  wheel: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5V9M12 15v5.5M3.5 12H9M15 12h5.5M6 6l3.9 3.9M14.1 14.1 18 18M18 6l-3.9 3.9M9.9 14.1 6 18"/>',
+};
+const tabIcon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${TAB_ICON[k] || TAB_ICON.star}</svg>`;
 function casinoTabs(f) {
-  return `<nav class="casino-chips" data-hscroll="casinoChips" aria-label="Tipos de jogo">${casinoCats().map((c) => `<button class="casino-chip${f.category === c.key && !f.provider && !f.q ? ' active' : ''}" data-casino-cat="${esc(c.key)}">
-    <span aria-hidden="true">${CAT_ICON[c.key] || CAT_ICON[String(c.key).toLowerCase()] || '🎲'}</span>${esc(c.label)}</button>`).join('')}</nav>`;
+  const have = new Set(casinoCats().map((c) => c.key));
+  const tabs = TAB_ORDER.filter(([k]) => !k || have.has(k) || !state.casino.bigbang);
+  return `<nav class="casino-chips" data-hscroll="casinoChips" aria-label="Tipos de jogo">${tabs.map(([key, label, icon]) => `<button class="casino-chip${(f.category || '') === key && !f.provider && !f.q ? ' active' : ''}" data-casino-cat="${esc(key)}">
+    ${tabIcon(icon)}${esc(label)}</button>`).join('')}</nav>`;
 }
 
 async function loadCasinoLobby() {
@@ -4497,7 +4627,7 @@ function render({ keepScroll = false } = {}) {
   const pages = {
     b: () => sharedBetPage(sub),
     home: homePage, desporto: () => sportsPage(sub, rest), 'ao-vivo': livePage, casino: () => (sub === 'jogo' && rest ? casinoGamePage(Number(rest)) : sub === 'colecao' && rest ? casinoCollectionPage(Number(rest)) : casinoPage()),
-    promocoes: promosPage, bonus: vipPage, perfil: () => accountPage(sub), jogo: () => matchPage(sub), apostas: myBetsPage,
+    promocoes: promosPage, bonus: vipPage, classificacao: () => boardPage(sub), perfil: () => accountPage(sub), jogo: () => matchPage(sub), apostas: myBetsPage,
   };
   if (page !== 'jogo') leaveMatch();
   const immersive = page === 'casino' && sub === 'jogar';
@@ -5474,6 +5604,14 @@ document.addEventListener('click', async (e) => {
     location.hash = '#/perfil/carteira';
   }
   else if (action === 'vip-login') openAuth('login');
+  else if (action === 'race-all') { state.raceAll = !state.raceAll; render({ keepScroll: true }); }
+  else if (action === 'casino-natal') {
+    Object.assign(state.casinoFilter, { category: '', provider: '', q: 'christmas' });
+    state.casinoView = null;
+    if (location.hash !== '#/casino') location.hash = '#/casino';
+    loadCasino({ reset: true });
+    window.scrollTo({ top: 0 });
+  }
   else if (action === 'vip-claim') {
     if (!state.user) { openAuth('login'); return; }
     actionEl.disabled = true;
@@ -5704,6 +5842,14 @@ document.addEventListener('input', (e) => {
   if (e.target.closest('form[data-form="deposit"]')) depositOffer();
 });
 document.addEventListener('change', (e) => {
+  // The casino's "Populares" (more kinds of game) and "Todos os fornecedores" menus.
+  const sel = e.target.closest?.('[data-casino-sel]');
+  if (sel) {
+    state.casinoView = null;
+    Object.assign(state.casinoFilter, sel.dataset.casinoSel === 'cat' ? { category: sel.value, provider: '', q: '' } : { provider: sel.value, category: '', q: '' });
+    loadCasino({ reset: true });
+    return;
+  }
   if (e.target.id === 'bonusSwitch') applyBonus(e.target.closest('form[data-form="deposit"]'), e.target.checked);
   if (e.target.closest('form[data-form="deposit"]')) depositOffer();
 });

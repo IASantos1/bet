@@ -103,6 +103,7 @@ const has = (re) => (g) => re.test(g.name);
 // A theme keeps slots only (a "Dragon Tiger" table is not an Asian slot).
 const slot = (re) => (g) => g.type !== 'live' && !TABLE.test(g.name) && re.test(g.name);
 const TABLE = /\b(roulette|roleta|blackjack|black jack|baccarat|bacar[aá]|poker|craps|sic ?bo|dragon ?tiger|teen ?patti|andar ?bahar|hold'?em|casino war|red dog|pai gow)/i;
+const SHOWS = /crazy (time|coin ?flip|pachinko|balls)|monopoly|dream ?catcher|deal or no deal|mega ball|funky time|lightning (dice|storm|ball)|cash or crash|adventures beyond|gonzo'?s treasure|football studio|sweet bonanza candyland|mega wheel|spin a win|boom city|wheel of fortune|game ?show|fan ?tan|bac bo|snakes ?(&|and) ?ladders|treasure island|money wheel|big bad wolf live|power up roulette|stock market|red door|ice fishing|xxxtreme/i;
 const CRASH = /\b(aviator|aviatrix|jet ?x\d*|spaceman|crash|zeppelin|space ?xy|limbo|balloon)\b/i;
 const INSTANT = /\b(mines?|plinko|dice|keno|hi-?lo|goal|hotline|mini roulette|scratch|coin ?flip|tower|limbo|bingo|penalty)\b/i;
 const PROGRESSIVE = /mega moolah|mega fortune|divine fortune|hall of gods|arabian nights|major millions|wowpot|king cashalot|age of the gods|jackpot giant|gladiator jackpot|beach life|treasure nile|wheel of wishes|mega vault|superpot|jackpot king|mega jackpot/i;
@@ -120,6 +121,8 @@ export const CATEGORIES = [
   ['novos', 'Novos Jogos', null],
   ['slots', 'Slots', (g) => g.type !== 'live' && g.type !== 'crash' && !TABLE.test(g.name) && !CRASH.test(g.name) && !INSTANT.test(g.name)],
   ['ao-vivo', 'Casino ao Vivo', (g) => g.type === 'live'],
+  // Live game shows (Crazy Time, Monopoly, Dream Catcher…): "Concursos ao vivo".
+  ['concursos', 'Concursos ao Vivo', (g) => g.type === 'live' && SHOWS.test(g.name)],
   ['roleta', 'Roleta', has(/roulette|roleta|roulett/i)],
   ['blackjack', 'Blackjack', has(/black ?jack/i)],
   ['baccarat', 'Baccarat', has(/baccarat|bacar[aá]/i)],

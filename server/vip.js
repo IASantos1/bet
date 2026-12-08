@@ -139,3 +139,4 @@ export function claimVip(db, user, kind, now = Date.now()) {
     return { paidCents: items.reduce((a, x) => a + x.cents, 0), items };
   });
 }
+

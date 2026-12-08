@@ -1088,6 +1088,27 @@ function startTsCourtFeed() {
   }, 700);
 }
 function stopTsCourtFeed() { clearInterval(tsCourtTimer); tsCourtTimer = null; }
+/** "Corridas de apostas" (daily / weekly / monthly prizes per place) and the VIP programme's margins. */
+function racesPanel(rc) {
+  const list = (v) => (v || []).join(', ');
+  const v = rc.vip || {};
+  return `<form class="panel" data-form="races-config">
+    <h3>Corridas de apostas e programa VIP</h3>
+    <p class="muted">Prémios por lugar, em euros, separados por vírgulas (ex.: <code>100, 50, 25, 10, 10</code> = 1.º €100, 2.º €50…). Deixe vazio para desligar essa corrida (aparece "Nenhuma corrida disponível"). Pontos: €1 apostado com dinheiro real = 1 ponto. No fim de cada dia / semana (segunda a domingo) / mês, os prémios são pagos automaticamente em saldo real.</p>
+    <div class="form-grid">
+      <label class="field">Corrida diária<input name="daily" value="${esc(list(rc.races.daily))}" placeholder="vazio = desligada"></label>
+      <label class="field">Corrida semanal<input name="weekly" value="${esc(list(rc.races.weekly))}" placeholder="vazio = desligada"></label>
+      <label class="field">Corrida mensal<input name="monthly" value="${esc(list(rc.races.monthly))}" placeholder="vazio = desligada"></label>
+    </div>
+    <p class="muted">Programa VIP — margem da casa elegível (base do bónus de subida de escalão e do reembolso), em % do valor apostado:</p>
+    <div class="form-grid">
+      <label class="field">Casino (%)<input name="casinoEdge" inputmode="decimal" value="${esc(v.casinoEdge ?? 3)}"></label>
+      <label class="field">Desporto (%)<input name="sportsEdge" inputmode="decimal" value="${esc(v.sportsEdge ?? 5)}"></label>
+    </div>
+    <div class="form-actions"><button class="primary-btn">Guardar corridas e VIP</button></div>
+  </form>`;
+}
+
 async function loadTab() {
   const main = $('#adminMain');
   if (!main) return;
@@ -1140,8 +1161,8 @@ async function loadTab() {
     else if (tab === 'ligas') { lastLeagues = await api('/api/admin/leagues'); main.innerHTML = adminLeagues(lastLeagues); }
     else if (tab === 'liquidacao') main.innerHTML = adminSettlement(await api('/api/admin/settlement'));
     else if (tab === 'promocoes') {
-      const [pr, fsp] = await Promise.all([api('/api/admin/promotions'), api('/api/admin/fs-promotions')]);
-      main.innerHTML = fsPromosPanel(fsp.promotions) + adminPromos(pr);
+      const [pr, fsp, rc] = await Promise.all([api('/api/admin/promotions'), api('/api/admin/fs-promotions'), api('/api/admin/races').catch(() => null)]);
+      main.innerHTML = (rc ? racesPanel(rc) : '') + fsPromosPanel(fsp.promotions) + adminPromos(pr);
     }
     else if (tab === 'risco') main.innerHTML = adminRisk(await api('/api/admin/risk'));
     else if (tab === 'telegram') main.innerHTML = adminTelegram(await api('/api/admin/telegram'));
@@ -2257,6 +2278,14 @@ const handlers = {
     }
     await api('/api/admin/promotions/config', { method: 'PUT', body });
     toast('Guardado', 'Configuração das promoções atualizada.');
+    loadTab();
+  },
+  async 'races-config'(form) {
+    await api('/api/admin/races', { method: 'PUT', body: {
+      races: { daily: form.daily.value, weekly: form.weekly.value, monthly: form.monthly.value },
+      vip: { casinoEdge: form.casinoEdge.value, sportsEdge: form.sportsEdge.value },
+    } });
+    toast('Guardado', 'Corridas e programa VIP atualizados.');
     loadTab();
   },
   async 'casino-reward-config'(form) {
