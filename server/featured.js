@@ -51,11 +51,14 @@ const GOAL_LINES = new Set(['O1.5', 'U1.5', 'O2.5', 'U2.5', 'O3.5', 'U3.5']);
 /** A double chance that covers the builder's full-time result (1 + 1X): won whenever that is, so it adds nothing. */
 export const impliedLeg = (leg, legs) => leg.market === 'dc' && legs.some((l) => l.market === '1x2' && String(leg.code).includes(l.code));
 
+/** A builder's margin for its legs' correlation; one with a player leg (market 'pl', or a BETBY leg) takes the player margin on top. */
+export const builderMargin = (legs) => config.builderFactor * (legs.some((l) => l && (l.market === 'pl' || l.betby)) ? config.playerBuilderFactor : 1);
+
 /**
  * Bet builder price: the legs multiplied, less the margin for their correlation. A leg another leg
  * makes certain counts as 1.00. `legs` = [{ market, code, odds }] (or plain odds, all counted).
  */
-export const builderOdds = (legs) => Math.round(legs.reduce((a, l) => a * (typeof l === 'number' ? l : impliedLeg(l, legs) ? 1 : l.odds), 1) * config.builderFactor * 100) / 100;
+export const builderOdds = (legs) => Math.round(legs.reduce((a, l) => a * (typeof l === 'number' ? l : impliedLeg(l, legs) ? 1 : l.odds), 1) * builderMargin(legs) * 100) / 100;
 
 /** Legs that cannot stand together in one builder (one makes the other impossible or certain). */
 export function builderConflict(legs) {
@@ -79,7 +82,12 @@ const shuffle = (arr, rng) => { const a = [...arr]; for (let i = a.length - 1; i
  * `prefetch(eventIds)`: asks the data feed for those games' full markets (their pages); used when the
  * board does not fill six builder cards, so the next draw (a minute later) has more to choose from.
  */
-export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng = Math.random, now = () => Date.now(), prefetch = null } = {}) {
+/**
+ * `scorers()`: the anytime scorers known for the next games ([{ eventId, marketId, kind, player, odds,
+ * side: 'home' | 'away', live }], the "Jogadores em destaque" list); up to two builder cards then carry
+ * one of them: his team winning, both score or goals, and him scoring.
+ */
+export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng = Math.random, now = () => Date.now(), prefetch = null, scorers = null } = {}) {
   let cache = null; // { at, builders, accas } — selection ids only; prices and labels are read fresh
 
   const upcoming = (fromMs, untilMs) => db.prepare(`SELECT id, sport, competition, home, away, start_time FROM events
@@ -93,8 +101,23 @@ export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng 
     const football = (from, until) => shuffle(upcoming(from, until).filter((e) => e.sport === 'futebol'), rng);
     const events = [...football(t + 10 * 60_000, t + 48 * 3600_000), ...football(t + 48 * 3600_000 - 1, t + 4 * 86_400_000)];
     const lacking = []; // games with a result to bet on but without their page's markets yet
+    // Up to two cards with a scorer: his team winning, both score (or goals over 1.5 / 2.5), him scoring.
+    const withPlayer = [];
+    const known = new Map(events.map((e) => [e.id, e]));
+    for (const p of shuffle((scorers?.() || []).filter((p) => !p.live && p.kind === 'anytime_scorer' && p.odds >= 1.4 && p.odds <= 4 && known.has(p.eventId)), rng)) {
+      if (withPlayer.length >= 2) break;
+      if (withPlayer.some((c) => c.eventId === p.eventId)) continue;
+      const sels = selectionsOf(p.eventId);
+      const result = sels.find((s) => s.market === '1x2' && s.code === (p.side === 'away' ? '2' : '1') && s.odds_x100 <= 500);
+      const seconds = sels.filter((s) => (s.market === 'btts' && s.code === 'Y') || (s.market === 'ou' && (s.code === 'O1.5' || s.code === 'O2.5')));
+      if (!result || !seconds.length) continue;
+      const second = pick(seconds, rng);
+      withPlayer.push({ eventId: p.eventId, legs: [result.id, second.id], second: second.market === 'btts' ? 'Ambas as equipas marcam' : 'Golos',
+        player: { marketId: p.marketId, kind: p.kind, player: p.player, odds: p.odds, side: p.side === 'away' ? 'away' : 'home' } });
+    }
     for (const e of events) {
-      if (out.length >= 6) break;
+      if (out.length + withPlayer.length >= 6) break;
+      if (withPlayer.some((c) => c.eventId === e.id)) continue;
       const sels = selectionsOf(e.id);
       // A result that is not a long shot (the card should look like a real bet).
       const results = sels.filter((s) => s.market === '1x2' && s.odds_x100 <= 500);
@@ -112,10 +135,13 @@ export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng 
         if (!builderConflict(legs)) { out.push({ eventId: e.id, legs: legs.map((l) => l.id), second: second.m.name }); break; }
       }
     }
-    if (out.length < 6 && prefetch && lacking.length) {
+    if (out.length + withPlayer.length < 6 && prefetch && lacking.length) {
       try { prefetch(lacking.slice(0, 12)); } catch { /* the next draw tries again */ }
     }
-    return out;
+    // The scorer cards second and fourth.
+    const mixed = [...out];
+    withPlayer.forEach((c, i) => mixed.splice(Math.min(mixed.length, 1 + i * 2), 0, c));
+    return mixed;
   }
 
   /**
@@ -191,6 +217,21 @@ export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng 
     };
   }
   const resolve = (ids) => { const legs = ids.map(legView); return legs.every(Boolean) ? legs : null; };
+  // A builder card's scorer leg at his current price, or null when he is no longer offered.
+  const playerLeg = (p, legs) => {
+    const cur = (scorers?.() || []).find((q) => q.eventId === legs[0].eventId && String(q.marketId) === String(p.marketId) && q.player === p.player && !q.live);
+    if (!cur || !(cur.odds > 1)) return null;
+    const l = legs[0];
+    return { selectionId: null, eventId: l.eventId, market: 'pl', code: p.player, odds: cur.odds, marketName: 'Marca a qualquer momento', label: p.player,
+      sport: l.sport, competition: l.competition, home: l.home, away: l.away, startTime: l.startTime,
+      betby: { eventId: l.eventId, marketId: p.marketId, kind: p.kind, player: p.player, side: p.side } };
+  };
+  const resolveBuilder = (b) => {
+    const legs = resolve(b.legs);
+    if (!legs || !b.player) return legs;
+    const pl = playerLeg(b.player, legs);
+    return pl ? [...legs, pl] : null;
+  };
 
   function get(retry = true) {
     const t = now();
@@ -198,7 +239,7 @@ export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng 
     // both teams to score, are read over the first minutes) is tried again after a minute, not kept 10.
     const full = cache && cache.builders.length >= 6 && cache.accas.length >= 6;
     if (!cache || t - cache.at > (full ? ttlMs : retryMs)) cache = { at: t, builders: drawBuilders(t), accas: drawAccas(t), topAccas: drawAccas(t, { top: true }) };
-    let builders = cache.builders.map((b) => ({ ...b, legs: resolve(b.legs) })).filter((b) => b.legs);
+    let builders = cache.builders.map((b) => ({ ...b, legs: resolveBuilder(b) })).filter((b) => b.legs);
     let accas = cache.accas.map((a) => ({ ...a, legs: resolve(a.legs) })).filter((a) => a.legs);
     let topAccas = cache.topAccas.map((a) => ({ ...a, legs: resolve(a.legs) })).filter((a) => a.legs);
     // Cards dropped (a match started, a price closed): draw again rather than show fewer.

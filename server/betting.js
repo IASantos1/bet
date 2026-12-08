@@ -2,7 +2,7 @@ import { config } from './config.js';
 import { nowIso, tx } from './db.js';
 import { HttpError } from './security.js';
 import { legOutcome, resultCode, PERIOD_MARKETS, specialOutcome, splitSpecial, splitPeriod, TENNIS_AUTO, tennisOutcome, statOutcome, lockedGoalOutcome } from './markets.js';
-import { builderConflict, impliedLeg } from './featured.js';
+import { builderConflict, builderMargin, impliedLeg } from './featured.js';
 import { fundBet, protects, settleFunds, boostPct, boostFor, promoConfig } from './promotions.js';
 import { postTransaction } from './wallet.js';
 import { checkBet } from './limits.js';
@@ -110,10 +110,10 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
   }
 
   if (mode === 'builder') {
-    // Several picks on one match, priced together. BETBY player legs are not part of a builder.
-    if (bbLegs.length) throw new HttpError(400, 'O criador de apostas não aceita mercados de jogador BETBY.');
-    if (legs.length < 2 || legs.length > 4) throw new HttpError(400, 'O criador de apostas leva 2 a 4 seleções.');
-    if (new Set(legs.map((l) => l.event_id)).size !== 1) throw new HttpError(400, 'Criador de apostas: todas as seleções do mesmo jogo.');
+    // Several picks on one match, priced together; at most one of them a scorer (BETBY "Marca a qualquer momento").
+    if (bbLegs.length > 1 || bbLegs.some((l) => l.market_kind !== 'anytime_scorer')) throw new HttpError(400, 'O criador de apostas aceita um só jogador a marcar.');
+    if (!legs.length || total < 2 || total > 4) throw new HttpError(400, 'O criador de apostas leva 2 a 4 seleções.');
+    if (new Set(allEventIds).size !== 1) throw new HttpError(400, 'Criador de apostas: todas as seleções do mesmo jogo.');
     if (legs[0].status !== 'scheduled') throw new HttpError(409, 'O criador de apostas é só antes do jogo.');
     const conflict = builderConflict(legs);
     if (conflict) throw new HttpError(400, conflict);
@@ -123,7 +123,8 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
 
   // A builder from the match page's "Melhores escolhas" (picks.js) carries its card's boost.
   const boost = mode === 'builder' && pick?.pct > 0 ? pick : null;
-  const factor = mode === 'builder' ? config.builderFactor * (boost ? 1 + boost.pct / 100 : 1) : 1;
+  // (A builder with a scorer takes the player margin on top: the legs go together, featured.js builderMargin.)
+  const factor = mode === 'builder' ? builderMargin(bbLegs.length ? [{ market: 'pl' }] : []) * (boost ? 1 + boost.pct / 100 : 1) : 1;
   // Each slip is one ticket: { wh: [selection rows], bb: [player legs] }. Singles split every leg into its own.
   const slips = mode === 'single'
     ? [...legs.map((l) => ({ wh: [l], bb: [] })), ...bbLegs.map((l) => ({ wh: [], bb: [l] }))]
@@ -132,7 +133,7 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
     `INSERT INTO bets (user_id, type, stake_cents, total_odds, potential_cents, created_at) VALUES (?, ?, ?, ?, ?, ?)`
   );
   const setFunding = db.prepare('UPDATE bets SET real_stake_cents = ?, bonus_stake_cents = ?, freebet_stake_cents = ?, bonus_id = ?, freebet_id = ?, protected = ? WHERE id = ?');
-  const label = mode === 'multiple' ? `Aposta múltipla (${total} seleções)` : mode === 'builder' ? (boost ? `Melhor escolha +${boost.pct}% (${legs.length} seleções)` : `Criador de apostas (${legs.length} seleções)`) : 'Aposta simples';
+  const label = mode === 'multiple' ? `Aposta múltipla (${total} seleções)` : mode === 'builder' ? (boost ? `Melhor escolha +${boost.pct}% (${total} seleções)` : `Criador de apostas (${total} seleções)`) : 'Aposta simples';
   const insertLeg = db.prepare(
     `INSERT INTO bet_legs (bet_id, event_id, selection_id, market, code, odds_x100) VALUES (?, ?, ?, ?, ?, ?)`
   );

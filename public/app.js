@@ -1400,7 +1400,7 @@ function addBuilder(i) {
   saveSlip(); syncSelectedButtons(); renderSlip(); setSlipOpen(true);
 }
 // The picks of a ready-made bet, to tell later whether the slip still holds exactly them.
-const legKey = (legs) => legs.map((l) => l.selectionId).sort((a, b) => a - b).join('-');
+const legKey = (legs) => legs.map((l) => (l.betby ? `bb:${l.betby.marketId}:${l.betby.player}` : String(l.selectionId))).sort().join('-');
 /** 'acca' while the slip is exactly one of the "Apostas vencedoras" as a multiple. */
 const slipOrigin = () => (state.mode === 'multiple' && state.slip[0]?.acca && state.slip[0].acca === legKey(state.slip) ? 'acca' : undefined);
 
@@ -1640,8 +1640,9 @@ async function openSharedTicket(ids) {
 // A leg the others make certain (double chance covering the result) counts as 1.00, as on the server.
 const impliedLeg = (l, legs) => l.market === 'dc' && legs.some((r) => r.market === '1x2' && String(l.code).includes(r.code));
 // A card of "Melhores escolhas" carries its boost (b.boost.pct), priced as the server does.
+// A builder with a scorer (a BETBY leg) takes the player margin on top, as on the server.
 const builderTotal = (b) => Math.round(b.legs.reduce((p, l) => p * (impliedLeg(l, b.legs) ? 1 : l.odds), 1) * (state.config?.builderFactor ?? 1)
-  * (1 + (b.boost?.pct || 0) / 100) * 100) / 100;
+  * (b.legs.some((l) => l.betby) ? state.config?.playerBuilderFactor ?? 1 : 1) * (1 + (b.boost?.pct || 0) / 100) * 100) / 100;
 
 function resultsPage() {
   setTimeout(async () => {
@@ -4190,7 +4191,7 @@ async function placeBet(retry = 0) {
     const res = await api('/api/bets', {
       method: 'POST',
       body: b
-        ? { mode: 'builder', stake, freebetId: freebet?.id, pickKey: b.boost?.key, origin: b.combo && b.combo === legKey(b.legs) ? 'combo' : undefined, selections: b.legs.map((l) => ({ selectionId: l.selectionId, odds: l.odds })) }
+        ? { mode: 'builder', stake, freebetId: freebet?.id, pickKey: b.boost?.key, origin: b.combo && b.combo === legKey(b.legs) ? 'combo' : undefined, selections: b.legs.map((l) => (l.betby ? { betby: l.betby, odds: l.odds } : { selectionId: l.selectionId, odds: l.odds })) }
         : { mode: state.mode, stake, freebetId: freebet?.id, origin: slipOrigin(), selections: state.slip.map((s) => (s.betby ? { betby: s.betby, odds: s.odds } : { selectionId: s.selectionId, odds: s.odds })) },
     });
     if (res.user) state.user = res.user; else state.user.balance = res.balance;

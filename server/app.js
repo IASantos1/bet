@@ -1078,7 +1078,7 @@ export function createApp(db, {
       minStake: cents(limits.minStakeCents), maxStake: cents(limits.maxStakeCents),
       maxPayout: cents(limits.maxPayoutCents), minDeposit: cents(limits.minDepositCents),
       maxDeposit: cents(limits.maxDepositCents), minWithdraw: cents(limits.minWithdrawCents), instantWithdraw: cents(limits.instantWithdrawCents),
-      liveOddsMaxAge: config.liveOddsMaxAgeSeconds, builderFactor: config.builderFactor,
+      liveOddsMaxAge: config.liveOddsMaxAgeSeconds, builderFactor: config.builderFactor, playerBuilderFactor: config.playerBuilderFactor,
       // The multiple boost the slip shows (null while the campaign is off).
       accaBoost: (() => { const c = promoConfig(db).accaBoost; return campaignOpen(c) ? { tiers: c.tiers, minOdds: c.minOdds, maxBoost: c.maxBoost } : null; })(),
       // The 100% welcome bonus on the 1st deposit (off: the deposit form offers the free bet there instead).
@@ -1119,6 +1119,8 @@ export function createApp(db, {
   const featured = createFeatured(db, {
     // Fewer than six builder cards: the candidate games' pages are read now (their goal totals etc.).
     prefetch: winhouseFeed?.readPageNow ? (ids) => { for (const id of ids) winhouseFeed.readPageNow(id).catch(() => {}); } : null,
+    // The "Jogadores em destaque" scorers (below): two builder cards carry one of them.
+    scorers: () => scorersCache.list,
   });
   app.get('/api/featured', (_req, res) => res.json(featured.get()));
 
@@ -1252,7 +1254,10 @@ export function createApp(db, {
   });
   // "Melhores escolhas" of a football match (picks.js): boosted ready-made builders.
   const matchPicks = createMatchPicks(db);
-  app.get('/api/events/:id/picks', (req, res) => res.json({ picks: matchPicks.forEvent(req.params.id) }));
+  app.get('/api/events/:id/picks', wrap(async (req, res) => {
+    const id = Number(req.params.id);
+    res.json({ picks: matchPicks.forEvent(id, await scorersOf(id)) });
+  }));
 
   // A shared ticket (the Telegram button #/bilhete/1-2-3): its picks with current prices, for the
   // slip; a closed pick or a game already started is left out.
@@ -2328,7 +2333,9 @@ export function createApp(db, {
         const ev = db.prepare("SELECT id, sport, home, away, start_time, status FROM events WHERE id = ?").get(Number(b.eventId));
         if (!ev) throw new HttpError(404, 'Jogo não encontrado.');
         let odds = Number(s.odds); let side = b.side || null; let betbyEventId = null; let marketName = b.marketName || null;
-        if (betbyCollector?.on) {
+        // A player price is only taken once confirmed against the live BETBY market.
+        if (!betbyCollector?.on) throw new HttpError(409, 'Mercados de jogador indisponíveis de momento.');
+        {
           const gf = await goalApi?.link?.(ev).catch(() => null);
           const altNames = gf ? [{ home: gf.home?.name, away: gf.away?.name }] : [];
           const m = betbyCollector.matchEvent({ sport: ev.sport, home: ev.home, away: ev.away, start: ev.start_time, altNames });
@@ -2351,7 +2358,10 @@ export function createApp(db, {
     // A card of "Melhores escolhas": its boost, while the card is still offered with these picks.
     let pick = null;
     if (req.body.mode === 'builder' && req.body.pickKey) {
-      pick = matchPicks.boostOf(String(req.body.pickKey).slice(0, 80), picks.map((p) => p.selectionId));
+      // The match's scorers too: the cards are drawn with them (a card is found again only from the same draw).
+      const first = picks.find((p) => p.selectionId);
+      const ev = first ? db.prepare('SELECT event_id FROM selections WHERE id = ?').get(Number(first.selectionId))?.event_id : null;
+      pick = matchPicks.boostOf(String(req.body.pickKey).slice(0, 120), picks, ev ? await scorersOf(ev) : null);
       if (!pick) throw new HttpError(409, 'Esta escolha já não está disponível com boost. Atualize a página do jogo.');
     }
     const selOf = db.prepare('SELECT s.market, s.code, e.sport FROM selections s JOIN events e ON e.id = s.event_id WHERE s.id = ?');
@@ -2386,25 +2396,23 @@ export function createApp(db, {
   // The player-market answer is the same for everyone opening a game and is costly to build (one GOAL
   // link + one BETBY per-event fetch + one GOAL lineups). Keep it a few seconds so the pre-fetch that
   // fires on tap warms it and the real open reads it at once. Live games change faster, so a shorter hold.
-  const betbyMktCache = new Map(); // eventId -> { at, body, ttl }
-  app.get('/api/events/:id/betby-markets', wrap(async (req, res) => {
-    const id = Number(req.params.id);
+  const betbyMktCache = new Map(); // eventId -> { at, payload, ttl }
+  async function betbyMarketsOf(id) {
     const cached = betbyMktCache.get(id);
-    if (cached && Date.now() - cached.at < cached.ttl) return res.type('json').send(cached.body);
-    const send = (payload, ttl = 12_000) => {
-      const body = JSON.stringify(payload);
+    if (cached && Date.now() - cached.at < cached.ttl) return cached.payload;
+    const keep = (payload, ttl = 12_000) => {
       if (betbyMktCache.size > 300) betbyMktCache.clear();
-      betbyMktCache.set(id, { at: Date.now(), body, ttl });
-      return res.type('json').send(body);
+      betbyMktCache.set(id, { at: Date.now(), payload, ttl });
+      return payload;
     };
-    if (!betbyCollector?.on) return send({ markets: [] });
+    if (!betbyCollector?.on) return keep({ markets: [] });
     const ev = db.prepare("SELECT id, sport, home, away, start_time, status FROM events WHERE id = ? AND sport = 'futebol'").get(id);
-    if (!ev || (ev.status !== 'scheduled' && ev.status !== 'live')) return send({ markets: [] });
+    if (!ev || (ev.status !== 'scheduled' && ev.status !== 'live')) return keep({ markets: [] });
     // The GOAL API fixture of our game (its team names align with WinHouse) is a second match key for BETBY.
     const gf = await goalApi?.link?.(ev).catch(() => null);
     const altNames = gf ? [{ home: gf.home?.name, away: gf.away?.name }] : [];
     const m = betbyCollector.matchEvent({ sport: ev.sport, home: ev.home, away: ev.away, start: ev.start_time, altNames });
-    if (!m) return send({ markets: [] });
+    if (!m) return keep({ markets: [] });
     const pm = await betbyCollector.footballPlayerMarkets(m.event).catch(() => []);
     // Which players are on each team, so the UI can put team A on the left and team B on the right.
     // Lineups only exist near kick-off / in play, so skip the request (GOAL API budget) when far out.
@@ -2428,11 +2436,35 @@ export function createApp(db, {
     })).filter((mk) => mk.outcomes.length);
     // Sides are GOAL-API-relative (= our event's home/away), the same basis settlement uses.
     // Live odds move quickly, so hold a live game's answer only briefly; a scheduled one can rest longer.
-    return send(
+    return keep(
       { markets, betbyEventId: m.event.id, teams: { home: ev.home, away: ev.away }, haveLineups: Boolean(lu && (lu.names.home.length || lu.names.away.length)) },
       ev.status === 'live' ? 8_000 : 20_000,
     );
-  }));
+  }
+  app.get('/api/events/:id/betby-markets', wrap(async (req, res) => res.json(await betbyMarketsOf(Number(req.params.id)))));
+  // A match's anytime scorers for "Melhores escolhas" ([{ marketId, kind, player, odds, side: '1' | '2' | null }]),
+  // or null when BETBY does not answer in time (the cards then go without player legs).
+  async function scorersOf(id) {
+    if (!betbyCollector?.on) return null;
+    const timeout = new Promise((r) => { setTimeout(() => r(null), 4000).unref?.(); });
+    const payload = await Promise.race([betbyMarketsOf(id).catch(() => null), timeout]);
+    const mk = payload?.markets?.find((m) => m.kind === 'anytime_scorer');
+    if (!mk) return payload ? [] : null;
+    return mk.outcomes.map((o) => ({ marketId: mk.marketId, kind: mk.kind, player: o.player, odds: o.odds,
+      side: o.side === 'home' ? '1' : o.side === 'away' ? '2' : (sideOfPlayer(o.player, id)) }));
+  }
+  // A player's team from a lineup GOAL API has shown before ('1' / '2'), or null.
+  function sideOfPlayer(name, eventId) {
+    const team = goalApi?.playerTeam?.(name);
+    if (!team) return null;
+    const ev = db.prepare('SELECT home, away FROM events WHERE id = ?').get(eventId);
+    if (!ev) return null;
+    const words = (t) => new Set(String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter((w) => w.length > 2));
+    const T = words(team);
+    const hits = (n) => [...words(n)].filter((w) => T.has(w)).length;
+    const h = hits(ev.home); const a = hits(ev.away);
+    return h > a ? '1' : a > h ? '2' : null;
+  }
 
   // Place a BETBY player bet (we settle it ourselves from GOAL API). Single selection, own wallet.
   app.post('/api/betby-bets', requireUser, maintenanceGuard(), reclaimCasino, wrap(async (req, res) => {

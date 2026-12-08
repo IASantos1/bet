@@ -270,6 +270,9 @@ export const config = {
 
   // Bet builder (several picks on one match): the legs' odds multiplied by this, for their correlation.
   builderFactor: Math.min(1, Math.max(0.5, Number(env.BUILDER_FACTOR) || 0.9)),
+  // A builder with a player leg ("Marca a qualquer momento"): the scorer goes with his team winning and
+  // with goals, so the legs are not independent; such a builder takes this margin on top.
+  playerBuilderFactor: Math.min(1, Math.max(0.5, Number(env.PLAYER_BUILDER_FACTOR) || 0.85)),
   // Cash out: the bet's fair value now (its stake × odds taken / current odds of the legs still open)
   // times this factor (the house margin). CASHOUT=0 turns cash out off.
   // Defaults; the admin changes them in Admin → Apostas (saved in the settings table).
