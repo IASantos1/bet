@@ -1868,31 +1868,38 @@ function casinoNatalPage() {
 }
 
 function casinoPromoHero() {
-  const cta = (label, attrs, cls = '') => {
+  const cta = (label, attrs) => {
     const tag = attrs.startsWith('href') ? 'a' : 'button';
-    return `<${tag} class="ph-cta ${cls}" ${attrs}><span>${esc(label)}</span><i aria-hidden="true">›</i></${tag}>`;
+    return `<${tag} class="ph-cta" ${attrs}><span>${esc(label)}</span><i aria-hidden="true">›</i></${tag}>`;
   };
-  // On a phone each banner is its own picture (1080 × 940: title and art in it), with only our button over it.
-  const mob = (img) => `<img class="ph-mob" src="/img/promo/${img}" alt="" aria-hidden="true" loading="lazy" decoding="async">`;
-  const natal = `<article class="ph-card ph-main ph-natal">
-      <div class="ph-scene" aria-hidden="true"><img class="ph-bg" src="/img/promo/natal.jpg" alt="" fetchpriority="high" decoding="async"></div>${mob('m-natal.jpg')}
-      <h2 class="sr-only">Semana do Natal no Casino: jogue, ganhe e celebre a magia do Natal!</h2>
-      ${cta('Participar já', natalLink(), 'ph-natal-cta')}
-    </article>`;
-  const side = ({ type, pill, head, sub, img, mobImg, button }) => `<article class="ph-card ph-dark ph-${type}">
-      <img class="ph-art ph-photo" src="/img/promo/${img}" alt="" aria-hidden="true" loading="lazy" decoding="async">${mob(mobImg)}
-      <div class="ph-copy"><span class="ph-pill">${pill}</span><h2 class="ph-head">${head}</h2>${sub ? `<p class="ph-sub">${esc(sub)}</p>` : ''}${button}</div>
+  // A carousel of pictures (title and art in each), every one the same height, with only our button over it:
+  // the Christmas week (2:1 on a computer, 1080 × 940 on a phone), then the bonuses and the monthly race.
+  const card = ({ type, pc, phone, title, button, first }) => `<article class="ph-card ph-pic ph-${type}">
+      <picture class="ph-picture">${phone ? `<source media="(max-width: 900px)" srcset="/img/promo/${phone}">` : ''}<img class="ph-img" src="/img/promo/${pc}" alt="" aria-hidden="true"${first ? ' fetchpriority="high"' : ' loading="lazy"'} decoding="async"></picture>
+      <h2 class="sr-only">${esc(title)}</h2>${button}
     </article>`;
   const cards = [
-    natal,
-    side({ type: 'vip', pill: '⭐ Bónus de depósito', head: 'Descubra os <em>seus bónus</em>', img: 'natal-gift.jpg', mobImg: 'm-bonus.jpg', button: cta('Obter bónus', 'href="#/bonus"') }),
-    side({ type: 'rank', pill: '🏆 Classificação mensal', head: '<em>Classificação Mensal</em>', sub: 'Participe na corrida', img: 'natal-trophy.jpg', mobImg: 'm-rank.jpg', button: cta('Participar', 'href="#/classificacao/mensal"') }),
+    card({ type: 'natal', pc: 'pc-natal.jpg', phone: 'm-natal.jpg', title: 'Semana de Natal: descubra as slots. Divirta-se, prémios esperam por si!', button: cta('Participar já', natalLink()), first: true }),
+    card({ type: 'vip', pc: 'm-bonus.jpg', title: 'Bónus de depósito: descubra os seus bónus', button: cta('Obter bónus', 'href="#/bonus"') }),
+    card({ type: 'rank', pc: 'm-rank.jpg', title: 'Classificação mensal', button: cta('Participar', 'href="#/classificacao/mensal"') }),
   ];
   setTimeout(watchPromoHero, 0);
-  return `<section class="ph" aria-roledescription="carrossel" aria-label="Promoções do casino">
+  return `<section class="ph ph-carousel" aria-roledescription="carrossel" aria-label="Promoções do casino">
     <div class="ph-track" id="phTrack">${cards.join('')}</div>
+    <button class="ph-nav prev" data-action="ph-go" data-dir="-1" aria-label="Anterior">‹</button>
+    <button class="ph-nav next" data-action="ph-go" data-dir="1" aria-label="Seguinte">›</button>
     <div class="ph-dots" aria-hidden="true">${cards.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>
   </section>`;
+}
+/** The banner card nearest the carousel's left edge. */
+const phIndex = (t) => { const kids = [...t.children]; let best = 0; kids.forEach((k, i) => { if (Math.abs(k.offsetLeft - t.offsetLeft - t.scrollLeft) < Math.abs(kids[best].offsetLeft - t.offsetLeft - t.scrollLeft)) best = i; }); return best; };
+function phGo(dir) {
+  const t = document.getElementById('phTrack');
+  if (!t) return;
+  const kids = [...t.children];
+  const atEnd = t.scrollLeft + t.clientWidth >= t.scrollWidth - 4;
+  const i = dir > 0 && atEnd ? 0 : Math.max(0, Math.min(kids.length - 1, phIndex(t) + dir));
+  t.scrollTo({ left: kids[i].offsetLeft - t.offsetLeft, behavior: 'smooth' });
 }
 // The banners' pictures follow the mouse (computer) or the page / carousel scroll (phone).
 let promoHeroRaf = 0;
@@ -2295,8 +2302,7 @@ document.addEventListener('scroll', (e) => {
 document.addEventListener('scroll', (e) => {
   if (e.target?.id !== 'phTrack') return;
   const t = e.target;
-  const step = t.children[1] ? t.children[1].offsetLeft - t.children[0].offsetLeft : t.clientWidth;
-  const i = Math.round(t.scrollLeft / Math.max(1, step));
+  const i = t.scrollLeft + t.clientWidth >= t.scrollWidth - 4 ? t.children.length - 1 : phIndex(t);
   $$('.ph-dots i').forEach((d, k) => d.classList.toggle('on', k === i));
 }, true);
 /** A personal, expandable casino banner shown only while the player has active free spins. */
@@ -5643,6 +5649,7 @@ document.addEventListener('click', async (e) => {
     location.hash = '#/perfil/carteira';
   }
   else if (action === 'vip-login') openAuth('login');
+  else if (action === 'ph-go') phGo(Number(actionEl.dataset.dir) || 1);
   else if (action === 'race-all') { state.raceAll = !state.raceAll; render({ keepScroll: true }); }
   else if (action === 'vip-claim') {
     if (!state.user) { openAuth('login'); return; }
