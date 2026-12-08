@@ -3162,16 +3162,16 @@ html:is(.light, :not(.light)) .topbar .vip-top-btn { color: #eaffc9; }
   box-shadow: 0 0 14px rgba(124, 255, 107, .35), inset 0 1px 0 rgba(255, 255, 255, .15); }
 .casino-mode .casino-chip:hover:not(.active) { border-color: rgba(124, 255, 107, .5); }
 /* Search with the two menus beside it ("Populares" and the providers). */
-.cb-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; }
-.cb-row .casino-search-field { display: flex; width: 100%; }
+.cbt-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; }
+.cbt-row .casino-search-field { display: flex; width: 100%; }
 .cb-select { position: relative; display: block; }
 .cb-select select { appearance: none; -webkit-appearance: none; height: 48px; max-width: 240px; padding: 0 40px 0 16px; border-radius: 12px; border: 1px solid var(--line);
   background: var(--panel); color: var(--text); font: 700 14px/1 Inter, sans-serif; cursor: pointer; }
 .cb-select.on select { border-color: #7cff6b; box-shadow: 0 0 0 1px rgba(124, 255, 107, .35); }
 .cb-select svg { position: absolute; right: 14px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); pointer-events: none; color: var(--text-2); }
 @media (max-width: 700px) {
-  .cb-row { grid-template-columns: 1fr 1fr; }
-  .cb-row .casino-search-field { grid-column: 1 / -1; display: flex; height: 46px; }
+  .cbt-row { grid-template-columns: 1fr 1fr; }
+  .cbt-row .casino-search-field { grid-column: 1 / -1; display: flex; height: 46px; }
   .cb-select select { width: 100%; max-width: none; height: 44px; font-size: 13px; }
 }
 

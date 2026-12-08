@@ -2094,7 +2094,7 @@ function casinoBrowseTools(f) {
   const kinds = casinoCats().filter((c) => c.key && !inTabs.has(c.key));
   const kindNow = kinds.find((c) => c.key === f.category);
   const chev = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
-  return `<section class="casino-browse-tools cb-row" aria-label="Pesquisar e escolher jogos">
+  return `<section class="casino-browse-tools cbt-row" aria-label="Pesquisar e escolher jogos">
     <label class="casino-search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"></circle><path d="m16 16 4 4"></path></svg><input id="casinoSearch" type="search" placeholder="Pesquisar jogos" value="${esc(f.q || '')}" autocomplete="off" enterkeyhint="search"></label>
     <label class="cb-select${kindNow ? ' on' : ''}"><select data-casino-sel="cat" aria-label="Mais tipos de jogo"><option value="">Populares</option>${kinds.map((c) => `<option value="${esc(c.key)}"${c.key === f.category ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>${chev}</label>
     <label class="cb-select${f.provider ? ' on' : ''}"><select data-casino-sel="prov" aria-label="Fornecedor"><option value="">Todos os fornecedores</option>${providers.map((p) => `<option value="${esc(p.id)}"${String(f.provider) === String(p.id) ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>${chev}</label>

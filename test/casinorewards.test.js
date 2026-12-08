@@ -195,7 +195,7 @@ test('preview mode: an administrator can try the scratch even without the weekly
     // No deposits at all, but as admin in preview the scratch is still playable.
     assert.equal(casinoRewardSummary(db, id).scratch.eligible, true);
     const result = tx(db, () => scratchWeekly(db, id));
-    assert.ok(['free_spins', 'none'].includes(result.type)); // win or lose, the admin could play it
+    assert.ok(['free_spins', 'freebet', 'none'].includes(result.type)); // win (spins or a free bet) or lose, the admin could play it
     assert.equal(result.details.panels.length, 9);
   } finally {
     db.close();
