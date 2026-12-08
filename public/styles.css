@@ -2237,6 +2237,7 @@ html.light .combo-legs li::after { background: #22b14c; }
 .mb-banner.tp-mallorca { background-image: url('/img/teams/mallorca.jpg'); }
 .mb-banner.tp-cordoba { background-image: url('/img/teams/cordoba.jpg'); }
 .mb-banner.tp-rayo { background-image: url('/img/teams/rayo.jpg'); }
+.mb-banner.tp-aston-villa { background-image: url('/img/teams/aston-villa.jpg'); }
 .mb-head { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 15px; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); }
 /* Banner text in Roboto (league and day Regular, team names and time Bold), as on the reference sportsbook. */
 .mb-head > span, .mb-teams { font-family: Roboto, Inter, system-ui, sans-serif; }
