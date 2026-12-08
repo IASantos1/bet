@@ -2195,7 +2195,6 @@ function casinoPage() {
   }
   const f = state.casinoFilter;
   const filtered = f.provider || f.category || f.q;
-  if (!filtered && !state.casinoView) ensureCasinoHeroGames();
   if (!c.games.length && !filtered && !c.loading) {
     return `<div class="page-title"><h1>Casino</h1></div>
       <div class="notice"><strong>Casino sem jogos de momento.</strong> ${esc(c.error || '')}
@@ -2205,10 +2204,6 @@ function casinoPage() {
   const more = c.games.length < c.total;
   // The lobby: rows of games that scroll sideways, each with "Ver todos".
   const rows = c.bigbang && !filtered ? state.casinoLobby?.rows || [] : [];
-  const featured = rows.find((r) => r.key === 'destaques')?.games;
-  const hero = !filtered && !state.casinoView
-    ? casinoHeroCarousel([...(state.casinoHeroGames || []), ...(featured || []), ...rows.flatMap((r) => r.games || []), ...c.games])
-    : '';
   // Top 10: the place on the corner of each game.
   const topCard = (g, k) => `<div class="top-card"><span class="top-n" aria-hidden="true">${k + 1}</span>${lobbyCard(g)}</div>`;
   // "Ver todos": a tab, a provider or a collection's own page.
@@ -2277,7 +2272,7 @@ function casinoPage() {
       <button class="link-btn" data-casino-cat="">‹ Voltar ao casino</button></div>` : '';
   // The featured games lead the page; promotions follow before the category and provider controls,
   // followed by the lobby rows.
-  return `${filtered ? '' : casinoPromoHero()}${filtered ? '' : casinoBanners()}${casinoTabs(f)}${casinoBrowseTools(f)}${hero}${filtered ? '' : freeSpinsBar()}
+  return `${filtered ? '' : casinoPromoHero()}${filtered ? '' : casinoBanners()}${casinoTabs(f)}${casinoBrowseTools(f)}${filtered ? '' : freeSpinsBar()}
     ${lobby || `${provHead}<section class="section">
       <div class="game-grid grid" id="casinoGrid">${c.games.length ? c.games.map(casinoGameCard).join('') : `<div class="empty">${c.loading ? 'A carregar…' : 'Sem jogos neste filtro.'}</div>`}</div>
       ${more ? `<div class="load-more"><button class="outline-btn" data-action="casino-more" id="casinoMore" ${c.loading ? 'disabled' : ''}>${c.loading ? 'A carregar…' : `Mostrar mais jogos (${c.games.length} de ${c.total})`}</button></div>` : ''}
