@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS transactions (
   id                  INTEGER PRIMARY KEY,
   user_id             INTEGER NOT NULL REFERENCES users(id),
-  type                TEXT    NOT NULL CHECK (type IN ('deposit', 'withdrawal', 'withdrawal_refund', 'bet', 'payout', 'refund', 'casino_out', 'casino_in', 'admin_credit', 'admin_debit', 'bonus_convert', 'chargeback', 'casino_bet', 'casino_win', 'free_spin_win', 'cashout', 'affiliate_commission', 'affiliate_reversal')),
+  type                TEXT    NOT NULL CHECK (type IN ('deposit', 'withdrawal', 'withdrawal_refund', 'bet', 'payout', 'refund', 'casino_out', 'casino_in', 'admin_credit', 'admin_debit', 'bonus_convert', 'chargeback', 'casino_bet', 'casino_win', 'free_spin_win', 'cashout', 'affiliate_commission', 'affiliate_reversal', 'vip_reward')),
   amount_cents        INTEGER NOT NULL,
   balance_after_cents INTEGER NOT NULL,
   description         TEXT    NOT NULL,
@@ -513,6 +513,18 @@ CREATE TABLE IF NOT EXISTS telegram_tickets (
 CREATE INDEX IF NOT EXISTS idx_telegram_tickets_slot ON telegram_tickets(slot);
 
 -- Audit trail of the programme (append-only: the triggers refuse changes and deletions).
+-- The VIP programme's rewards paid (vip.js): a level reached, the daily refund, the instant rakeback.
+CREATE TABLE IF NOT EXISTS vip_claims (
+  id           INTEGER PRIMARY KEY,
+  user_id      INTEGER NOT NULL REFERENCES users(id),
+  kind         TEXT    NOT NULL CHECK (kind IN ('levelup', 'daily', 'instant')),
+  ref          TEXT    NOT NULL UNIQUE,
+  amount_cents INTEGER NOT NULL,
+  base_cents   INTEGER NOT NULL DEFAULT 0,
+  created_at   TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vip_claims_user ON vip_claims(user_id, kind);
+
 CREATE TABLE IF NOT EXISTS affiliate_audit (
   id            INTEGER PRIMARY KEY,
   actor_user_id INTEGER,
@@ -799,7 +811,7 @@ function migrate(db) {
   const campSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'campaigns'").get()?.sql || '';
   if (campSql && !campSql.includes("'push'")) rebuildKeeping(db, 'campaigns');
   const txSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'transactions'").get()?.sql || '';
-  if (!txSql.includes("'affiliate_commission'")) {
+  if (!txSql.includes("'affiliate_commission'") || !txSql.includes("'vip_reward'")) {
     rebuild(db, 'transactions', `INSERT INTO transactions (id, user_id, type, amount_cents, balance_after_cents, description, ref, created_at)
       SELECT id, user_id, type, amount_cents, balance_after_cents, description, ref, created_at FROM transactions_old`);
   }

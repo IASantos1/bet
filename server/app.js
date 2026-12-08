@@ -67,6 +67,7 @@ import {
 } from './affiliates.js';
 import { previewRevshare, simulateRevshare, closeRevsharePeriod, approveRevsharePeriod, payRevsharePeriod, revshareHistory, saveRevshareCost, reconcileRevshare } from './affiliate-revshare.js';
 import { gradePlayerMarket } from './playermarkets.js';
+import { VIP_TIERS, VIP_LEVELS, vipState, claimVip } from './vip.js';
 import { decodeJwt, maskTokens } from './jwtpeek.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -1123,6 +1124,26 @@ export function createApp(db, {
     scorers: () => scorersCache.list,
   });
   app.get('/api/featured', (_req, res) => res.json(featured.get()));
+
+  // The VIP programme (vip.js): the tiers for everyone; the player's level, progress and rewards when signed in.
+  const vipOut = (st) => ({
+    xp: st.xp, progress: st.progress, toNext: st.toNext,
+    level: { i: st.level.i, name: st.level.name, tier: st.level.tier, tierName: st.level.tierName, pct: st.level.pct, rakeback: st.level.rakeback },
+    next: st.next && { i: st.next.i, name: st.next.name, tier: st.next.tier, xp: st.next.xp, pct: st.next.pct },
+    levelUps: st.levelUps.map((l) => ({ level: l.level, amount: cents(l.cents) })), levelUpAmount: cents(st.levelUpCents),
+    instant: cents(st.instant.cents), daily: { amount: cents(st.daily.cents), taken: st.daily.taken, until: st.daily.until },
+    paid: cents(st.paidCents), config: st.config,
+  });
+  app.get('/api/vip', (req, res) => {
+    const tiers = VIP_TIERS.map((t) => ({ key: t.key, name: t.name, rakeback: t.rakeback, xp: t.levels[0][0], pct: t.levels[0][1] }));
+    const levels = VIP_LEVELS.map((l) => ({ i: l.i, name: l.name, tier: l.tier, roman: l.roman, xp: l.xp, pct: l.pct }));
+    res.json({ tiers, levels, me: req.user ? vipOut(vipState(db, req.user)) : null });
+  });
+  app.post('/api/vip/claim', requireUser, maintenanceGuard(), (req, res) => {
+    const r = claimVip(db, req.user, String(req.body?.kind || 'all'));
+    const u = userById(req.user.id);
+    res.json({ paid: cents(r.paidCents), items: r.items.map((x) => ({ kind: x.kind, amount: cents(x.cents) })), balance: cents(u.balance_cents), user: userOut(u), me: vipOut(vipState(db, u)) });
+  });
 
   // "Jogadores em destaque": the most-likely anytime scorers across the next football games, each a
   // single "Marcador" bet (BETBY player markets via the GOAL API bridge). Built in the background and

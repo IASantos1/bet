@@ -84,7 +84,7 @@ const TX_LABEL = {
   deposit: 'Depósito', withdrawal: 'Levantamento', withdrawal_refund: 'Levantamento devolvido',
   casino_out: 'Para o casino', casino_in: 'Do casino',
   bet: 'Aposta', payout: 'Prémio', refund: 'Reembolso', bonus_convert: 'Bónus convertido', chargeback: 'Depósito revertido',
-  cashout: 'Cash out', casino_bet: 'Casino (aposta)', casino_win: 'Casino (ganho)', free_spin_win: 'Ganhos de Free Spins',
+  cashout: 'Cash out', casino_bet: 'Casino (aposta)', casino_win: 'Casino (ganho)', free_spin_win: 'Ganhos de Free Spins', vip_reward: 'Recompensa VIP',
 };
 const STATUS_LABEL = {
   open: 'Em aberto', won: 'Ganha', lost: 'Perdida', void: 'Anulada', cashout: 'Cash out', pending: 'Pendente', approved: 'Aprovado',
@@ -1824,28 +1824,118 @@ function casinoPromoData() {
 }
 const casinoPromoCards = () => casinoPromoData().map(promoCard).join('');
 
-// The casino's top banners (one big and two stacked on a computer, a carousel on a phone): the
-// welcome offer, the weekly scratch card and the lucky wheel, each with its own art.
+// The casino's top banners (one big and two stacked on a computer, a carousel on a phone): "Descubra
+// os seus bónus" (the VIP page, #/bonus) big, then the weekly scratch card and the lucky wheel.
 const PROMO_HERO = {
-  first: { pill: '🎁 Bónus de boas-vindas', head: 'Ganhe <em>100 Free Spins</em>', sub: 'Deposite €20 no primeiro depósito e comece a jogar com rodadas grátis.', art: 'gift' },
   scratch: { pill: '🎟️ Raspadinha semanal', head: 'Raspe e <em>ganhe</em>', sub: 'Free Spins + Free Bets', art: 'scratch' },
   wheel: { pill: '👑 Giro da sorte', head: 'Gire a <em>roleta</em>', sub: 'Free Spins todas as semanas', art: 'wheel' },
 };
 function casinoPromoHero() {
-  const cards = casinoPromoData().map((d, i) => {
-    const h = PROMO_HERO[d.type];
-    return `<article class="ph-card ph-${d.type}${i ? '' : ' ph-main'}">
+  const card = ({ type, main, pill, head, sub, art, cta }) => `<article class="ph-card ph-${type}${main ? ' ph-main' : ''}">
       <span class="ph-mark" aria-hidden="true">62</span>
-      <img class="ph-art" src="/img/promo/${h.art}.svg" alt="" aria-hidden="true"${i ? ' loading="lazy"' : ''} decoding="async">
-      <div class="ph-copy"><span class="ph-pill">${h.pill}</span><h2 class="ph-head">${h.head}</h2><p class="ph-sub">${esc(h.sub)}</p>
-        <button class="ph-cta" data-action="${d.action}"${d.disabled ? ' disabled' : ''}><span>${esc(d.cta)}</span><i aria-hidden="true">›</i></button></div>
+      <img class="ph-art" src="/img/promo/${art}.svg" alt="" aria-hidden="true"${main ? '' : ' loading="lazy"'} decoding="async">
+      <div class="ph-copy"><span class="ph-pill">${pill}</span><h2 class="ph-head">${head}</h2><p class="ph-sub">${esc(sub)}</p>${cta}</div>
     </article>`;
-  });
+  const button = (label, attrs) => `<${attrs.startsWith('href') ? 'a' : 'button'} class="ph-cta" ${attrs}><span>${esc(label)}</span><i aria-hidden="true">›</i></${attrs.startsWith('href') ? 'a' : 'button'}>`;
+  const cards = [card({ type: 'vip', main: true, pill: '👑 Bónus de depósito e VIP', head: 'Descubra os <em>seus bónus</em>', art: 'vip',
+    sub: 'Suba de escalão, receba reembolso todos os dias e rakeback em cada aposta.', cta: button('Obter bónus', 'href="#/bonus"') })];
+  for (const d of casinoPromoData().filter((x) => PROMO_HERO[x.type])) {
+    const h = PROMO_HERO[d.type];
+    cards.push(card({ type: d.type, pill: h.pill, head: h.head, sub: h.sub, art: h.art, cta: button(d.cta, `data-action="${d.action}"${d.disabled ? ' disabled' : ''}`) }));
+  }
   return `<section class="ph" aria-roledescription="carrossel" aria-label="Promoções do casino">
     <div class="ph-track" id="phTrack">${cards.join('')}</div>
     <div class="ph-dots" aria-hidden="true">${cards.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>
   </section>`;
 }
+
+// ---------- "Descubra os seus bónus": the VIP programme (#/bonus, server/vip.js) ----------
+const VIP_ROMAN = ['I', 'II', 'III', 'IV', 'V'];
+const fmtXp = (n) => `${new Intl.NumberFormat('pt-PT').format(Math.max(0, Math.round(n || 0)))} XP`;
+const fmtPct = (n) => `${String(n).replace('.', ',')}%`;
+const vipMedal = (tier, cls = '') => `<img class="vip-medal ${cls}" src="/img/vip/${esc(tier)}.svg" alt="" aria-hidden="true">`;
+// A bar's width in whole % as a class (no inline styles: CSP).
+const vipBar = (pct, cls = '') => `<div class="vip-bar ${cls}"><i class="vw-${Math.min(100, Math.max(0, Math.round(Number(pct) || 0)))}"></i></div>`;
+async function ensureVip(force = false) {
+  const uid = state.user?.id || null;
+  const v = state.vip;
+  if (!force && v && v.uid === uid && (Date.now() - v.at < 30_000 || v.loading)) return;
+  state.vip = { ...(v && v.uid === uid ? v : {}), uid, at: Date.now(), loading: true };
+  try {
+    const d = await api('/api/vip');
+    state.vip = { ...d, uid, at: Date.now(), loading: false };
+  } catch (err) { state.vip = { ...state.vip, loading: false, error: err.message }; }
+  if (currentRoute().page === 'bonus') render({ keepScroll: true });
+}
+function vipPage() {
+  ensureVip();
+  if (state.user) ensureCasinoRewards();
+  const v = state.vip;
+  if (!v?.tiers) return `<div class="page-title"><h1>Os seus bónus</h1></div><div class="loading">${v?.error ? esc(v.error) : 'A carregar…'}</div>${footer()}`;
+  const me = v.me;
+  const levels = v.levels || [];
+  const how = `<details class="vip-how"><summary>Como funciona</summary><div>
+      <p><b>XP:</b> ganha ${v.me?.config?.xpPerEuro ?? 1} XP por cada €1 apostado com dinheiro real no casino e no desporto (free bets e saldo de bónus não contam).</p>
+      <p><b>Margem da casa elegível:</b> ${fmtPct(v.me?.config?.casinoEdge ?? 3)} do valor apostado no casino e ${fmtPct(v.me?.config?.sportsEdge ?? 5)} no desporto.</p>
+      <p><b>Bónus de subida de escalão:</b> ao alcançar um novo nível recebe a percentagem desse nível sobre a margem da casa do XP que o levou até lá.</p>
+      <p><b>Reembolso:</b> a percentagem do seu escalão sobre a margem da casa: metade acumula a cada aposta (rakeback imediato, resgate quando quiser) e a outra metade chega no dia seguinte (reembolso diário, recolha até ao fim desse dia).</p>
+      <p>Todas as recompensas são pagas em <b>saldo real</b>. Jogue com responsabilidade. 18+</p></div></details>`;
+  // The top card: the player's tier and progress (or the way in).
+  const hero = me ? `<section class="vip-hero">
+      <div class="vip-hero-top">${vipMedal(me.level.tier, 'xl')}
+        <div class="vip-hero-txt"><small>O teu escalão</small><h1>${esc(me.level.name)}</h1><p>Confira o seu escalão, o seu progresso e as recompensas disponíveis num só lugar.</p></div>
+        <span class="vip-pct">${me.progress}%</span></div>
+      ${vipBar(me.progress, 'lg')}
+      <div class="vip-hero-row"><span>${me.next ? `<b>${fmtXp(me.toNext)}</b> até ao escalão seguinte` : 'Escalão máximo alcançado'}</span>${me.next ? `<span>${fmtXp(me.next.xp)}</span>` : ''}</div>
+      ${me.next ? `<div class="vip-hero-next">${vipMedal(me.next.tier, 'sm')}<span><b>${esc(me.next.name)}</b> · ${fmtPct(me.next.pct)} da margem da casa elegível</span></div>` : ''}
+      ${how}</section>`
+    : `<section class="vip-hero"><div class="vip-hero-top">${vipMedal('bronze', 'xl')}
+        <div class="vip-hero-txt"><small>Programa VIP</small><h1>Descubra os seus bónus</h1><p>Entre para ver o seu escalão, o seu progresso e as recompensas disponíveis num só lugar.</p></div></div>
+        <div class="vip-hero-cta"><button class="primary-btn" data-action="vip-login">Entrar</button></div>${how}</section>`;
+  // "Bónus de subida de escalão": the next level and the ones after it, each bar filling as XP grows.
+  let lvl = '';
+  if (me) {
+    const cur = levels[me.level.i];
+    const upcoming = levels.slice(me.level.i + 1, me.level.i + 5);
+    const toward = (l) => (l.xp > cur.xp ? Math.min(100, Math.floor(((me.xp - cur.xp) / (l.xp - cur.xp)) * 100)) : 100);
+    lvl = `<section class="section vip-sec"><div class="vip-head"><div><h2>Bónus de subida de escalão</h2><p>Acompanhe o seu progresso e recolha as recompensas disponíveis por subir de nível.</p></div></div>
+      ${me.next ? `<article class="vip-goal">${vipMedal(me.next.tier, 'md')}<div class="vip-goal-txt"><small>Alcance o ${esc(me.next.name)}</small><b>${fmtPct(me.next.pct)} da margem da casa elegível</b></div>
+        <div class="vip-goal-xp"><small>${fmtXp(me.next.xp)}</small>${vipBar(me.progress)}<span>Progresso ${me.progress}%</span></div></article>` : ''}
+      <div class="vip-steps">${upcoming.map((l) => `<div class="vip-step vt-${esc(l.tier)}">${vipBar(toward(l), 'thin')}<b>${fmtPct(l.pct)}</b><small>da margem da casa elegível</small>
+        <span>${vipMedal(l.tier, 'xs')}${esc(l.name)}</span></div>`).join('')}</div>
+      <div class="vip-credit"><p>Quando atinges um escalão elegível, recebes um crédito. O montante creditado aparece aqui.</p>
+        <div><b>${me.levelUpAmount > 0 ? money(me.levelUpAmount) : '—'}</b><button class="vip-btn" data-action="vip-claim" data-kind="levelup"${me.levelUpAmount > 0 ? '' : ' disabled'}>Recolher</button></div></div></section>`;
+  }
+  // "Reembolso": the daily refund and the instant rakeback.
+  const any = me && (me.levelUpAmount > 0 || me.instant > 0 || me.daily.amount > 0);
+  const refund = me ? `<section class="section vip-sec"><div class="vip-head"><div><h2>Reembolso</h2><p>Consulte as suas recompensas e recolha-as quando estiverem disponíveis.</p></div>
+      <button class="vip-btn big" data-action="vip-claim" data-kind="all"${any ? '' : ' disabled'}>Recolher as recompensas disponíveis</button></div>
+      <div class="vip-rb">
+        <article class="vip-rb-card"><span class="vip-rb-ico" aria-hidden="true">📅</span><h3>Reembolso diário</h3><p>O teu crédito diário aparece aqui quando estiver disponível.</p>
+          <div class="vip-rb-amt"><small>Reembolso de hoje</small><b>${me.daily.amount > 0 ? money(me.daily.amount) : '—'}</b></div>
+          <button class="vip-btn" data-action="vip-claim" data-kind="daily"${me.daily.amount > 0 ? '' : ' disabled'}>${me.daily.taken ? 'Recolhido hoje' : 'Recolher a recompensa diária'}</button></article>
+        <article class="vip-rb-card"><span class="vip-rb-ico" aria-hidden="true">⚡</span><h3>Rakeback imediato</h3><p>Acumula a cada aposta; resgate quando quiser.</p>
+          <div class="vip-rb-amt"><small>Saldo acumulado</small><b>${money(me.instant)}</b></div>
+          <button class="vip-btn" data-action="vip-claim" data-kind="instant"${me.instant > 0 ? '' : ' disabled'}>Resgatar</button></article>
+      </div><p class="vip-note">Consulta o prazo de recolha: o reembolso diário recolhe-se até ao fim do próprio dia; o rakeback imediato não tem prazo.</p></section>` : '';
+  // "Os teus bónus periódicos": the weekly scratch card, the lucky wheel and the welcome offer.
+  const periodic = me ? `<section class="section vip-sec"><div class="vip-head"><div><h2>Os teus bónus periódicos</h2><p>Os seus bónus periódicos ativos e a respetiva disponibilidade.</p></div></div>
+      ${state.casino?.enabled === false ? '<p class="vip-empty">Não tens bónus periódicos ativos na tua conta.</p>' : `<div class="promo-rail">${casinoPromoCards()}</div>`}</section>` : '';
+  // "Escalões VIP": every tier, its levels and rewards.
+  const tiers = `<section class="section vip-sec"><div class="vip-head"><div><h2>Escalões VIP</h2><p>Explore os níveis da BET62 e as recompensas disponíveis em cada nível.</p></div><span class="vip-all">Todos os níveis</span></div>
+    <div class="vip-tiers">${v.tiers.map((t) => {
+      const mine = me && me.level.tier === t.key;
+      const tl = levels.filter((l) => l.tier === t.key);
+      return `<article class="vip-tier vt-${esc(t.key)}${mine ? ' mine' : ''}">
+        <div class="vip-tier-top">${vipMedal(t.key, 'lg')}<div><b>${esc(t.name)}</b>${mine ? '<span class="vip-you">Você</span>' : ''}</div></div>
+        <div class="vip-tier-lvl"><span>${esc(t.name)} I</span><small>${fmtXp(t.xp)}</small></div>
+        <div class="vip-romans">${tl.map((l) => `<i class="${me && me.xp >= l.xp ? 'on' : ''}" title="${esc(l.name)} · ${fmtXp(l.xp)}">${VIP_ROMAN[tl.indexOf(l)]}</i>`).join('')}</div>
+        <ul><li><b>${fmtPct(t.pct)}</b> da margem da casa elegível <small>Bónus de subida de escalão</small></li><li><b>${fmtPct(t.rakeback)}</b> Reembolso sobre as apostas</li></ul>
+      </article>`;
+    }).join('')}</div></section>`;
+  return `<div class="vip-page">${hero}${lvl}${refund}${periodic}${tiers}</div>${footer()}`;
+}
+
 // The promotions banners as a home-page section (shown below the casino games row).
 function promoBanners() {
   if (state.casino?.enabled === false) return '';
@@ -4407,7 +4497,7 @@ function render({ keepScroll = false } = {}) {
   const pages = {
     b: () => sharedBetPage(sub),
     home: homePage, desporto: () => sportsPage(sub, rest), 'ao-vivo': livePage, casino: () => (sub === 'jogo' && rest ? casinoGamePage(Number(rest)) : sub === 'colecao' && rest ? casinoCollectionPage(Number(rest)) : casinoPage()),
-    promocoes: promosPage, perfil: () => accountPage(sub), jogo: () => matchPage(sub), apostas: myBetsPage,
+    promocoes: promosPage, bonus: vipPage, perfil: () => accountPage(sub), jogo: () => matchPage(sub), apostas: myBetsPage,
   };
   if (page !== 'jogo') leaveMatch();
   const immersive = page === 'casino' && sub === 'jogar';
@@ -5382,6 +5472,19 @@ document.addEventListener('click', async (e) => {
     if (!state.user) { openAuth('login'); return; }
     state.pendingBonus = true;
     location.hash = '#/perfil/carteira';
+  }
+  else if (action === 'vip-login') openAuth('login');
+  else if (action === 'vip-claim') {
+    if (!state.user) { openAuth('login'); return; }
+    actionEl.disabled = true;
+    try {
+      const r = await api('/api/vip/claim', { method: 'POST', body: { kind: actionEl.dataset.kind || 'all' } });
+      if (r.user) state.user = r.user;
+      if (state.vip) state.vip.me = r.me;
+      updateHeader();
+      toast('Recompensa recolhida', `${money(r.paid)} creditados no seu saldo.`);
+    } catch (err) { toast('Recompensas', err.message, 'error'); ensureVip(true); }
+    render({ keepScroll: true });
   }
   else if (action === 'casino-weekly-scratch') { if (!state.user) { openAuth('login'); return; } await openScratchGame('weekly'); }
   else if (action === 'casino-weekly-wheel') openWheelGame();
