@@ -3247,29 +3247,6 @@ html:is(.light, :not(.light)) .topbar .vip-top-btn { color: #eaffc9; }
   .ph-dark .ph-sub { font-size: 13px; }
 }
 
-/* "Natal no Casino" (#/casino/natal): the Christmas picture on top, the providers, the games. */
-.natal-hero.ph-card { display: block; height: auto; aspect-ratio: 3 / 1; min-height: 0; margin: 0 0 18px; }
-.natal-hero .ph-bg { object-position: 30% 30%; }
-.natal-head h2 { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
-.natal-n { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 99px; background: rgba(124, 255, 107, .16); color: inherit; font-size: 11.5px; font-weight: 800; }
-.casino-chip.active .natal-n { background: rgba(0, 0, 0, .25); }
-@media (max-width: 900px) { .natal-hero.ph-card { aspect-ratio: auto; height: 200px; } .natal-hero .ph-bg { object-position: left center; } }
-
-/* Phone: each banner is its own 1080 × 940 picture (title and art in it); only our button stays over it. */
-.ph-mob { display: none; }
-@media (max-width: 900px) {
-  .ph-card .ph-mob { display: block; position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; object-fit: cover; will-change: transform;
-    transform: translate3d(calc(var(--px) * -12px), calc(var(--py) * -8px), 0) scale(1.05); transition: transform .35s cubic-bezier(.2, .8, .2, 1); }
-  .ph-card:has(.ph-mob) .ph-scene, .ph-card:has(.ph-mob) .ph-art, .ph-card:has(.ph-mob) .ph-pill, .ph-card:has(.ph-mob) .ph-head, .ph-card:has(.ph-mob) .ph-sub { display: none; }
-  .ph-card:has(.ph-mob)::after { display: none; }
-  .ph-card:has(.ph-mob) .ph-copy { position: absolute; left: 20px; bottom: 20px; z-index: 1; min-height: 0; max-width: none; }
-  .ph-card:has(.ph-mob) .ph-cta { margin: 0; }
-  .ph-natal .ph-natal-cta { left: 20px; bottom: 20px; top: auto; z-index: 1; width: auto; height: auto; min-width: 0; padding: 6px 6px 6px 18px; gap: 14px; border-radius: 14px;
-    font: 700 16px/1 Fredoka, Inter, sans-serif; color: #0a0e17; text-shadow: none; border: 0;
-    background: linear-gradient(180deg, #d4ff9e 0%, #7cff6b 55%, #4fd44a 100%); box-shadow: 0 6px 0 #2a8f2c, 0 10px 22px rgba(124, 255, 107, .28); }
-  .ph-natal .ph-natal-cta i { width: 34px; height: 34px; border-radius: 10px; background: #0a0e17; }
-}
-
 /* ---------- casino banners as one carousel of pictures (computer and phone) ---------- */
 .ph-carousel { position: relative; }
 .ph-carousel .ph-track { display: flex; gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; padding: 10px 2px 12px; }
