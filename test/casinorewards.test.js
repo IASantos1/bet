@@ -351,3 +351,13 @@ function casinoRewardsConfigTestOnly(db) {
   // read the stored flag directly (the summary does not expose it)
   return (db.prepare("SELECT value FROM settings WHERE key = 'casino.weeklyRewards'").get()?.value || '').includes('"testOnly":true');
 }
+
+test('the Christmas page: only Christmas games, of every provider (not "Snow White")', async () => {
+  const { CATEGORIES } = await import('../server/casinolobby.js');
+  const natal = CATEGORIES.find((c) => c[0] === 'natal');
+  assert.equal(natal[3], 'season'); // neither a tab nor a lobby row: its own page
+  const yes = ['Sweet Bonanza Xmas', 'Big Bass Christmas Bash', "Santa's Wonderland", 'Jingle Spin', 'Let It Snow', 'Gingerbread Lane', 'Reindeer Wild Wins', 'Christmas Carol Megaways', 'Sugar Rush Xmas'];
+  const no = ['Book of Dead', 'Snow White', 'Gates of Olympus', 'Snow Leopard', 'Big Bass Splash'];
+  for (const n of yes) assert.ok(natal[2]({ name: n }), n);
+  for (const n of no) assert.ok(!natal[2]({ name: n }), n);
+});

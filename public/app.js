@@ -1828,10 +1828,45 @@ const casinoPromoCards = () => casinoPromoData().map(promoCard).join('');
 // Christmas week (its Christmas collection), "Descubra os seus bónus" (the VIP page) and the monthly
 // ranking. Their pictures move with the mouse on a computer and with the scroll / swipe on a phone
 // (--mx/--my/--px/--py, set by watchPromoHero).
-function natalLink() {
-  const row = (state.casinoLobby?.rows || []).find((r) => r.key === 'collection' && /natal|christmas|xmas/i.test(r.title || ''));
-  return row ? `href="#/casino/colecao/${row.id}"` : 'data-action="casino-natal"';
+// The Christmas banner opens the casino's Christmas page: every Christmas game of every provider.
+const natalLink = () => 'href="#/casino/natal"';
+
+/** "Natal no Casino" (#/casino/natal): only the Christmas games (server: the 'natal' kind), by provider. */
+async function ensureNatal(force = false) {
+  const n = state.natal;
+  if (!force && n && (Date.now() - n.at < 5 * 60_000 || n.loading)) return;
+  state.natal = { ...(n || {}), at: Date.now(), loading: true };
+  try {
+    const d = await api('/api/casino/games?offset=0&limit=1000&category=natal');
+    state.natal = { at: Date.now(), loading: false, games: d.games || [], enabled: d.enabled !== false };
+  } catch (err) { state.natal = { at: Date.now(), loading: false, games: [], error: err.message }; }
+  const { page, sub } = currentRoute();
+  if (page === 'casino' && sub === 'natal') render({ keepScroll: true });
 }
+function casinoNatalPage() {
+  ensureNatal();
+  const n = state.natal;
+  const games = n?.games || [];
+  // The providers that have Christmas games, the most first.
+  const byProv = new Map();
+  for (const g of games) byProv.set(g.provider || 'Outros', (byProv.get(g.provider || 'Outros') || 0) + 1);
+  const provs = [...byProv.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const pick = provs.some(([p]) => p === state.natalProv) ? state.natalProv : '';
+  const shown = pick ? games.filter((g) => (g.provider || 'Outros') === pick) : games;
+  const chip = (key, label, count) => `<button class="casino-chip${pick === key ? ' active' : ''}" data-natal-prov="${esc(key)}">${esc(label)} <small class="natal-n">${count}</small></button>`;
+  return `<section class="natal-hero ph-card ph-natal" aria-label="Semana do Natal no Casino">
+      <div class="ph-scene" aria-hidden="true"><img class="ph-bg" src="/img/promo/natal.jpg" alt="" decoding="async"></div>
+      <h1 class="sr-only">Semana do Natal no Casino</h1>
+    </section>
+    <div class="section-head casino-prov-head natal-head"><h2>🎄 Jogos de Natal <small class="muted">· ${games.length} jogos${provs.length ? ` de ${provs.length} ${provs.length === 1 ? 'fornecedor' : 'fornecedores'}` : ''}</small></h2>
+      <a class="link-btn" href="#/casino">‹ Voltar ao casino</a></div>
+    ${provs.length > 1 ? `<nav class="casino-chips" aria-label="Fornecedores com jogos de Natal">${chip('', 'Todos', games.length)}${provs.map(([p, c]) => chip(p, p, c)).join('')}</nav>` : ''}
+    <section class="section">${!n || (n.loading && !n.games) ? '<div class="loading">A carregar…</div>'
+      : shown.length ? `<div class="game-grid grid">${shown.map(casinoGameCard).join('')}</div>`
+        : `<div class="empty">${n.error ? esc(n.error) : 'Ainda não há jogos de Natal disponíveis no casino.'}</div>`}</section>
+    ${footer()}`;
+}
+
 function casinoPromoHero() {
   const cta = (label, attrs, cls = '') => {
     const tag = attrs.startsWith('href') ? 'a' : 'button';
@@ -4626,7 +4661,7 @@ function render({ keepScroll = false } = {}) {
   if (page === 'bilhete') { openSharedTicket(sub); return; }
   const pages = {
     b: () => sharedBetPage(sub),
-    home: homePage, desporto: () => sportsPage(sub, rest), 'ao-vivo': livePage, casino: () => (sub === 'jogo' && rest ? casinoGamePage(Number(rest)) : sub === 'colecao' && rest ? casinoCollectionPage(Number(rest)) : casinoPage()),
+    home: homePage, desporto: () => sportsPage(sub, rest), 'ao-vivo': livePage, casino: () => (sub === 'natal' ? casinoNatalPage() : sub === 'jogo' && rest ? casinoGamePage(Number(rest)) : sub === 'colecao' && rest ? casinoCollectionPage(Number(rest)) : casinoPage()),
     promocoes: promosPage, bonus: vipPage, classificacao: () => boardPage(sub), perfil: () => accountPage(sub), jogo: () => matchPage(sub), apostas: myBetsPage,
   };
   if (page !== 'jogo') leaveMatch();
@@ -5480,6 +5515,8 @@ document.addEventListener('click', async (e) => {
     if (r) { state.casinoView = { title: r.title, games: r.games, recent: r.key === 'recent' }; render(); window.scrollTo({ top: 0 }); }
     return;
   }
+  const natalProv = e.target.closest('[data-natal-prov]');
+  if (natalProv) { state.natalProv = natalProv.dataset.natalProv; render({ keepScroll: true }); return; }
   const cat = e.target.closest('[data-casino-cat]');
   const prov = !cat && e.target.closest('[data-casino-prov]');
   if (cat || prov) {
@@ -5605,13 +5642,6 @@ document.addEventListener('click', async (e) => {
   }
   else if (action === 'vip-login') openAuth('login');
   else if (action === 'race-all') { state.raceAll = !state.raceAll; render({ keepScroll: true }); }
-  else if (action === 'casino-natal') {
-    Object.assign(state.casinoFilter, { category: '', provider: '', q: 'christmas' });
-    state.casinoView = null;
-    if (location.hash !== '#/casino') location.hash = '#/casino';
-    loadCasino({ reset: true });
-    window.scrollTo({ top: 0 });
-  }
   else if (action === 'vip-claim') {
     if (!state.user) { openAuth('login'); return; }
     actionEl.disabled = true;

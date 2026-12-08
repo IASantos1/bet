@@ -103,6 +103,9 @@ const has = (re) => (g) => re.test(g.name);
 // A theme keeps slots only (a "Dragon Tiger" table is not an Asian slot).
 const slot = (re) => (g) => g.type !== 'live' && !TABLE.test(g.name) && re.test(g.name);
 const TABLE = /\b(roulette|roleta|blackjack|black jack|baccarat|bacar[aá]|poker|craps|sic ?bo|dragon ?tiger|teen ?patti|andar ?bahar|hold'?em|casino war|red dog|pai gow)/i;
+// Christmas in a game's name: Christmas / Xmas, Santa, jingle, snow, reindeer, elves, gingerbread, sleigh…
+export const NATAL = /christmas|x-?mas|\bsanta\b|santa'?s|jingle|\bsnow(man|men|flakes?|y|fall|ball)?\b|let it snow|reindeer|rudolph|sleigh|gingerbread|mistletoe|\belf\b|\belves\b|\bnoel\b|navidad|\bnatal\b|merry|frosty|north pole|winter (wonder|fruits|joy|magic|queen|gifts?)|candy cane|nutcracker|yule/i;
+const NOT_NATAL = /snow ?white|snow ?leopard|snow ?queen'?s? (revenge|curse)/i;
 const SHOWS = /crazy (time|coin ?flip|pachinko|balls)|monopoly|dream ?catcher|deal or no deal|mega ball|funky time|lightning (dice|storm|ball)|cash or crash|adventures beyond|gonzo'?s treasure|football studio|sweet bonanza candyland|mega wheel|spin a win|boom city|wheel of fortune|game ?show|fan ?tan|bac bo|snakes ?(&|and) ?ladders|treasure island|money wheel|big bad wolf live|power up roulette|stock market|red door|ice fishing|xxxtreme/i;
 const CRASH = /\b(aviator|aviatrix|jet ?x\d*|spaceman|crash|zeppelin|space ?xy|limbo|balloon)\b/i;
 const INSTANT = /\b(mines?|plinko|dice|keno|hi-?lo|goal|hotline|mini roulette|scratch|coin ?flip|tower|limbo|bingo|penalty)\b/i;
@@ -139,6 +142,8 @@ export const CATEGORIES = [
   ['grecia', 'Grécia Antiga', slot(/olympus|zeus|athena|hades|poseidon|hercules|medusa|spartan?|pegasus|kraken|titans?|apollo|aphrodite|olympian/i), 'theme'],
   ['egito', 'Egito Antigo', slot(/egypt|pharaoh|cleopatra|anubis|horus|tomb|pyramid|book of (dead|ra)|sphinx|scarab|\bnile\b|tutankh/i), 'theme'],
   ['doces', 'Doces e Fruta', slot(/sweet|candy|sugar|lollipop|cake|fruit|cherr|juicy|jelly/i), 'theme'],
+  // Christmas (every kind of game: a Christmas live table too): the casino's Christmas page (#/casino/natal).
+  ['natal', 'Natal', (g) => NATAL.test(g.name) && !NOT_NATAL.test(g.name), 'season'],
   ['asia', 'Fortuna Asiática', slot(/dragon|tiger|koi|panda|cai ?shen|dynasty|samurai|geisha|mahjong|lantern|neko|fortune (ox|rabbit|mouse)/i), 'theme'],
 ];
 export const categoryOf = (key) => CATEGORIES.find(([k]) => k === key) || null;

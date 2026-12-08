@@ -3243,3 +3243,11 @@ html:is(.light, :not(.light)) .topbar .vip-top-btn { color: #eaffc9; }
   .ph-dark .ph-pill { padding: 5px 10px; font-size: 12.5px; }
   .ph-dark .ph-sub { font-size: 13px; }
 }
+
+/* "Natal no Casino" (#/casino/natal): the Christmas picture on top, the providers, the games. */
+.natal-hero.ph-card { display: block; height: auto; aspect-ratio: 3 / 1; min-height: 0; margin: 0 0 18px; }
+.natal-hero .ph-bg { object-position: 30% 30%; }
+.natal-head h2 { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.natal-n { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 99px; background: rgba(124, 255, 107, .16); color: inherit; font-size: 11.5px; font-weight: 800; }
+.casino-chip.active .natal-n { background: rgba(0, 0, 0, .25); }
+@media (max-width: 900px) { .natal-hero.ph-card { aspect-ratio: auto; height: 200px; } .natal-hero .ph-bg { object-position: left center; } }

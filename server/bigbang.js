@@ -389,7 +389,7 @@ export function createBigBang(db, {
     // A theme after every two providers, so the long list of providers has some variety.
     themes.forEach((t, i) => provRows.splice(Math.min(provRows.length, 2 + i * 3), 0, { key: 'theme', more: t.key, title: t.label, total: t.list.length, games: diversify(t.list, n) }));
     rows.push(...provRows);
-    const categories = CATEGORIES.filter((x) => x[3] !== 'theme').map(([key, label]) => ({ key, label, total: inCategory(all.games, key, c).length })).filter((x) => x.total);
+    const categories = CATEGORIES.filter((x) => !x[3]).map(([key, label]) => ({ key, label, total: inCategory(all.games, key, c).length })).filter((x) => x.total);
     return { enabled: true, bigbang: true, error: all.error, providers: all.providers, total: all.games.length, categories, rows, exclusive: [...c.exclusive] };
   }
 
