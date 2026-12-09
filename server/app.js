@@ -908,13 +908,15 @@ export function createApp(db, {
   const hideForeign = () => getSetting(db, 'events.hideForeign', true) !== false;
   const foreignName = (e) => FOREIGN_NAME_RE.test(e.home || '') || FOREIGN_NAME_RE.test(e.away || '');
 
-  // The games of the source that is not the site's main one (WinHouse or BETBY) stay out of the lists.
   // The SportScore court (tennis / cricket mini-field) is switched off: the mini-field is BETBY's.
   // The setting court.sportscore=true brings it back (never for a BETBY game).
   const courtOn = (e) => getSetting(db, 'court.sportscore', false) === true && e?.source !== 'betby' && theSportsCourt.covers(e);
-  const hiddenSource = () => (primarySource(db) === 'betby' ? 'winhouse' : 'betby');
+  // The games the lists show: with BETBY as the main source only BETBY's (and the operator's own), every
+  // other feed (WinHouse, the Bzzoiro tennis / basketball / hockey…) left out; otherwise all but BETBY's.
+  // Built from constants only (no player input), so it is inlined in the SQL.
+  const shownSql = (alias = '') => (primarySource(db) === 'betby' ? `${alias}source IN ('betby', 'manual')` : `${alias}source <> 'betby'`);
   function loadEvents(where, params = [], order = 'e.start_time ASC', limit = 300, { allMarkets = false } = {}) {
-    const all = db.prepare(`SELECT e.* FROM events e WHERE (${where}) AND e.source <> ? ORDER BY ${order} LIMIT ${limit}`).all(...params, hiddenSource());
+    const all = db.prepare(`SELECT e.* FROM events e WHERE (${where}) AND ${shownSql('e.')} ORDER BY ${order} LIMIT ${limit}`).all(...params);
     const bl = blockedLeagues();
     const hf = hideForeign();
     const kept = all.filter((e) => (!bl.size || !bl.has(leagueKey(e.competition))) && !(hf && foreignName(e)));
@@ -1138,7 +1140,7 @@ export function createApp(db, {
     prefetch: winhouseFeed?.readPageNow ? (ids) => { for (const id of ids) winhouseFeed.readPageNow(id).catch(() => {}); } : null,
     // The "Jogadores em destaque" scorers (below): two builder cards carry one of them.
     scorers: () => scorersCache.list,
-    hiddenSource: () => hiddenSource(),
+    shownSql: () => shownSql(),
   });
   app.get('/api/featured', (_req, res) => res.json(featured.get()));
 
@@ -1186,8 +1188,8 @@ export function createApp(db, {
       // One card per club, tier 1 first (the giants), then tier 2, then the Brazilian sides. Live games
       // stay up; otherwise the games of this day and week. Bounded.
       const rows = db.prepare(`SELECT id, sport, competition, home, away, start_time, status FROM events
-        WHERE sport = 'futebol' AND source <> ? AND (status = 'live' OR (status = 'scheduled' AND start_time > ? AND start_time < ?))
-        ORDER BY status = 'live' DESC, start_time LIMIT 400`).all(hiddenSource(), nowIso(), new Date(Date.now() + 7 * 86_400_000).toISOString());
+        WHERE sport = 'futebol' AND ${shownSql()} AND (status = 'live' OR (status = 'scheduled' AND start_time > ? AND start_time < ?))
+        ORDER BY status = 'live' DESC, start_time LIMIT 400`).all(nowIso(), new Date(Date.now() + 7 * 86_400_000).toISOString());
       const evs = rows.map((e) => {
         const homeClub = matchClub(e.home); const awayClub = matchClub(e.away);
         const club = (homeClub && awayClub) ? (homeClub.tier <= awayClub.tier ? homeClub : awayClub) : (homeClub || awayClub);
@@ -1321,7 +1323,7 @@ export function createApp(db, {
     const rows = db.prepare(`SELECT e.id, e.competition FROM events e WHERE e.sport = ?
       AND (e.status = 'live' OR (e.status = 'scheduled' AND e.start_time > ? AND e.start_time < ?))
       AND (e.status = 'live' OR e.source = 'manual' OR EXISTS (SELECT 1 FROM selections s WHERE s.event_id = e.id AND s.active = 1))
-      AND ${NOT_GONE}`)
+      AND ${NOT_GONE} AND ${shownSql('e.')}`)
       .all(sport, nowIso(), new Date(Date.now() + horizonMs(31)).toISOString(), goneBefore(), unseenBefore());
     const bl = blockedLeagues();
     const hf = hideForeign();

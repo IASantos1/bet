@@ -126,6 +126,9 @@ test('the main source: BETBY games are listed only when BETBY is the main source
   const wh = Number(db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, source, external_id, created_at, updated_at)
     VALUES ('futebol', 'Liga', 'Benfica', 'Braga', ?, 'scheduled', 'winhouse', 'w1', ?, ?)`).run(new Date(Date.now() + 3600_000).toISOString(), ts, ts).lastInsertRowid);
   db.prepare("INSERT INTO selections (event_id, market, code, odds_x100) VALUES (?, '1x2', '1', 200)").run(wh);
+  const tn = Number(db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, source, external_id, created_at, updated_at)
+    VALUES ('tenis', 'ATP', 'Sinner', 'Alcaraz', ?, 'scheduled', 'bzzoiro-tennis', 't1', ?, ?)`).run(new Date(Date.now() + 3600_000).toISOString(), ts, ts).lastInsertRowid);
+  db.prepare("INSERT INTO selections (event_id, market, code, odds_x100) VALUES (?, 'ml', '1', 200)").run(tn);
   const server = createApp(db, { betbyFeed: feed }).listen(0);
   await new Promise((r) => server.once('listening', r));
   const get = async () => (await (await fetch(`http://127.0.0.1:${server.address().port}/api/events`)).json()).events.map((e) => e.home);
@@ -136,7 +139,7 @@ test('the main source: BETBY games are listed only when BETBY is the main source
     setSetting(db, 'feed.primary', 'betby');
     await new Promise((r) => setTimeout(r, 50));
     names = await get();
-    assert.ok(names.includes('Liverpool LFC') && !names.includes('Benfica'), JSON.stringify(names));
+    assert.ok(names.includes('Liverpool LFC') && !names.includes('Benfica') && !names.includes('Sinner'), JSON.stringify(names));
   } finally { server.close(); }
 });
 

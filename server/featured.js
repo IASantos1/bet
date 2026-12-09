@@ -87,13 +87,13 @@ const shuffle = (arr, rng) => { const a = [...arr]; for (let i = a.length - 1; i
  * side: 'home' | 'away', live }], the "Jogadores em destaque" list); up to two builder cards then carry
  * one of them: his team winning, both score or goals, and him scoring.
  */
-export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng = Math.random, now = () => Date.now(), prefetch = null, scorers = null, hiddenSource = () => '' } = {}) {
+export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng = Math.random, now = () => Date.now(), prefetch = null, scorers = null, shownSql = () => '1 = 1' } = {}) {
   let cache = null; // { at, builders, accas } — selection ids only; prices and labels are read fresh
 
-  // (The games of the source the site does not show — WinHouse or BETBY — are left out.)
+  // (Only the games of the sources the site shows: see app.js shownSql.)
   const upcoming = (fromMs, untilMs) => db.prepare(`SELECT id, sport, competition, home, away, start_time FROM events
-      WHERE status = 'scheduled' AND start_time > ? AND start_time < ? AND source <> ? ORDER BY start_time`)
-    .all(new Date(fromMs).toISOString(), new Date(untilMs).toISOString(), hiddenSource() || '');
+      WHERE status = 'scheduled' AND start_time > ? AND start_time < ? AND ${shownSql() || '1 = 1'} ORDER BY start_time`)
+    .all(new Date(fromMs).toISOString(), new Date(untilMs).toISOString());
   const selectionsOf = (eventId) => db.prepare('SELECT id, market, code, odds_x100 FROM selections WHERE event_id = ? AND active = 1').all(eventId);
 
   function drawBuilders(t) {
