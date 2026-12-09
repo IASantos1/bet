@@ -1470,10 +1470,11 @@ export function createApp(db, {
       if (winhouseFeed?.readPageNow) {
         await Promise.race([winhouseFeed.readPageNow(id).catch(() => false), new Promise((ok) => setTimeout(ok, 2_500).unref())]);
       }
-      // A BETBY game: its full markets (the feed carries only the main ones), waiting at most 2.5 s.
+      // A BETBY game: its full markets (the feed carries only the main ones).
       if (betbyFeed?.on) {
         const row = db.prepare("SELECT external_id FROM events WHERE id = ? AND source = 'betby' AND status IN ('scheduled', 'live')").get(id);
-        if (row) await Promise.race([betbyFeed.touch(row.external_id).catch(() => {}), new Promise((ok) => setTimeout(ok, 2_500).unref())]);
+        // Already in (pre-loaded in the background): no wait. Never fetched: at most 2 s.
+        if (row) await Promise.race([betbyFeed.touch(row.external_id).catch(() => {}), new Promise((ok) => setTimeout(ok, 2_000).unref())]);
       }
       const [event] = loadEvents('e.id = ?', [id], 'e.id', 1, { allMarkets: true });
       if (!event) throw new HttpError(404, 'Evento não encontrado.');

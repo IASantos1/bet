@@ -253,3 +253,24 @@ test('the same league rules as WinHouse: big leagues and ATP / WTA / Challenger 
   assert.equal(ok(game('2', 'U', 'NBA')), true);
   assert.equal(ok(game('2', 'K', 'KB')), false); // a country basketball is not covered in
 });
+
+test('tennis games markets settle as ours; unnamed outcomes are found in any group or read from their id', async () => {
+  const { gamesMarket } = await import('../server/betbyfeed.js');
+  const named = (name, template = name) => ({ name, template, outcome: () => null });
+  const ou = { 12: { k: '1.8' }, 13: { k: '1.9' } };
+  const m = (nm, v) => (gamesMarket('189', v, ou, nm) || []).map((x) => `${x.market}:${x.code}`);
+  assert.deepEqual(m(named('Total de jogos'), 'total=22.5'), ['gou:O22.5', 'gou:U22.5']);
+  assert.deepEqual(m(named('1.º set - total de jogos', '{!setnr} set - total de jogos'), 'setnr=1|total=9.5'), ['pou:1:O9.5', 'pou:1:U9.5']);
+  assert.deepEqual(m(named('Total de jogos'), 'total=22'), []); // a whole line: left to "Mais mercados"
+  assert.deepEqual(m(named('Rafael Nadal total de jogos', '{$competitor1} total de jogos'), 'total=11.5'), []); // one player's games
+  assert.deepEqual(m(named('Total de jogos par/ímpar'), ''), []);
+  assert.deepEqual((gamesMarket('187', 'hcp=-3.5', { 1714: { k: '1.8' }, 1715: { k: '1.9' } }, named('Handicap de jogos')) || []).map((x) => x.code), ['1-3.5', '2+3.5']);
+
+  const c = namedCollector();
+  c._internal.setCatalog({ at: Date.now(), markets: new Map([['199', { id: '199', name: 'Resultado exato', variants: {
+    'sr:correct_score:bestof:3': [{ outcomes: [{ id: 'sr:correct_score:2:0', name: '2:0' }] }], other: [{ outcomes: [{ id: '7', name: 'Outro' }] }] } }]]) });
+  const nm = c.namedMarket({ id: 'e1', desc: liverpool.desc }, '199', 'variant=sr:correct_score:bestof:3');
+  assert.equal(nm.outcome('sr:correct_score:2:0'), '2:0');
+  assert.equal(nm.outcome('7'), 'Outro'); // from another group of the market
+  assert.equal(nm.outcome('sr:correct_score:2:1'), '2:1'); // not named anywhere: its value from the id
+});

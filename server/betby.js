@@ -354,17 +354,32 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
    * { name, type, player, kind, outcome(id) → name | null }, or null when the catalog does not know it.
    */
   function namedMarket(ev, marketId, variant) {
-    const entry = catalog?.markets?.get(String(marketId)) || catalog?.markets?.get(String(Number(marketId)));
-    if (!entry) return null;
     const descEntry = eventDescs.get(ev.id)?.markets?.get(String(marketId)) || null;
+    const entry = catalog?.markets?.get(String(marketId)) || catalog?.markets?.get(String(Number(marketId))) || descEntry;
+    if (!entry) return null;
     const teams = teamsOf(ev);
-    const vals = { ...specifiersOf(variant), competitor1: teams.home || '', competitor2: teams.away || '' };
-    const names = catalogOutcomes(descEntry, variant) || catalogOutcomes(entry, variant);
+    const spec = specifiersOf(variant);
+    const vals = { ...spec, competitor1: teams.home || '', competitor2: teams.away || '' };
+    // The outcome names: the variant's own group first ("variant=sr:correct_score:bestof:3" is looked up
+    // by its whole key, by the variant alone and "variant=…"), then every other group of the market.
+    const outcomesOf = (e) => {
+      const vs = e?.variants;
+      if (!vs || typeof vs !== 'object') return [];
+      const own = [variant, spec.variant, spec.variant && `variant=${spec.variant}`].filter(Boolean).map((k) => vs[k]).find(Array.isArray);
+      return [own, ...Object.values(vs)].filter(Array.isArray).flatMap((g) => g.flatMap((x) => (Array.isArray(x?.outcomes) ? x.outcomes : [])));
+    };
+    const names = [...outcomesOf(descEntry), ...outcomesOf(entry)];
     const name = fillTemplate(descEntry?.name || entry.name, vals);
     const player = isPlayerType(entry.market_type);
     return {
-      name, type: entry.market_type || null, player, kind: player ? kindOf(marketId, name, variant) : null,
-      outcome: (oid) => { const n = names?.find((x) => String(x.id) === String(oid))?.name; return n ? fillTemplate(n, vals) : null; },
+      name, template: String(descEntry?.name || entry.name || ''), type: entry.market_type || null, player, kind: player ? kindOf(marketId, name, variant) : null,
+      outcome: (oid) => {
+        const n = names.find((x) => String(x?.id) === String(oid))?.name;
+        if (n) return fillTemplate(n, vals);
+        // Unnamed range / score outcomes carry their value in the id ("sr:exact_games:6", "sr:correct_score:6:4").
+        const m = /^sr:[a-z_]+:(.+)$/i.exec(String(oid));
+        return m ? m[1].replace(/_/g, ' ') : null;
+      },
     };
   }
 
