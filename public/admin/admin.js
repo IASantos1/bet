@@ -1865,6 +1865,7 @@ function adminFeed(f) {
       <button class="ghost-btn btn-sm" data-action="bb-raw-preset" data-path="/api/v3/descriptions/brand/{brand}/markets/pt">Catálogo de mercados</button>
       <button class="ghost-btn btn-sm" data-action="bb-raw-preset" data-path="/api/v1/side/brand/{brand}/0">Side feed (índice)</button>
       <button class="primary-btn btn-sm" data-action="bb-side">Trackers por jogo (resolver XY)</button>
+      <button class="primary-btn btn-sm" data-action="bb-sample">Amostra de jogos BETBY</button>
     </div>
     <pre id="bbRawOut" class="raw-odds hidden"></pre></div>
   <div class="panel"><h3>Transmissões RapidAPI (teste) <span class="pill ${f.rapidStream ? 'won' : ''}">${f.rapidStream ? 'Ligado' : 'Desligado'}</span></h3>
@@ -2762,6 +2763,17 @@ document.addEventListener('click', async (e) => {
       const { steps } = await api('/api/admin/betby/check', { method: 'POST', body: {} });
       $('#bbCheck').innerHTML = `<div class="table-wrap"><table><tbody>${steps.map((x) => `<tr><td>${x.ok ? '✅' : '❌'} ${esc(x.name)}</td><td>${esc(x.detail || '')}</td></tr>`).join('')}</tbody></table></div>`;
     } catch (err) { toast('Erro', err.message, 'error'); }
+    actionEl.disabled = false;
+    return;
+  }
+  if (action === 'bb-sample') {
+    const out = $('#bbRawOut');
+    actionEl.disabled = true;
+    if (out) { out.textContent = 'A ler jogos do feed BETBY…'; out.classList.remove('hidden'); }
+    try {
+      const r = await api('/api/admin/betby/sample', { method: 'POST', body: {} });
+      if (out) out.textContent = r.error ? `❌ ${r.error}` : `✅ ${r.live} ao vivo · ${r.prematch} pré-jogo · catálogo ${r.catalog}\n\n${JSON.stringify(r, null, 2).slice(0, 30000)}`;
+    } catch (err) { if (out) out.textContent = err.message; toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
     return;
   }

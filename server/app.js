@@ -3683,6 +3683,14 @@ export function createApp(db, {
       res.json(await betbyCollector.sideItems());
     } catch (err) { next(err); }
   });
+  // A few real games exactly as the feed sends them (for building the BETBY importer).
+  admin.post('/betby/sample', async (_req, res, next) => {
+    try {
+      if (!betbyCollector) return res.json({ error: 'Coletor BETBY não iniciado.' });
+      if (betbyCollector.on && !betbyCollector.stores.live.size) await betbyCollector.poll().catch(() => {});
+      res.json(betbyCollector.sample());
+    } catch (err) { next(err); }
+  });
   admin.post('/betby/check', async (_req, res, next) => {
     try {
       if (betbyCollector?.on) await betbyCollector.poll().catch(() => {});

@@ -490,5 +490,35 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
       count: Array.isArray(items) ? items.length : null, items: items ?? data?.json ?? data?.bodyPreview ?? null };
   }
 
-  return { on, poll, diagnose, status, raw, sideItems, stores, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }) } };
+  /**
+   * Admin: a few games exactly as the feed sends them (desc, state, score, the first markets with their
+   * catalog names) and the dictionary's first entries — the shape the importer reads, from real data.
+   */
+  function sample() {
+    const pick = (store, sportId, n) => [...store.values()].filter((e) => !sportId || String(e?.desc?.sport) === sportId).slice(0, n);
+    const view = (ev) => {
+      const mids = Object.keys(ev.markets || {}).slice(0, 6);
+      return {
+        id: ev.id, desc: ev.desc, state: ev.state, score: ev.score,
+        otherKeys: Object.keys(ev).filter((k) => !['id', 'desc', 'state', 'score', 'markets', 'updatedAt'].includes(k)),
+        marketCount: Object.keys(ev.markets || {}).length,
+        markets: Object.fromEntries(mids.map((m) => {
+          const entry = catalog?.markets?.get(String(m));
+          const variants = ev.markets[m] || {};
+          const v1 = Object.keys(variants)[0];
+          return [m, { name: entry?.name || null, type: entry?.market_type || null, variants: Object.keys(variants).slice(0, 4), first: v1 ? { [v1]: variants[v1] } : null,
+            outcomeNames: v1 ? (catalogOutcomes(entry, v1) || []).slice(0, 6) : null }];
+        })),
+      };
+    };
+    const first = (o, n = 3) => Object.fromEntries(Object.entries(o || {}).slice(0, n));
+    return {
+      on, live: stores.live.size, prematch: stores.prematch.size, catalog: catalog?.markets?.size || 0,
+      dict: { sports: first(dict.sports, 40), categories: first(dict.categories), tournaments: first(dict.tournaments) },
+      liveFootball: pick(stores.live, '1', 2).map(view), liveBasketball: pick(stores.live, '2', 1).map(view), liveTennis: pick(stores.live, '5', 1).map(view),
+      prematchFootball: pick(stores.prematch, '1', 2).map(view),
+    };
+  }
+
+  return { on, poll, diagnose, sample, status, raw, sideItems, stores, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }) } };
 }
