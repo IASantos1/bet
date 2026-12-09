@@ -69,7 +69,7 @@ export function createSettlementEngine(db, {
     // Provider markets still open on a match that ended a while ago: read once more, else voided.
     const specials = db.prepare(
       `SELECT DISTINCT e.id FROM events e JOIN bet_legs l ON l.event_id = e.id AND l.status = 'open'
-        WHERE e.status = 'finished' AND l.market = 'x' AND e.updated_at <= ? AND e.source <> 'betby'`
+        WHERE e.status = 'finished' AND l.market = 'x' AND e.updated_at <= ? AND e.source <> 'betby' AND e.away <> ''`
     ).all(new Date(now - specialVoidHours * H).toISOString());
     // (A BETBY game's own markets the result does not decide wait for the operator until the 72 h rule
     // below, as in the BET62APOSTASESPORTIVAS engine.)
@@ -101,11 +101,13 @@ export function createSettlementEngine(db, {
       voided += 1;
     }
 
+    // (A competition's winner — no away side: Formula 1, the World Cup… — is decided by the operator
+    // when the competition ends, months after its date: never voided here.)
     // No result in time: the game is called off for betting (scheduled / live), or its operator
     // markets are voided (finished). Settled legs stay as they are.
     const expired = db.prepare(
       `SELECT DISTINCT e.id, e.status FROM events e JOIN bet_legs l ON l.event_id = e.id AND l.status = 'open'
-        WHERE e.start_time <= ? AND e.status IN ('scheduled', 'live', 'finished')`
+        WHERE e.start_time <= ? AND e.status IN ('scheduled', 'live', 'finished') AND e.away <> ''`
     ).all(new Date(now - noResultVoidHours * H).toISOString());
     for (const { id, status } of expired) {
       tx(db, () => {

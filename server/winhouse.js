@@ -720,6 +720,17 @@ export function blockReason(ev, { women = true, youth = true, minor = true, extr
   return null;
 }
 
+// The competition-winner events WinHouse sent (admin), raw, to see how it lists them.
+const outrights = new Map();
+function noteOutright(ev, sport) {
+  const k = String(ev.id);
+  if (!outrights.has(k) && outrights.size >= 60) outrights.delete(outrights.keys().next().value);
+  outrights.set(k, { sport, league: String(ev.league || '').slice(0, 120), name: String(ev.name || '').slice(0, 120), at: new Date().toISOString(),
+    raw: JSON.stringify(ev).slice(0, 1500) });
+}
+/** The competition-winner events seen lately (newest last). */
+export const outrightsSeen = () => [...outrights.values()];
+
 // The competitions WinHouse sent that were left out (admin → Feed → "Ligas recusadas"), to see the
 // exact name of a league that does not show up and why.
 const skipped = new Map();
@@ -875,15 +886,21 @@ export function normalizeItem(ev, { tzOffsetMinutes = 0, block = null } = {}) {
   if (!ev || typeof ev !== 'object' || ev.id === undefined) return null;
   const sport = SPORTS[Number(ev.sport_id)];
   if (!sport) return null;
-  const why = block && blockReason(ev, block);
-  if (why) { noteSkipped(ev, why); return null; }
   const [n1, n2] = String(ev.name || '').split(/\s+-\s+/);
+  // A competition's winner ("Camp. do Mundo 2027" in Formula 1, the World Cup winner…): one name, no
+  // two sides. Taken in as an event whose title is that name and with no away side; its prices are
+  // the field's (drivers, teams), settled by the operator. The football league list does not apply to
+  // it (the World Cup is not a league); women's / youth / minor filters do.
+  const outright = !ev.home_team && !ev.away_team && !n2 && !!String(ev.name || '').trim();
+  const why = block && blockReason(ev, outright ? { ...block, leagues: null } : block);
+  if (why) { noteSkipped(ev, why); return null; }
+  if (outright) noteOutright(ev, sport);
   // Names in Chinese characters come in Latin letters (the club's usual name when we know it).
-  const home = readableTeam(String(ev.home_team || n1 || '').trim(), sport).slice(0, 80);
-  const away = readableTeam(String(ev.away_team || n2 || '').trim(), sport).slice(0, 80);
+  const home = outright ? readableName(String(ev.name).trim()).slice(0, 80) : readableTeam(String(ev.home_team || n1 || '').trim(), sport).slice(0, 80);
+  const away = outright ? '' : readableTeam(String(ev.away_team || n2 || '').trim(), sport).slice(0, 80);
   const d = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ev.game_date || ''));
   const t = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(ev.game_time || ''));
-  if (!home || !away || !d || !t) return null;
+  if (!home || (!away && !outright) || !d || !t) return null;
   // game_date / game_time are WinHouse's local wall time; tzOffsetMinutes is that zone's offset from UTC.
   const start = Date.UTC(+d[1], +d[2] - 1, +d[3], +t[1], +t[2], +(t[3] || 0)) - tzOffsetMinutes * 60_000;
   const score = /^(\d+)\s*-\s*(\d+)$/.exec(String(ev.result || '').trim());
@@ -2014,8 +2031,9 @@ export function createWinHouseFeed(db, {
     // "Construa o seu ganho" cards (next 48 h) are made of.
     const untilFootball = new Date(Date.now() + Math.max(detailHours, footballDetailHours) * 3600_000).toISOString();
     const now = Date.now();
+    // Competition winners (no away side) whatever their date: their page holds the whole field.
     const rows = db.prepare(`SELECT id, sport, external_id FROM events WHERE source = ? AND status = 'scheduled' AND start_time > ?
-      AND (start_time <= ? OR (sport = 'futebol' AND start_time <= ?)) ORDER BY start_time`).all(SOURCE, nowIso(), until, untilFootball);
+      AND (start_time <= ? OR (sport = 'futebol' AND start_time <= ?) OR away = '') ORDER BY start_time`).all(SOURCE, nowIso(), until, untilFootball);
     for (const ext of [...pagePrices.keys()]) if (!rows.some((r) => r.external_id === ext)) { pagePrices.delete(ext); listPrices.delete(ext); }
     const due = rows.filter((r) => { const p = pagePrices.get(r.external_id); return !p || now - p.at >= detailRefreshMinutes * 60_000; })
       .sort((a, b) => (pagePrices.get(a.external_id)?.at ?? 0) - (pagePrices.get(b.external_id)?.at ?? 0))

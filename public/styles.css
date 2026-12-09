@@ -3296,3 +3296,11 @@ html.light .ph-carousel .ph-dots i.on { background: #178a33; }
   .ph-carousel .ph-card.ph-pic, .ph-carousel .ph-card.ph-natal { flex: 0 0 88%; height: auto; aspect-ratio: 1080 / 940; }
   .ph-pic .ph-cta, .ph-carousel .ph-natal .ph-cta { left: 20px; bottom: 20px; }
 }
+
+/* A competition's winner (Formula 1, the World Cup…): title, date and "Aposta já". */
+.outright-row { align-items: center; }
+.outright-title span { font-weight: 800; }
+.outright-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 120px; padding: 10px 16px; border-radius: 10px; background: var(--gold, #f5d85b); color: #111; font-weight: 900; font-style: italic; text-decoration: none; }
+.outright-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0 4px; text-align: center; }
+.outright-hero strong { font-size: 24px; }
+.outright-hero span { color: var(--text-3); font-size: 13px; }

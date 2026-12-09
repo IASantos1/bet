@@ -839,6 +839,7 @@ const homePhoto = (e) => {
   return i ? `${slug}-${i + 1}` : slug;
 };
 function matchBanner(e) {
+  if (e.outright) return '';
   const sels = e.selections || [];
   const photo = homePhoto(e);
   const country = compCountry(e);
@@ -957,6 +958,15 @@ function liveCard(e) {
 }
 
 function eventRow(e) {
+  // A competition's winner (Formula 1, the World Cup…): its title, the date and "Aposta já" (the field
+  // is on its page).
+  if (e.outright) {
+    return `<div class="event-row outright-row clickable" data-open="${e.id}">
+      <div class="event-time">${esc(fmtWhen(e.startTime)).replace(' ', '<br>')}</div>
+      <div class="event-teams outright-title"><div><span>${esc(e.home)}</span></div></div>
+      <a class="outright-btn" href="#/jogo/${e.id}">Aposta já</a>
+    </div>`;
+  }
   const tennisLive = e.status === 'live' && e.sport === 'tenis';
   const when = e.status === 'live'
     ? liveClock(e)
@@ -4216,7 +4226,7 @@ function toggleSelection(selId) {
     state.slip = state.slip.filter((s) => s.eventId !== ev.id);
     state.slip.push({
       selectionId: sel.id, eventId: ev.id, market: sel.market || '1x2', marketName: sel.marketName, code: sel.code,
-      label: sel.label, odds: sel.odds, match: `${tname(ev, 'home')} vs ${tname(ev, 'away')}`, competition: ev.competition,
+      label: sel.label, odds: sel.odds, match: ev.outright ? ev.home : `${tname(ev, 'home')} vs ${tname(ev, 'away')}`, competition: ev.competition,
     });
   }
   autoMode();
@@ -6535,11 +6545,11 @@ function matchPage(sub) {
   return `<a class="back-link" href="#/${live ? 'ao-vivo' : 'desporto'}">‹ Voltar</a>
     <section class="match-hero">
       <div class="match-comp">${heroLogo ? `<span class="league-logo" data-sport-icon="${esc(e.sport)}"><img class="league-img${e.sport === 'futebol' ? sponsorCut(e.competition) : ''}" src="${esc(heroLogo)}" alt=""></span>` : sportBadge(e.sport)} ${esc(e.competition)}</div>
-      <div class="match-teams">
+      ${e.outright ? `<div class="match-teams outright-hero"><strong>${esc(e.home)}</strong><span>${esc(fmtWhen(e.startTime))}</span></div>` : `<div class="match-teams">
         <div class="match-team">${sideBadge(e, 'home', 'big')}<strong>${esc(tname(e, 'home'))}${redCard(e, 'home')}${e.sport === 'tenis' && live ? ' <i class="serve-dot" data-serve="home" title="Ao serviço"></i>' : ''}</strong></div>
         <div class="match-center">${center}</div>
         <div class="match-team">${sideBadge(e, 'away', 'big')}<strong>${esc(tname(e, 'away'))}${redCard(e, 'away')}${e.sport === 'tenis' && live ? ' <i class="serve-dot" data-serve="away" title="Ao serviço"></i>' : ''}</strong></div>
-      </div>
+      </div>`}
       <div id="trackerInline" class="tracker-inline" data-keep></div>
     </section>
     <div class="match-views">

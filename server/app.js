@@ -9,7 +9,7 @@ import { parseLivestream, sessionRefused } from './whlive.js';
 import { divisionOf } from './footballdivisions.js';
 import { COUNTRY_SPORTS, leagueCountry } from './countryleagues.js';
 import { TOUR_GROUPS, tourOf, tourLabel } from './tennistours.js';
-import { LEAGUE_TREES, leagueKey, skippedLeagues, SOURCE as WH_SOURCE, SPORT_MARKETS as WH_SPORT_MARKETS, namedWinnerMarket, eventsOf, liveGamesByRank, cappedClock, sameGame, teamKey, SPORTS as WH_SPORTS } from './winhouse.js';
+import { LEAGUE_TREES, leagueKey, skippedLeagues, SOURCE as WH_SOURCE, SPORT_MARKETS as WH_SPORT_MARKETS, namedWinnerMarket, eventsOf, liveGamesByRank, cappedClock, sameGame, teamKey, SPORTS as WH_SPORTS, outrightsSeen as whOutrightsSeen } from './winhouse.js';
 import { summary as providerSummary } from './providerlimit.js';
 import { nowIso, tx, getSetting, setSetting } from './db.js';
 import { createSkins, SkinError } from './skins.js';
@@ -1047,6 +1047,8 @@ export function createApp(db, {
         stream: e.status === 'live' && e.source === 'winhouse' && !!winhouseFeed?.streamOf?.(e.external_id).has,
         // A live BETBY game: its mini-field (BETBY's tracker page, every sport it covers), or null.
         betbyTracker: e.status === 'live' && e.source === 'betby' ? betbyFeed?.trackerOf?.(e.external_id) || null : null,
+        // A competition's winner (Formula 1, the World Cup…): a title and the field, no two sides.
+        outright: !e.away,
       };
       if (allMarkets) {
         const block = (m, list, suffix = '') => ({
@@ -3789,6 +3791,13 @@ export function createApp(db, {
     res.json({ ok: true });
   });
   admin.delete('/betby-link/:id', (req, res) => res.json({ ok: !!betbyLink?.unlink(Number(req.params.id)) }));
+  // The competition-winner events WinHouse sent lately (raw), to check how it lists them.
+  admin.get('/winhouse/outrights', (_req, res) => res.json({
+    seen: whOutrightsSeen(),
+    imported: db.prepare(`SELECT e.id, e.sport, e.competition, e.home, e.start_time, e.status,
+        (SELECT COUNT(*) FROM selections s WHERE s.event_id = e.id AND s.active = 1) AS prices FROM events e
+        WHERE e.source = 'winhouse' AND e.away = '' AND e.status IN ('scheduled', 'live') ORDER BY e.start_time LIMIT 100`).all(),
+  }));
   admin.post('/feed/betby-sync', (_req, res) => res.json(betbyFeed ? (betbyFeed.sync({ force: true }), betbyFeed.status()) : { error: 'Importador BETBY não iniciado.' }));
   // A few real games exactly as the feed sends them (for building the BETBY importer).
   admin.post('/betby/sample', async (_req, res, next) => {

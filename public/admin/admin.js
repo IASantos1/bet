@@ -1861,6 +1861,9 @@ function adminFeed(f) {
   <div class="panel"><h3>Ligação WinHouse ↔ BETBY</h3>
     <p class="muted">Cada jogo da WinHouse ao vivo é ligado ao mesmo jogo da BETBY, para mostrar o que a WinHouse não envia: o <b>desempate por penáltis</b> e o seu resultado ("Pénaltis 4-3"). Só acrescenta informação: odds, mercados e liquidação da WinHouse não mudam. A ligação é feita por camadas: desporto e hora (10 min), resultado e minuto iguais, uma equipa claramente igual, liga como desempate e um dicionário de nomes que aprende. O que sobrar liga-se aqui à mão (e ensina o dicionário).</p>
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="bl-load">Ver ligações</button></div><div id="blOut"></div></div>
+  <div class="panel"><h3>Vencedores de competição (WinHouse)</h3>
+    <p class="muted">Fórmula 1, Copa do Mundo e outros eventos sem dois lados (um título e a lista de pilotos / equipas). Aparecem no site com "Aposta já"; a liquidação é sua, em Liquidação, quando a competição acabar (nunca são anulados pela regra das 72 h). Aqui vê como a WinHouse os envia e quais estão no site com preços.</p>
+    <div class="form-actions"><button class="ghost-btn btn-sm" data-action="wo-load">Ver eventos</button></div><div id="woOut"></div></div>
   <div class="panel betby-size"><h3>Minicampo BETBY — tamanho</h3>
     <p class="muted">Cada desporto tem um campo com forma diferente (o ténis é alto, o basquetebol largo e baixo). Aqui ajusta a <b>altura</b> do minicampo de cada um: <b>100%</b> é o tamanho normal, menos encolhe (tira faixas vazias), mais aumenta (quando o campo aparece cortado em baixo). Vale para telemóvel e computador. O site muda depois de <b>Guardar</b> (os jogadores veem ao abrir um jogo).</p>
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="bs-load">Ajustar o minicampo</button></div><div id="bsOut"></div></div>
@@ -2827,6 +2830,17 @@ document.addEventListener('click', async (e) => {
       if (action === 'bl-link') toast('Ligado', 'O jogo ficou ligado e os nomes foram guardados.');
     } catch (err) { toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
+    return;
+  }
+  if (action === 'wo-load') {
+    try {
+      const r = await api('/api/admin/winhouse/outrights');
+      $('#woOut').innerHTML = `<div class="table-wrap"><table><tbody>
+        ${(r.imported || []).map((e) => `<tr><td>${esc(e.sport)} · ${esc(e.competition)}</td><td><a href="/#/jogo/${e.id}" target="_blank" rel="noopener">${esc(e.home)}</a> · ${esc(new Date(e.start_time).toLocaleString('pt-PT'))} · ${e.prices} preços</td></tr>`).join('') || '<tr><td colspan="2">Nenhum no site ainda.</td></tr>'}
+        </tbody></table></div>
+        <h4>Enviados pela WinHouse (${(r.seen || []).length})</h4>
+        ${(r.seen || []).slice(-10).reverse().map((x) => `<details><summary>${esc(x.sport)} · ${esc(x.league)} · ${esc(x.name)}</summary><pre class="raw">${esc(x.raw)}</pre></details>`).join('') || '<p class="muted">Nenhum visto desde o arranque (a lista de jogos futuros é lida de tempos a tempos).</p>'}`;
+    } catch (err) { toast('Erro', err.message, 'error'); }
     return;
   }
   if (action === 'bs-load') {
