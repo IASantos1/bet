@@ -909,6 +909,9 @@ export function createApp(db, {
   const foreignName = (e) => FOREIGN_NAME_RE.test(e.home || '') || FOREIGN_NAME_RE.test(e.away || '');
 
   // The games of the source that is not the site's main one (WinHouse or BETBY) stay out of the lists.
+  // The SportScore court (tennis / cricket mini-field) is switched off: the mini-field is BETBY's.
+  // The setting court.sportscore=true brings it back (never for a BETBY game).
+  const courtOn = (e) => getSetting(db, 'court.sportscore', false) === true && e?.source !== 'betby' && theSportsCourt.covers(e);
   const hiddenSource = () => (primarySource(db) === 'betby' ? 'winhouse' : 'betby');
   function loadEvents(where, params = [], order = 'e.start_time ASC', limit = 300, { allMarkets = false } = {}) {
     const all = db.prepare(`SELECT e.* FROM events e WHERE (${where}) AND e.source <> ? ORDER BY ${order} LIMIT ${limit}`).all(...params, hiddenSource());
@@ -995,7 +998,7 @@ export function createApp(db, {
         redCards: e.status === 'live' && (e.red_home || e.red_away) ? { home: e.red_home || 0, away: e.red_away || 0 } : null,
         liveTracker: e.status === 'live' && (e.source === 'bzzoiro' || (e.source === 'winhouse' && e.sport === 'futebol' && !!winhouseTracker?.enabled)),
         // A live court (tennis / cricket) is available for this game (TheSports / SportScore).
-        court: theSportsCourt.covers(e),
+        court: courtOn(e),
         // Live video on WinHouse for this game (the TV filter and the play button).
         stream: e.status === 'live' && e.source === 'winhouse' && !!winhouseFeed?.streamOf?.(e.external_id).has,
         // A live BETBY game: its mini-field (BETBY's tracker page, every sport it covers), or null.
@@ -1640,7 +1643,7 @@ export function createApp(db, {
   // Separate from /live (which carries the scoreboard) so a match can have both. 204 when there is no court.
   app.get('/api/events/:id/court', (req, res) => {
     const ev = eventRow(req.params.id);
-    if (!theSportsCourt.covers(ev)) return res.status(204).end();
+    if (!courtOn(ev)) return res.status(204).end();
     res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
     const send = (type, data) => res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -1656,7 +1659,7 @@ export function createApp(db, {
   // tracker via SportScore and returns the widget URL for the match page to embed. 204 when there is none.
   app.get('/api/events/:id/court-widget', wrap(async (req, res) => {
     const ev = eventRow(req.params.id);
-    if (!theSportsCourt.covers(ev) || !sportscore?.enabled) return res.status(204).end();
+    if (!courtOn(ev) || !sportscore?.enabled) return res.status(204).end();
     const r = await resolveTracker(sportscore, { sport: ev.sport, home: ev.home, away: ev.away });
     if (!r?.found) return res.status(204).end();
     // Embed SportScore's OWN tracker widget page (meant to be framed by the partner `src`, so it is not
