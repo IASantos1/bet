@@ -553,7 +553,13 @@ const MINOR = new RegExp([
   // "(flaks)"), "CB 26. Champions League" (badminton), "CTT 21. World Championship" (table tennis).
   String.raw`\b(nhl|nba|cb|ctt)\s?\d{2}\b`,
 ].join('|'), 'i');
-const MINOR_TT = /\bliga pro\b/i; // table tennis only ("LigaPro" is also Ecuador's football league)
+// Table tennis only ("LigaPro" is Ecuador's football league, "Pro League" Belgium's): the small daily
+// circuits — Liga Pro, Pro League, the national "Masters" and TT-Cup.
+const MINOR_TT = /\bliga pro\b|\bpro league\b|\bmasters\b|\btt-?cup\b/i;
+// Cricket only: the daily / indoor circuits (Chennai daily cricket, India Indoor Series).
+const MINOR_CRICKET = /\bdaily cricket\b|\bindoor series\b|\bindoor\b.*\bseries\b/i;
+// Ice hockey only: Russia's junior league (MNHL).
+const MINOR_HOCKEY = /\bmnhl\b/i;
 /** Extra terms from WINHOUSE_BLOCK_LEAGUES ("ATT, Setka") → one case-insensitive pattern, or null. */
 export function leagueTerms(list) {
   const terms = String(list || '').split(/[,;\n]/).map((t) => t.trim()).filter(Boolean)
@@ -708,7 +714,8 @@ export function blockReason(ev, { women = true, youth = true, minor = true, extr
   const womenText = listed ? [ev?.name, ev?.home_team, ev?.away_team].filter(Boolean).join(' · ') : text;
   if (women && WOMEN.test(womenText)) return 'feminino';
   if (youth && (YOUTH.test(text) || YOUTH_LEAGUE.test(String(ev?.league || '')))) return 'formação';
-  if (minor && (MINOR.test(text) || (sport === 'tenismesa' && MINOR_TT.test(text)))) return 'virtual / menor';
+  if (minor && (MINOR.test(text) || (sport === 'tenismesa' && MINOR_TT.test(text)) || (sport === 'criquete' && MINOR_CRICKET.test(text))
+    || (sport === 'hoquei' && MINOR_HOCKEY.test(text)))) return 'virtual / menor';
   if (extra && extra.test(text)) return 'termo bloqueado';
   return null;
 }
