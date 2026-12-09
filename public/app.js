@@ -2744,6 +2744,10 @@ function applyCasinoCards(c) {
   const root = document.documentElement;
   if (!c) return;
   root.style.setProperty('--card-h', String(c.height || 133));
+  // Width (100 = normal) of the cards, and the size of the home page's casino circles.
+  root.style.setProperty('--card-w', String((c.width || 100) / 100));
+  root.classList.toggle('card-wide', (c.width || 100) !== 100);
+  root.style.setProperty('--cb-size', `${c.ring || 120}px`);
   if (c.fit && c.fit !== 'fill') root.dataset.cardFit = c.fit; else delete root.dataset.cardFit;
   root.classList.toggle('card-cols', c.cols > 0);
   if (c.cols > 0) root.style.setProperty('--card-cols', String(c.cols));

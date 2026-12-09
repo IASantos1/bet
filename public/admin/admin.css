@@ -850,14 +850,18 @@
 /* Casino card size: the controls and a preview of three covers of different shapes */
 .card-size .cs-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px 18px; margin: 10px 0 14px; }
 .card-size input[type="range"] { width: 100%; }
-.cs-preview { display: grid; grid-template-columns: repeat(3, 150px); gap: 14px; margin-bottom: 14px; }
+.cs-preview { display: grid; grid-template-columns: repeat(3, calc(150px * var(--cs-w, 1))); gap: 14px; margin-bottom: 14px; }
+.cs-rings { display: flex; gap: 14px; margin-bottom: 14px; align-items: flex-start; flex-wrap: wrap; }
+.cs-ring-item { display: flex; flex-direction: column; align-items: center; gap: 6px; width: calc(var(--cs-ring, 120px) + 4px); font-size: 12px; text-align: center; }
+.cs-ring { position: relative; width: var(--cs-ring, 120px); height: var(--cs-ring, 120px); border-radius: 50%; overflow: hidden; background: #20262c; }
+.cs-ring img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
 .cs-card { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .cs-art { position: relative; aspect-ratio: 100 / var(--cs-h, 133); border-radius: 12px; overflow: hidden; background: linear-gradient(160deg, #2b3440, #171b22); }
 .cs-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; filter: var(--cs-f, none); }
 .svg-defs { position: absolute; width: 0; height: 0; overflow: hidden; }
 .cs-preview[data-fit="cover"] .cs-art img { object-fit: cover; }
 .cs-preview[data-fit="contain"] .cs-art img { object-fit: contain; }
-@media (max-width: 560px) { .cs-preview { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .cs-preview { grid-template-columns: repeat(3, minmax(0, calc(31vw * var(--cs-w, 1)))); overflow-x: auto; } }
 .cs-results { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
 .cs-game-ed { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 18px; align-items: start; margin: 8px 0 14px; }
 .cs-game-ed .cs-art { overflow: hidden; }

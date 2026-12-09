@@ -1335,7 +1335,7 @@ function liveSocketPanel(ws) {
 }
 
 // ---- Casino card size: height, how the cover fits, games per row (the site reads it from /api/config).
-const CARD_DEFAULT = { height: 133, fit: 'fill', cols: 0, bright: 100, contrast: 100, sat: 100, sharp: 0 };
+const CARD_DEFAULT = { height: 133, width: 100, ring: 120, fit: 'fill', cols: 0, bright: 100, contrast: 100, sat: 100, sharp: 0 };
 const CARD_SHARP = ['Desligada', 'Leve', 'Média', 'Forte'];
 const CARD_TUNE = [['csBright', 'bright', 'Brilho', 50, 150], ['csContrast', 'contrast', 'Contraste', 50, 150], ['csSat', 'sat', 'Cor (saturação)', 50, 200]];
 const CARD_FIT_NAMES = [['fill', 'Esticar (largura inteira, esticada na altura)'], ['cover', 'Preencher (corta o que sobra)'], ['contain', 'Inteira (sem cortes, com fundo)']];
@@ -1367,6 +1367,10 @@ function cardSizePanel(c, arts = []) {
     <div class="cs-controls">
       <label class="field">Altura do cartão: <b id="csHeightOut">${c.height}%</b> da largura
         <input type="range" id="csHeight" min="100" max="200" step="1" value="${c.height}"></label>
+      <label class="field">Largura do cartão: <b id="csWidthOut">${c.width ?? 100}%</b> do normal (telemóvel e computador)
+        <input type="range" id="csWidth" min="60" max="160" step="1" value="${c.width ?? 100}"></label>
+      <label class="field">Círculos do casino na página inicial: <b id="csRingOut">${c.ring ?? 120}px</b>
+        <input type="range" id="csRing" min="70" max="180" step="1" value="${c.ring ?? 120}"></label>
       <label class="field">Imagem do jogo <select id="csFit">
         ${CARD_FIT_NAMES.map(([v, t]) => `<option value="${v}"${c.fit === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
       <label class="field">Jogos por linha (computador) <select id="csCols">
@@ -1383,6 +1387,9 @@ function cardSizePanel(c, arts = []) {
     </div>
     <div class="cs-preview" id="csPreview">
       ${CARD_SAMPLES().map(([name, src]) => `<div class="cs-card"><div class="cs-art"><img src="${src}" alt=""></div><strong>${esc(name)}</strong></div>`).join('')}
+    </div>
+    <div class="cs-rings" id="csRings">
+      ${CARD_SAMPLES().map(([name, src]) => `<div class="cs-ring-item"><span class="cs-ring"><img src="${src}" alt=""></span><small>${esc(name)}</small></div>`).join('')}
     </div>
     <div class="form-actions"><button class="primary-btn" data-action="cards-save">Guardar</button>
       <button class="ghost-btn" data-action="cards-reset">Repor o padrão</button></div>
@@ -1422,7 +1429,7 @@ function artPreview() {
   img.closest('.cs-art').style.setProperty('--cs-h', String(c.height));
 }
 const cardForm = () => ({
-  height: Number($('#csHeight').value), fit: $('#csFit').value, cols: Number($('#csCols').value),
+  height: Number($('#csHeight').value), width: Number($('#csWidth')?.value || 100), ring: Number($('#csRing')?.value || 120), fit: $('#csFit').value, cols: Number($('#csCols').value),
   bright: Number($('#csBright').value), contrast: Number($('#csContrast').value), sat: Number($('#csSat').value), sharp: Number($('#csSharp').value),
 });
 function cardPreview() {
@@ -1431,6 +1438,10 @@ function cardPreview() {
   const c = cardForm();
   $('#csHeightOut').textContent = `${c.height}%`;
   box.style.setProperty('--cs-h', String(c.height));
+  if ($('#csWidthOut')) $('#csWidthOut').textContent = `${c.width}%`;
+  box.style.setProperty('--cs-w', String(c.width / 100));
+  if ($('#csRingOut')) $('#csRingOut').textContent = `${c.ring}px`;
+  $('#csRings')?.style.setProperty('--cs-ring', `${c.ring}px`);
   box.dataset.fit = c.fit;
   for (const [id, key] of CARD_TUNE) $(`#${id}Out`).textContent = `${c[key]}%`;
   box.style.setProperty('--cs-f', `${c.sharp ? `url(#gsharp${c.sharp}) ` : ''}brightness(${c.bright / 100}) contrast(${c.contrast / 100}) saturate(${c.sat / 100})`);
@@ -2658,13 +2669,14 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'cards-save' || action === 'cards-reset') {
     const body = action === 'cards-reset' ? CARD_DEFAULT : cardForm();
-    if (action === 'cards-reset' && !confirm('Repor o padrão dos jogos (altura 133%, imagem esticada, jogos por linha automático, imagem original sem ajustes)?')) return;
+    if (action === 'cards-reset' && !confirm('Repor o padrão dos jogos (altura 133%, largura 100%, círculos 120px, imagem esticada, jogos por linha automático, imagem original sem ajustes)?')) return;
     try {
       const r = await api('/api/admin/casino/cards', { method: 'POST', body });
       $('#csHeight').value = r.height; $('#csFit').value = r.fit; $('#csCols').value = String(r.cols);
+      if ($('#csWidth')) $('#csWidth').value = r.width; if ($('#csRing')) $('#csRing').value = r.ring;
       $('#csBright').value = r.bright; $('#csContrast').value = r.contrast; $('#csSat').value = r.sat; $('#csSharp').value = String(r.sharp);
       cardPreview();
-      toast('Tamanho dos jogos guardado', `Altura ${r.height}% · ${CARD_FIT_NAMES.find(([v]) => v === r.fit)[1].split(' (')[0]} · ${r.cols ? `${r.cols} por linha` : 'jogos por linha automático'}`);
+      toast('Tamanho dos jogos guardado', `Altura ${r.height}% · largura ${r.width}% · círculos ${r.ring}px · ${CARD_FIT_NAMES.find(([v]) => v === r.fit)[1].split(' (')[0]} · ${r.cols ? `${r.cols} por linha` : 'jogos por linha automático'}`);
     } catch (err) { toast('Erro', err.message, 'error'); }
     return;
   }
@@ -3679,7 +3691,7 @@ document.addEventListener('input', (e) => {
     $$('#lgList .lg-group').forEach((g) => { g.style.display = [...g.querySelectorAll('.lg-row')].some((r) => r.style.display !== 'none') ? '' : 'none'; });
     return;
   }
-  if (['csHeight', 'csBright', 'csContrast', 'csSat'].includes(e.target.id)) { cardPreview(); artPreview(); return; }
+  if (['csHeight', 'csWidth', 'csRing', 'csBright', 'csContrast', 'csSat'].includes(e.target.id)) { cardPreview(); artPreview(); return; }
   if (e.target.id === 'csZy' || e.target.id === 'csOy') { artPreview(); return; }
   if (e.target.id === 'csGameSearch') {
     clearTimeout(fsSearchTimer);

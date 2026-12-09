@@ -1101,7 +1101,12 @@ export function createApp(db, {
     // Brightness, contrast and colour in % (100: the picture as it comes), sharpness 0–3 (0: off).
     const pct = (v, lo, hi) => { const n = Math.round(Number(v)); return n >= lo && n <= hi ? n : 100; };
     const sharp = Math.round(Number(c.sharp));
+    // The cards' width (% of the normal one) and the home page's casino circles (their size in px).
+    const width = Math.round(Number(c.width));
+    const ring = Math.round(Number(c.ring));
     return {
+      width: width >= 60 && width <= 160 ? width : 100,
+      ring: ring >= 70 && ring <= 180 ? ring : 120,
       height: height >= 100 && height <= 200 ? height : 133,
       fit: CARD_FITS.includes(c.fit) ? c.fit : 'fill',
       cols: cols >= 3 && cols <= 8 ? cols : 0,
@@ -4072,7 +4077,7 @@ export function createApp(db, {
   admin.post('/casino/cards', (req, res) => {
     const b = req.body || {};
     setSetting(db, 'casino.cards', {
-      height: Number(b.height), fit: b.fit, cols: Number(b.cols),
+      height: Number(b.height), width: Number(b.width), ring: Number(b.ring), fit: b.fit, cols: Number(b.cols),
       bright: Number(b.bright), contrast: Number(b.contrast), sat: Number(b.sat), sharp: Number(b.sharp),
     });
     res.json(casinoCards());
