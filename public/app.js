@@ -7732,7 +7732,9 @@ function ensureBetbySize() {
     m.betbyRO = new ResizeObserver(() => { if (!m.betbySized) sizeBetbyFrame(frame); });
     m.betbyRO.observe(frame.parentElement || frame);
   }
-  const origin = state.config?.betbyTracker?.origin;
+  // Its height messages are taken only from the page's own site (Statscore's tracker, Betgenius…).
+  let origin = null;
+  try { origin = new URL(m.betbyUrl || '').origin; } catch { origin = state.config?.betbyTracker?.origin || null; }
   m.betbyMsg = (ev) => {
     if (!origin || ev.origin !== origin || state.match.widget !== m.widget || betbySizePct()) return;
     const h = betbyMsgHeight(ev.data);
@@ -7746,6 +7748,21 @@ function dropBetby() {
   if (m.betbyMsg) window.removeEventListener('message', m.betbyMsg);
   Object.assign(m, { betbyRO: null, betbyMsg: null, betbySized: false, betbyUrl: null });
 }
+
+// Tennis with no mini-field from BETBY: a scoreboard — each player's sets, the games of every set, the
+// point and who serves.
+function tennisBoardHtml(e) {
+  const t = e.tennis || {};
+  const sets = t.sets || [];
+  const pts = tennisPoints(t.point);
+  const row = (side, i) => `<tr><th>${t.server === side ? '<i class="tn-serve" title="Ao serviço"></i>' : '<i class="tn-serve off"></i>'}${sideBadge(e, side, 'mini')}<span>${esc(tname(e, side))}</span></th>
+    <td class="tb-sets">${esc(String(side === 'home' ? e.homeScore ?? 0 : e.awayScore ?? 0))}</td>
+    ${sets.map((g, k) => `<td class="${k === sets.length - 1 ? 'cur' : ''}">${esc(String(g[i]))}</td>`).join('')}
+    <td class="tb-pt">${pts ? esc(pts[i]) : ''}</td></tr>`;
+  return `<table class="tb-table"><thead><tr><th>${liveClock(e)}</th><td>Sets</td>${sets.map((_, k) => `<td>S${k + 1}</td>`).join('')}<td>Ponto</td></tr></thead>
+    <tbody>${row('home', 0)}${row('away', 1)}</tbody></table>`;
+}
+const tennisBoardWidget = (e) => `<div class="trk tb-card" data-kind="tennisboard"><div class="tb-body" id="tbBody">${tennisBoardHtml(e)}</div></div>`;
 
 /** Mounts / moves the widget for the current match into the right slot. */
 function mountLiveWidget() {
@@ -7783,7 +7800,8 @@ function mountLiveWidget() {
     : e.betbyTracker ? 'betby'
       : native ? native
         : isFootball ? (nativePitch ? 'football' : 'momentum')
-          : 'momentum';
+          : e.sport === 'tenis' ? 'tennisboard'
+            : 'momentum';
   if (!kind) {
     drop3D(); dropCourt3D(); dropBetby();
     m.widget?.remove();
@@ -7795,7 +7813,7 @@ function mountLiveWidget() {
     drop3D(); dropCourt3D(); dropBetby();
     m.widget?.remove();
     const holder = document.createElement('div');
-    holder.innerHTML = kind === 'court' ? courtWidget(e) : kind === 'football' ? footballWidget(e) : kind === 'betby' ? betbyWidget(e) : momentumWidget(e);
+    holder.innerHTML = kind === 'court' ? courtWidget(e) : kind === 'football' ? footballWidget(e) : kind === 'betby' ? betbyWidget(e) : kind === 'tennisboard' ? tennisBoardWidget(e) : momentumWidget(e);
     m.widget = holder.firstElementChild;
     m.widgetKind = kind;
     if (kind === 'betby') { m.betbyUrl = e.betbyTracker; const f = $('#betbyFrame', m.widget); if (f) f.src = e.betbyTracker; }
@@ -7806,7 +7824,8 @@ function mountLiveWidget() {
     const b = m.widget.querySelectorAll('.trk-score b');
     if (b.length === 2) { b[0].textContent = e.homeScore ?? 0; b[1].textContent = e.awayScore ?? 0; }
     ensureBetbySize();
-  } else if (kind === 'court') ensureCourt3D();
+  } else if (kind === 'tennisboard') { const b = $('#tbBody', m.widget); if (b) b.innerHTML = tennisBoardHtml(e); }
+  else if (kind === 'court') ensureCourt3D();
   else if (kind === 'football') updateTracker({ instant: true }); // 2D, same idea as our own pitch
   else if (kind === 'momentum') ensureMomentum();
 }

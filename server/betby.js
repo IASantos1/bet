@@ -408,10 +408,21 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
   const trackerWidget = (list) => (Array.isArray(list)
     ? list.find((x) => x && TRACKER_PROVIDERS.has(String(x.id).toLowerCase()) && x.event_id != null && /^[\w:.-]{3,60}$/.test(String(x.event_id))) || null
     : null);
+  // A widget sent as a ready page (Betgenius' cricket scoreboard: { id, type, url }): embedded as it is,
+  // but only an https page of the providers' own sites (the feed is not ours to trust blindly).
+  const WIDGET_HOSTS = /(^|\.)(betgenius\.com|oddin\.gg|statscore\.com|invisiblesport\.com)$/i;
+  const pageWidget = (list) => {
+    if (!Array.isArray(list)) return null;
+    const ok = (x) => { try { const u = new URL(String(x?.url || '')); return u.protocol === 'https:' && WIDGET_HOSTS.test(u.hostname); } catch { return false; } };
+    // A scoreboard / tracker first; a statistics page only when there is nothing else.
+    return list.find((x) => ok(x) && !/statistic/i.test(String(x.type || ''))) || list.find(ok) || null;
+  };
   /** The live mini-field (tracker page) of a BETBY game, or null when BETBY has none for it. */
   function trackerFor(eventId) {
-    const w = trackerWidget(widgets.get(String(eventId)));
-    if (!w || !cfg.tracker) return null;
+    const list = widgets.get(String(eventId));
+    const w = trackerWidget(list);
+    if (!w) { const pg = pageWidget(list); return pg ? new URL(String(pg.url)).href : null; }
+    if (!cfg.tracker) return null;
     const ev = stores.live.get(String(eventId)) || stores.prematch.get(String(eventId));
     const sportId = ev?.desc?.sport;
     if (sportId == null) return null;
@@ -432,7 +443,7 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
       const r = (bySport[name] ||= { live: 0, withTracker: 0, noWidgets: 0, otherKinds: {}, example: null });
       r.live += 1;
       const list = widgets.get(String(ev.id));
-      if (trackerWidget(list)) { r.withTracker += 1; continue; }
+      if (trackerWidget(list) || pageWidget(list)) { r.withTracker += 1; continue; }
       if (!Array.isArray(list) || !list.length) { r.noWidgets += 1; continue; }
       for (const w of list) { const k = `${w?.id ?? '?'}${w?.type ? `/${w.type}` : ''}`; r.otherKinds[k] = (r.otherKinds[k] || 0) + 1; }
       if (!r.example) r.example = JSON.stringify(list).slice(0, 300);

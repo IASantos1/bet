@@ -218,3 +218,16 @@ test('mini-field report per sport: which live games have one and what the others
   const r = c.trackerReport().bySport.Tennis;
   assert.deepEqual([r.live, r.withTracker, r.noWidgets, r.otherKinds], [3, 1, 1, { 'cns/iframe': 1 }]);
 });
+
+test('a widget sent as a ready page (Betgenius cricket) is embedded as it is, only from the providers', () => {
+  const c = namedCollector();
+  c.stores.live.set('k1', { id: 'k1', desc: { type: 'match', sport: '21' }, state: { status: 1 } });
+  c.stores.live.set('k2', { id: 'k2', desc: { type: 'match', sport: '21' }, state: { status: 1 } });
+  const page = 'https://gsm-widgets.betstream.betgenius.com/3pwidgets/3pcricket?productName=betby2&fixtureId=14786780';
+  c._internal.applySide({ items: [
+    [['k1', 'widget'], [{ id: 'betgenius', type: 'scoreboard', url: page }]],
+    [['k2', 'widget'], [{ id: 'x', type: 'scoreboard', url: 'https://evil.example/w' }]],
+  ] });
+  assert.equal(c.trackerFor('k1'), page);
+  assert.equal(c.trackerFor('k2'), null);
+});
