@@ -47,7 +47,7 @@ export function shootoutOf(score) {
   return p && Number.isFinite(Number(p.home_score)) && Number.isFinite(Number(p.away_score)) ? [Number(p.home_score), Number(p.away_score)] : null;
 }
 
-export function createBetbyLink(db, { betby, log = () => {}, now = () => Date.now() } = {}) {
+export function createBetbyLink(db, { betby, goalApi = null, log = () => {}, now = () => Date.now() } = {}) {
   const on = Boolean(betby?.on);
   const getLink = db.prepare('SELECT * FROM betby_links WHERE event_id = ?');
   const putLink = db.prepare(`INSERT INTO betby_links (event_id, betby_id, swapped, how, score, created_at) VALUES (?, ?, ?, ?, ?, ?)
@@ -71,7 +71,7 @@ export function createBetbyLink(db, { betby, log = () => {}, now = () => Date.no
   }
 
   /** The candidates of one of our games, each with its evidence. */
-  function candidates(e, t = now(), { all = false } = {}) {
+  function candidates(e, t = now(), { all = false, alt = null } = {}) {
     const sportId = SPORT_ID[e.sport];
     if (!sportId) return [];
     const start = Date.parse(e.start_time);
@@ -88,8 +88,10 @@ export function createBetbyLink(db, { betby, log = () => {}, now = () => Date.no
         if (VIRTUAL.test(`${names[0]} ${names[1]} ${leagueText(ev)}`)) continue;
         const gap = Number.isFinite(start) ? Math.abs(Number(d.scheduled) * 1000 - start) : 0;
         if (gap > WIDE_MS) continue;
-        const straight = [nameScore(e.sport, e.home, names[0]), nameScore(e.sport, e.away, names[1])];
-        const crossed = [nameScore(e.sport, e.home, names[1]), nameScore(e.sport, e.away, names[0])];
+        // Our names, and (football) the GOAL API's names of the same game as a second key.
+        const ns = (ours, other, theirs) => Math.max(nameScore(e.sport, ours, theirs), other ? scoreTeams(other, theirs) : 0);
+        const straight = [ns(e.home, alt?.home, names[0]), ns(e.away, alt?.away, names[1])];
+        const crossed = [ns(e.home, alt?.home, names[1]), ns(e.away, alt?.away, names[0])];
         const swapped = Math.min(...crossed) > Math.min(...straight) || (Math.min(...crossed) === Math.min(...straight) && crossed[0] + crossed[1] > straight[0] + straight[1]);
         const [sh, sa] = swapped ? crossed : straight;
         // Layer 2: the live score and minute (in our orientation).
@@ -182,6 +184,40 @@ export function createBetbyLink(db, { betby, log = () => {}, now = () => Date.no
   }
 
   /**
+   * The GOAL API as a bridge (football): for a WinHouse game still without a pair, the GOAL API fixture of
+   * the same game (its names line up with WinHouse's — the link the player markets already use) gives a
+   * second set of names to find it in BETBY. Its links are kept per game, so this costs few requests;
+   * each game is asked at most every 10 minutes, a few per round.
+   */
+  const bridged = new Map(); // our id → when the GOAL API was last asked for it
+  async function bridge({ max = 8 } = {}) {
+    if (!on || !goalApi?.link) return 0;
+    const t = now();
+    const rows = db.prepare(`SELECT e.id, e.sport, e.competition, e.home, e.away, e.start_time, e.status, e.home_score, e.away_score, e.clock FROM events e
+      LEFT JOIN betby_links l ON l.event_id = e.id
+      WHERE e.source = 'winhouse' AND e.sport = 'futebol' AND l.event_id IS NULL AND (e.status = 'live' OR (e.status = 'scheduled' AND e.start_time < ?)) LIMIT 200`)
+      .all(new Date(t + 15 * 60_000).toISOString())
+      .filter((e) => t - (bridged.get(e.id) || 0) > 10 * 60_000).slice(0, max);
+    const taken = new Set(db.prepare('SELECT betby_id FROM betby_links').all().map((r) => String(r.betby_id)));
+    let made = 0;
+    for (const e of rows) {
+      bridged.set(e.id, t);
+      const fx = await goalApi.link(e).catch(() => null);
+      const alt = fx?.home?.name && fx?.away?.name ? { home: fx.home.name, away: fx.away.name } : null;
+      if (!alt) continue;
+      const pick = choose(candidates(e, t, { alt }).filter((c) => !taken.has(String(c.id))));
+      if (!pick) continue;
+      putLink.run(e.id, pick.c.id, pick.c.swapped ? 1 : 0, 'GOAL API', Math.round(((pick.c.sh + pick.c.sa) / 2) * 100) / 100, nowIso());
+      learn(e, pick.c.names, pick.c.swapped);
+      taken.add(String(pick.c.id));
+      state.byHow['GOAL API'] = (state.byHow['GOAL API'] || 0) + 1;
+      made += 1;
+    }
+    for (const id of bridged.keys()) if (t - bridged.get(id) > 6 * 3600_000) bridged.delete(id);
+    return made;
+  }
+
+  /**
    * What BETBY says of one of our WinHouse games in play, in our orientation, or null: the clock to show
    * while it is in extra-time break or penalties, and the shootout score.
    */
@@ -239,5 +275,5 @@ export function createBetbyLink(db, { betby, log = () => {}, now = () => Date.no
   }
   const unlink = (eventId) => dropLink.run(eventId).changes > 0;
 
-  return { on, run, liveOf, report, linkByHand, unlink, _internal: { candidates, choose } };
+  return { on, run, bridge, liveOf, report, linkByHand, unlink, _internal: { candidates, choose } };
 }

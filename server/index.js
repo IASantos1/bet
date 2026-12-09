@@ -262,12 +262,13 @@ const betbyCollector = createBetby(config.betby, { log: (m) => console.warn(`[be
 // BETBY as a source of the board (its games and main markets as ours); shown when 'feed.primary' is 'betby'.
 const betbyFeed = createBetbyFeed(db, { betby: betbyCollector, log: (m) => console.log(`[betby-feed] ${m}`) });
 // WinHouse ↔ BETBY pairs (read only for WinHouse games: the shootout state and score WinHouse does not send).
-const betbyLink = createBetbyLink(db, { betby: betbyCollector, log: (m) => console.log(`[betby-link] ${m}`) });
+const betbyLink = createBetbyLink(db, { betby: betbyCollector, goalApi, log: (m) => console.log(`[betby-link] ${m}`) });
 if (betbyCollector.on) {
   console.log(`[betby] coletor de mercados ligado · marca ${config.betby.brandId} · a cada ${config.betby.pollMs} ms`);
   // After each read of the feeds, the BETBY games are written to the board (betbyfeed.js).
   // Each round: the feeds, our games from them, then the full markets of a few games (written at once).
-  const runPoll = () => betbyCollector.poll().then(() => { try { betbyLink.run(); } catch (err) { console.warn(`[betby-link] ${err.message}`); } }).then(() => betbyFeed.sync())
+  const runPoll = () => betbyCollector.poll().then(() => { try { betbyLink.run(); } catch (err) { console.warn(`[betby-link] ${err.message}`); } })
+    .then(() => betbyLink.bridge().catch((err) => console.warn(`[betby-link] GOAL API: ${err.message}`))).then(() => betbyFeed.sync())
     .then(() => betbyFeed.enrich()).then((n) => { if (n) betbyFeed.sync(); })
     .catch((err) => console.warn(`[betby] ${err.message}`));
   setTimeout(runPoll, 15_000).unref();

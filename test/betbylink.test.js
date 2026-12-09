@@ -71,3 +71,16 @@ test('by hand (layer 6): links and teaches the dictionary; the link is shown in 
   assert.equal(db.prepare("SELECT theirs FROM betby_names WHERE ours = 'camineiro'").get().theirs, 'Atletico Mineiro');
   assert.equal(link.unlink(id), true);
 });
+
+test('football: the GOAL API as a bridge pairs a game whose WinHouse names do not look like BETBY\'s', async () => {
+  const { db, betby, add } = setup([bb('5', 'Wolverhampton Wanderers', 'Nottingham Forest', { score: ['0', '0'], minute: 20 })]);
+  const goalApi = { link: async () => ({ home: { name: 'Wolverhampton Wanderers' }, away: { name: 'Nottingham Forest' } }) };
+  const link = createBetbyLink(db, { betby, goalApi, now: () => NOW });
+  const id = add('Wolves', "Nott'm Forest", { score: [0, 0], clock: "10'" });
+  link.run();
+  assert.equal(linkOf(db, id), undefined); // the names alone are not enough
+  assert.equal(await link.bridge(), 1);
+  assert.equal(linkOf(db, id).how, 'GOAL API');
+  // And the dictionary learned them: next time no bridge is needed.
+  assert.equal(db.prepare("SELECT theirs FROM betby_names WHERE ours = 'wolves'").get().theirs, 'Wolverhampton Wanderers');
+});
