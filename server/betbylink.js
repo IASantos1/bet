@@ -239,6 +239,7 @@ export function createBetbyLink(db, { betby, goalApi = null, log = () => {}, now
   /** Admin: the links, and the games in play left without a pair with their best candidates. */
   function report() {
     const t = now();
+    const taken = new Set(db.prepare('SELECT betby_id FROM betby_links').all().map((r) => String(r.betby_id)));
     const rank = (sp) => { const i = SPORT_ORDER.indexOf(sp); return i < 0 ? 99 : i; };
     const live = db.prepare("SELECT id, sport, competition, home, away, start_time, status, home_score, away_score, clock FROM events WHERE source = 'winhouse' AND status = 'live' ORDER BY sport, start_time LIMIT 400").all()
       .sort((a, b) => rank(a.sport) - rank(b.sport));
@@ -250,7 +251,10 @@ export function createBetbyLink(db, { betby, goalApi = null, log = () => {}, now
       s.live += 1;
       if (link) { s.linked += 1; continue; }
       if (unlinked.length >= 40) continue;
-      const cands = candidates(e, t, { all: true }).filter((c) => c.gap <= WIDE_MS)
+      // Only candidates with something going for them (a name alike, or the same score with goals in it),
+      // and never a BETBY game already paired with another of ours.
+      const cands = candidates(e, t, { all: true }).filter((c) => c.gap <= WIDE_MS && !taken.has(String(c.id))
+        && (Math.max(c.sh, c.sa) >= 0.3 || (c.sameScore && Number(c.ev.score?.home_score) + Number(c.ev.score?.away_score) >= 2)))
         .sort((a, b) => Number(b.sameScore) - Number(a.sameScore) || (b.sh + b.sa) - (a.sh + a.sa) || a.gap - b.gap).slice(0, 3)
         .map((c) => ({ betbyId: c.id, home: c.names[0], away: c.names[1], league: leagueText(c.ev).trim(), start: new Date(Number(c.ev.desc.scheduled) * 1000).toISOString(),
           score: `${c.ev.score?.home_score ?? '-'}-${c.ev.score?.away_score ?? '-'}`, names: Math.round(((c.sh + c.sa) / 2) * 100), sameScore: c.sameScore }));
