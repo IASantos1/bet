@@ -17,7 +17,7 @@ const STAGE_END = new RegExp(`${STAGE}$`);
  * country, first-division names, second-division names]. Names are keys (see `key`).
  */
 const D = [
-  ['Germany', ['germany'], ['bundesliga'], ['2bundesliga', 'bundesliga2', 'secondbundesliga']],
+  ['Germany', ['germany'], ['bundesliga'], ['2bundesliga', 'bundesliga2', 'secondbundesliga', '2ndbundesliga']],
   ['Angola', ['angola'], ['girabola', 'primeiradivisao', 'premierleague'], ['segundadivisao', 'segundadivisaoangola']],
   ['Saudi Arabia', ['saudiarabia', 'saudi', 'ksa'], ['proleague', 'premierleague', 'roshnsaudileague', 'saudiproleague', 'professionalleague', 'saudiprofessionalleague', 'roshnleague', 'spl', 'league'], ['firstdivision', 'division1', '1stdivision', 'firstdivisionleague', 'yelloleague']],
   ['Argentina', ['argentina'], ['primeradivision', 'ligaprofesional', 'ligaprofesionaldefutbol'], ['primerabnacional', 'primeranacional']],
@@ -27,7 +27,7 @@ const D = [
   ['Belgium', ['belgium'], ['jupilerleague', 'proleague', 'firstdivisiona', 'jupilerproleague'], ['challengerproleague', 'firstdivisionb', '1bproleague', 'proleague2']],
   ['Belarus', ['belarus'], ['premierleague', 'vysshayaliga', 'highestleague'], ['firstleague', '1stleague', 'pershayaliga', 'division1']],
   ['Bosnia and Herzegovina', ['bosniaandherzegovina', 'bosniaherzegovina', 'bosnia'], ['premierleague', 'premijerliga'], ['firstleaguefbih', 'firstleaguers', 'firstleague', '1stleague', 'prvaligafbih', 'prvaligars']],
-  ['Brazil', ['brazil'], ['campeonatobrasileiroseriea', 'seriea', 'brasileiraoseriea'], ['campeonatobrasileiroserieb', 'serieb', 'brasileiraoserieb']],
+  ['Brazil', ['brazil'], ['campeonatobrasileiroseriea', 'seriea', 'brasileiraoseriea', 'brasileiroseriea'], ['campeonatobrasileiroserieb', 'serieb', 'brasileiraoserieb', 'brasileiroserieb']],
   ['Bulgaria', ['bulgaria'], ['parvaliga', 'firstleague', '1stleague', 'efbetliga', 'firstprofessionalleague'], ['vtoraliga', 'secondleague', '2ndleague', 'secondprofessionalleague']],
   ['Canada', ['canada'], ['premierleague', 'canadianpremierleague'], []],
   ['Kazakhstan', ['kazakhstan'], ['premierleague'], ['firstdivision', '1stdivision', 'firstleague', 'division1']],

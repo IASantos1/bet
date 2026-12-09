@@ -919,7 +919,7 @@ export function createApp(db, {
     const all = db.prepare(`SELECT e.* FROM events e WHERE (${where}) AND ${shownSql('e.')} ORDER BY ${order} LIMIT ${limit}`).all(...params);
     const bl = blockedLeagues();
     const hf = hideForeign();
-    const kept = all.filter((e) => (!bl.size || !bl.has(leagueKey(e.competition))) && !(hf && foreignName(e)));
+    const kept = all.filter((e) => (!bl.size || !bl.has(leagueKey(e.competition))) && !(hf && foreignName(e)) && !betbyFeed?.hides?.(e));
     // Collapse the same fixture showing twice — a stale duplicate row (e.g. still "Intervalo") alongside the
     // current one (e.g. "89'"), or a pre-match row beside its live twin. Two rows are the same fixture when
     // the sport, league and both team names match AND the kick-offs are within the twin window (3 h); a game
@@ -1320,14 +1320,14 @@ export function createApp(db, {
 
   // Countries and leagues of the sidebar, with how many games each has open (in play or within a month).
   const openFixtures = (sport) => {
-    const rows = db.prepare(`SELECT e.id, e.competition FROM events e WHERE e.sport = ?
+    const rows = db.prepare(`SELECT e.id, e.sport, e.competition, e.home, e.away, e.source FROM events e WHERE e.sport = ?
       AND (e.status = 'live' OR (e.status = 'scheduled' AND e.start_time > ? AND e.start_time < ?))
       AND (e.status = 'live' OR e.source = 'manual' OR EXISTS (SELECT 1 FROM selections s WHERE s.event_id = e.id AND s.active = 1))
       AND ${NOT_GONE} AND ${shownSql('e.')}`)
       .all(sport, nowIso(), new Date(Date.now() + horizonMs(31)).toISOString(), goneBefore(), unseenBefore());
     const bl = blockedLeagues();
     const hf = hideForeign();
-    return rows.filter((e) => (!bl.size || !bl.has(leagueKey(e.competition))) && !(hf && foreignName(e)));
+    return rows.filter((e) => (!bl.size || !bl.has(leagueKey(e.competition))) && !(hf && foreignName(e)) && !betbyFeed?.hides?.(e));
   };
   // Team badges kept here (teamlogos.js: API-Football asks for its logos not to be fetched each time).
   app.get('/team-logo/:id', (req, res) => {

@@ -171,6 +171,7 @@ test('full markets: fetched per game, written as "Mais mercados", only the price
   const db = openDb(':memory:');
   setSetting(db, 'feed.primary', 'betby');
   const c = namedCollector();
+  for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
   const game = structuredClone(liverpool);
   c.stores.live.set(game.id, game);
   let asked = 0;
@@ -233,4 +234,22 @@ test('a widget sent as a ready page (Betgenius cricket) is embedded as it is, on
   ] });
   assert.equal(c.trackerFor('k1'), page);
   assert.equal(c.trackerFor('k2'), null);
+});
+
+test('the same league rules as WinHouse: big leagues and ATP / WTA / Challenger in, ITF and small leagues out', async () => {
+  const { leagueBlock } = await import('../server/betbyfeed.js');
+  const block = leagueBlock({});
+  const d = {
+    sports: dict.sports,
+    categories: { E: { name: 'England' }, I: { name: 'Indonesia' }, A: { name: 'ATP' }, W: { name: 'ITF Women' }, U: { name: 'USA' }, K: { name: 'Kenya' } },
+    tournaments: { PL: { name: 'Premier League' }, L3: { name: 'Liga 3' }, H: { name: 'Hamburg, Germany' }, M: { name: 'W15 Monastir' }, NBA: { name: 'NBA' }, KB: { name: 'Premier League' } },
+  };
+  const game = (sport, category, tournament) => ({ ...liverpool, desc: { ...liverpool.desc, sport, category, tournament, competitors: [{ name: 'Home FC' }, { name: 'Away FC' }] } });
+  const ok = (ev) => !!wanted(ev, d, NOW, block);
+  assert.equal(ok(game('1', 'E', 'PL')), true);
+  assert.equal(ok(game('1', 'I', 'L3')), false); // Indonesia's third tier
+  assert.equal(ok(game('5', 'A', 'H')), true);
+  assert.equal(ok(game('5', 'W', 'M')), false); // ITF
+  assert.equal(ok(game('2', 'U', 'NBA')), true);
+  assert.equal(ok(game('2', 'K', 'KB')), false); // a country basketball is not covered in
 });

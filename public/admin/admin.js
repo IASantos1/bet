@@ -2790,6 +2790,7 @@ document.addEventListener('click', async (e) => {
         <tr><td>Mercados completos</td><td>${b.full ?? 0} jogos com a lista completa${b.collector?.eventPath ? '' : ' · ⚠️ caminho por jogo ainda não encontrado'}</td></tr>
         <tr><td>Minicampos (side feed)</td><td>${b.trackers ? `${b.trackers.widgets} jogos com widgets · lido ${esc(b.trackers.sideAt || 'nunca')}${b.trackers.sideError ? ` · ❌ ${esc(b.trackers.sideError)}` : ''}` : '—'}</td></tr>
         ${Object.entries(b.trackers?.bySport || {}).map(([sport, t]) => `<tr><td>Minicampo · ${esc(sport)}</td><td>${t.withTracker} de ${t.live} ao vivo${t.noWidgets ? ` · ${t.noWidgets} sem widgets` : ''}${Object.keys(t.otherKinds).length ? ` · outros: ${esc(Object.entries(t.otherKinds).map(([k, n]) => `${k} (${n})`).join(', '))}` : ''}${t.example ? `<br><small>${esc(t.example)}</small>` : ''}</td></tr>`).join('')}
+        ${(b.leaguesOut || []).length ? `<tr><td>Ligas deixadas de fora (regras da WinHouse)</td><td>${b.leaguesOut.map((x) => `${esc(x.sport)} · ${esc(x.league)} — ${esc(x.reason)} (${x.n})`).join('<br>')}</td></tr>` : ''}
         </tbody></table></div>`;
       if (action === 'fp-set') toast('Fonte principal', r.primary === 'betby' ? 'O site mostra agora os jogos da BETBY.' : 'O site mostra agora os jogos da WinHouse.');
     } catch (err) { toast('Erro', err.message, 'error'); }

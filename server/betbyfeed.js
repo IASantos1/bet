@@ -21,7 +21,8 @@
 // games stay in the database (their bets settle as before) but leave the lists (app.js loadEvents).
 import { nowIso, tx, getSetting } from './db.js';
 import { SPORT_ID } from './betby-match.js';
-import { blockReason } from './winhouse.js';
+import { blockReason, allowedLeagues, leagueTerms, LEAGUE_TREES } from './winhouse.js';
+import { config } from './config.js';
 
 export const SOURCE = 'betby';
 const SPORT_BY_ID = Object.fromEntries(Object.entries(SPORT_ID).map(([slug, id]) => [id, slug]));
@@ -170,8 +171,24 @@ export function competitionOf(dict, desc) {
   return `${c}. ${t}`;
 }
 
+/**
+ * Which competitions come in: the same rules as WinHouse's (and the same settings, WINHOUSE_*_LEAGUES):
+ * football the listed leagues plus the 1st / 2nd divisions and cups of the covered countries; tennis
+ * ATP, WTA and Challenger (ITF / UTR out); basketball, ice hockey, volleyball, handball and futsal the
+ * leagues of the covered countries; women's, youth and minor competitions out.
+ */
+export function leagueBlock(lists = config.winhouse) {
+  const bySport = { futebol: lists.footballLeagues, basquetebol: lists.basketballLeagues, tenis: lists.tennisLeagues, hoquei: lists.hockeyLeagues,
+    voleibol: lists.volleyballLeagues, andebol: lists.handballLeagues, futsal: lists.futsalLeagues };
+  const leagues = Object.fromEntries(Object.entries(bySport).map(([sp, list]) => [sp, allowedLeagues(list ?? '', LEAGUE_TREES[sp], sp)]));
+  return { women: lists.blockWomen !== false, youth: lists.blockYouth !== false, minor: lists.blockMinor !== false, extra: leagueTerms(lists.blockLeagues), leagues };
+}
+
+/** Why one of our BETBY games is left out by the league rules ('liga fora da lista', 'feminino'…), or null. */
+export const leagueReason = (e, block) => blockReason({ sport: e.sport, league: e.competition, name: `${e.home} - ${e.away}`, home_team: e.home, away_team: e.away }, block);
+
 /** Is this feed event a real match we show (not an outright, a simulated game or a sport we do not have)? */
-export function wanted(ev, dict, now = Date.now()) {
+export function wanted(ev, dict, now = Date.now(), block = undefined, onSkip = null) {
   const d = ev?.desc;
   if (!d || d.type !== 'match' || d.virtual) return null;
   const sport = SPORT_BY_ID[String(d.sport)];
@@ -183,12 +200,23 @@ export function wanted(ev, dict, now = Date.now()) {
   const start = Number(d.scheduled) * 1000;
   if (!Number.isFinite(start)) return null;
   if (Number(ev.state?.status ?? 0) === 0 && start - now > PREMATCH_DAYS * 86_400_000) return null;
-  if (blockReason({ sport, league: competition, name: `${h.name} - ${a.name}`, home_team: h.name, away_team: a.name })) return null;
+  const why = blockReason({ sport, league: competition, name: `${h.name} - ${a.name}`, home_team: h.name, away_team: a.name }, block);
+  if (why) { onSkip?.(sport, competition, why); return null; }
   return { sport, competition: competition.slice(0, 80), home: String(h.name).slice(0, 80), away: String(a.name).slice(0, 80), start: new Date(start).toISOString() };
 }
 
-export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.now() } = {}) {
+export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.now(), block = leagueBlock() } = {}) {
   const on = Boolean(betby?.on);
+  // The competitions left out (admin → Fonte principal → Ver estado): sport|league|reason → games.
+  const skippedLeagues = new Map();
+  const noteSkip = (sport, league, reason) => {
+    const k = `${sport}|${league}|${reason}`;
+    skippedLeagues.set(k, (skippedLeagues.get(k) || 0) + 1);
+    if (skippedLeagues.size > 2000) skippedLeagues.delete(skippedLeagues.keys().next().value);
+  };
+  // Counted per game (when first seen), not per round.
+  const closedOut = new Set(); // our ids whose prices were closed because the game left the board
+  const isWanted = (ev, dict, t, note = false) => wanted(ev, dict, t, block, note ? noteSkip : null);
   const synced = new Map(); // BETBY id → the collector's updatedAt last written
   const endedSince = new Map(); // BETBY id → when it was first seen ended (status 3)
   const state = { lastSyncAt: null, events: 0, selections: 0, finished: 0, skipped: 0, error: null };
@@ -303,8 +331,15 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
             // Unchanged and not in play: nothing to write (a live game is written every time: its clock runs).
             const mark = `${ev.updatedAt}|${full.get(ev.id)?.at || 0}`;
             if (synced.get(ev.id) === mark && !endedSince.has(ev.id) && Number(ev.state?.status) !== 1) continue;
-            const info = wanted(ev, dict, t);
-            if (!info) { skipped += 1; continue; }
+            const info = isWanted(ev, dict, t, !synced.has(ev.id));
+            if (!info) {
+              skipped += 1;
+              synced.set(ev.id, mark);
+              // Imported before the league rules: its prices close (and the lists leave it out).
+              const row = findEvent.get(SOURCE, ev.id);
+              if (row && !closedOut.has(row.id) && row.status !== 'finished') { db.prepare('UPDATE selections SET active = 0 WHERE event_id = ?').run(row.id); closedOut.add(row.id); written.delete(row.id); }
+              continue;
+            }
             const r = writeOne(ev, info, t);
             synced.set(ev.id, mark);
             if (r === 'finished') finished += 1;
@@ -354,10 +389,10 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         if (t - at > 3 * 60_000) { viewed.delete(id); continue; }
         if (age(id) > 20_000) pick.push(id);
       }
-      const live = [...betby.stores.live.values()].filter((ev) => Number(ev.state?.status) === 1 && age(ev.id) > 60_000 && wanted(ev, dict, t))
+      const live = [...betby.stores.live.values()].filter((ev) => Number(ev.state?.status) === 1 && age(ev.id) > 60_000 && isWanted(ev, dict, t))
         .sort((a, b) => age(b.id) - age(a.id)).map((ev) => ev.id);
       const pre = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t < 2 * 86_400_000
-        && age(ev.id) > 10 * 60_000 && wanted(ev, dict, t))
+        && age(ev.id) > 10 * 60_000 && isWanted(ev, dict, t))
         .sort((a, b) => Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
       const ids = [...new Set([...pick, ...live, ...pre])].slice(0, max);
       for (const id of ids) await fetchFull(id);
@@ -380,9 +415,12 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
 
   const status = () => ({
     on, primary: primarySource(db), ...state, full: full.size, collector: betby?.status?.() || null, trackers: betby?.trackerReport?.() || null,
+    leaguesOut: [...skippedLeagues].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, n]) => { const [sport, league, reason] = k.split('|'); return { sport, league, reason, n }; }),
     games: db.prepare("SELECT status, COUNT(*) AS n FROM events WHERE source = 'betby' GROUP BY status").all(),
   });
   /** The live mini-field (tracker page) of one of our BETBY games, or null. */
   const trackerOf = (externalId) => (on ? betby.trackerFor?.(externalId) || null : null);
-  return { on, sync, enrich, touch, trackerOf, status };
+  /** True when one of our BETBY games is left out by the league rules (an old row still in the base). */
+  const hides = (e) => e?.source === SOURCE && !!leagueReason(e, block);
+  return { on, sync, enrich, touch, trackerOf, hides, status };
 }
