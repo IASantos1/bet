@@ -1,0 +1,140 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb, nowIso, setSetting } from '../server/db.js';
+import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource } from '../server/betbyfeed.js';
+import { settleEvent } from '../server/betting.js';
+
+// The dictionary and games as BETBY sent them (admin → "Amostra de jogos BETBY").
+const NOW = 1796833530000;
+const dict = {
+  sports: { 1: { name: 'Soccer' }, 2: { name: 'Basketball' }, 5: { name: 'Tennis' } },
+  categories: { C1: { name: 'England' }, C2: { name: 'International Clubs' }, C3: { name: 'ITF Women' } },
+  tournaments: { T1: { name: 'Premier League' }, T2: { name: 'UEFA Champions League' }, T3: { name: 'ESB Serie A (2x4 min)' }, T4: { name: 'Hamburg' } },
+};
+const liverpool = {
+  id: '2742119149818920985',
+  desc: { scheduled: 1796828400, type: 'match', sport: '1', category: 'C2', tournament: 'T2', competitors: [{ id: '66774', name: 'Liverpool LFC' }, { id: '3002', name: 'FC Porto' }] },
+  state: { status: 1, match_status: 7, clock: { match_time: '63:53', stopped: false, timestamp: 1796833524923 } },
+  score: { home_score: '2', away_score: '1', statistics: { yellow_cards: { home: 2, away: 1 }, red_cards: { home: 0, away: 0 }, corners: { home: 1, away: 5 } },
+    period_scores: [{ match_status_code: 6, number: 1, home_score: 1, away_score: 1 }, { match_status_code: 7, number: 2, home_score: 1, away_score: 0 }] },
+  markets: {
+    1: { '': { 1: { k: '1.30' }, 2: { k: '5.2' }, 3: { k: '9.0' } } },
+    10: { '': { 9: { k: '1.05' }, 10: { k: '1.12' }, 11: { k: '3.1' } } },
+    16: { 'hcp=-2.5': { 1714: { k: '9.5' }, 1715: { k: '1.02' } }, 'hcp=0.75': { 1714: { k: '1.2' }, 1715: { k: '3.9' } }, 'hcp=1': { 1714: { k: '1.01' }, 1715: { k: '12' } } },
+    18: { 'total=4.5': { 12: { k: '2.5' }, 13: { k: '1.47' } }, 'total=2.75': { 12: { k: '1.1' }, 13: { k: '6' } } },
+    29: { '': { 74: { k: '1.8' }, 76: { k: '1.9', b: 1 } } },
+  },
+  updatedAt: 1,
+};
+
+test('BETBY markets → ours: 1X2, double chance, totals and handicaps on whole / half lines, both score', () => {
+  const m = (id, v, o) => mapMarket(id, v, o).map((x) => `${x.market}:${x.code}`);
+  assert.deepEqual(m('1', '', liverpool.markets[1]['']), ['1x2:1', '1x2:X', '1x2:2']);
+  assert.deepEqual(m('10', '', liverpool.markets[10]['']), ['dc:1X', 'dc:12', 'dc:X2']);
+  assert.deepEqual(m('18', 'total=4.5', liverpool.markets[18]['total=4.5']), ['ou:O4.5', 'ou:U4.5']);
+  assert.deepEqual(m('18', 'total=2.75', {}), []); // a quarter line: left out
+  assert.deepEqual(m('16', 'hcp=-2.5', liverpool.markets[16]['hcp=-2.5']), ['hcp:1-2.5', 'hcp:2+2.5']);
+  assert.deepEqual(m('16', 'hcp=1', liverpool.markets[16]['hcp=1']), ['hcp:1+1', 'hcp:2-1']);
+  assert.deepEqual(m('16', 'hcp=0.75', liverpool.markets[16]['hcp=0.75']), []);
+  assert.deepEqual(m('29', '', liverpool.markets[29]['']), ['btts:Y', 'btts:N']);
+  assert.deepEqual(m('186', '', { 4: { k: '1.5' }, 5: { k: '2.5' } }), ['ml:1', 'ml:2']);
+  assert.deepEqual(m('202', 'setnr=2', { 4: { k: '1.5' }, 5: { k: '2.5' } }), ['pw:2:1', 'pw:2:2']);
+  assert.deepEqual(m('314', 'total=2.5', { 12: { k: '2' }, 13: { k: '1.7' } }), ['ou:O2.5', 'ou:U2.5']);
+});
+
+test('status, clock and scores from the state', () => {
+  assert.equal(statusOf({ status: 0 }), 'scheduled');
+  assert.equal(statusOf({ status: 1 }), 'live');
+  assert.equal(statusOf({ status: 3 }), 'ended');
+  assert.equal(statusOf({ status: 5 }), 'cancelled');
+  assert.equal(clockOf('futebol', liverpool.state, NOW), "63'");
+  assert.equal(clockOf('futebol', { match_status: 6, clock: { match_time: '47:10', stopped: true } }), "45+2'");
+  assert.equal(clockOf('futebol', { match_status: 31 }), 'Intervalo');
+  assert.equal(clockOf('futebol', { match_status: 50 }), 'Pénaltis');
+  assert.equal(clockOf('futebol', { match_status: 42, clock: { match_time: '113:00', stopped: true } }), "Prol. 113'");
+  const sc = scoresOf('futebol', liverpool.score, liverpool.state);
+  assert.deepEqual([sc.home, sc.away, sc.reg], [2, 1, null]);
+  assert.deepEqual(sc.periods, [[1, 1], [1, 0]]);
+  assert.deepEqual(sc.stats, { corners: [1, 5], yellow: [2, 1], final: false });
+  // After extra time and penalties: the regulation score is the two halves.
+  const aet = scoresOf('futebol', { home_score: '2', away_score: '2', period_scores: [
+    { match_status_code: 6, number: 1, home_score: 1, away_score: 0 }, { match_status_code: 7, number: 2, home_score: 0, away_score: 1 },
+    { match_status_code: 41, number: 3, home_score: 1, away_score: 0 }, { match_status_code: 42, number: 4, home_score: 0, away_score: 1 },
+    { match_status_code: 50, number: 5, home_score: 4, away_score: 3 }] }, { status: 3, match_status: 120 });
+  assert.deepEqual(aet.reg, [1, 1]);
+  assert.deepEqual(aet.periods, [[1, 0], [0, 1]]);
+});
+
+test('which games come in: real matches only, named "Country. League"', () => {
+  assert.equal(competitionOf(dict, { category: 'C1', tournament: 'T1' }), 'England. Premier League');
+  assert.equal(competitionOf(dict, { category: 'C2', tournament: 'T2' }), 'UEFA Champions League');
+  assert.deepEqual(wanted(liverpool, dict, NOW), { sport: 'futebol', competition: 'UEFA Champions League', home: 'Liverpool LFC', away: 'FC Porto', start: new Date(1796828400000).toISOString() });
+  assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, virtual: true } }, dict, NOW), null);
+  assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, tournament: 'T3' } }, dict, NOW), null); // e-sports
+  assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, competitors: [{ name: "Indiana '98 (Jackson) (E)" }, { name: 'LA (E)' }] } }, dict, NOW), null);
+  assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, type: 'outright' } }, dict, NOW), null);
+  assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, sport: '999' } }, dict, NOW), null);
+  assert.equal(wanted({ ...liverpool, state: { status: 0 }, desc: { ...liverpool.desc, scheduled: NOW / 1000 + 9 * 86400 } }, dict, NOW), null); // too far ahead
+});
+
+function fakeBetby(events) {
+  return { on: true, dict, stores: { live: new Map(events.filter((e) => e.state.status !== 0).map((e) => [e.id, e])), prematch: new Map(events.filter((e) => e.state.status === 0).map((e) => [e.id, e])) } };
+}
+
+test('the importer writes the games and their prices, closes blocked prices, settles a finished game', () => {
+  const db = openDb(':memory:');
+  let t = NOW;
+  const betby = fakeBetby([structuredClone(liverpool)]);
+  const feed = createBetbyFeed(db, { betby, now: () => t });
+  feed.sync();
+  const ev = db.prepare("SELECT * FROM events WHERE source = 'betby'").get();
+  assert.equal(ev.home, 'Liverpool LFC');
+  assert.equal(ev.status, 'live');
+  assert.equal(ev.clock, "63'");
+  assert.equal(ev.home_score, 2);
+  assert.ok(ev.live_odds_at);
+  const sels = Object.fromEntries(db.prepare('SELECT market, code, odds_x100, active FROM selections WHERE event_id = ?').all(ev.id).map((s) => [`${s.market}:${s.code}`, [s.odds_x100, s.active]]));
+  assert.deepEqual(sels['1x2:1'], [130, 1]);
+  assert.deepEqual(sels['ou:O4.5'], [250, 1]);
+  assert.deepEqual(sels['btts:N'], [190, 0]); // blocked
+  assert.equal(sels['ou:O2.75'], undefined);
+  // A bet on Liverpool, then the game ends 2-1 and BETBY confirms: finished and settled.
+  const uid = Number(db.prepare("INSERT INTO users (email, name, birthdate, password_hash, balance_cents, created_at) VALUES ('b@x.pt','B','1990-01-01','x',0,?)").run(nowIso()).lastInsertRowid);
+  const sel = db.prepare("SELECT id FROM selections WHERE event_id = ? AND market = '1x2' AND code = '1'").get(ev.id).id;
+  const bet = Number(db.prepare("INSERT INTO bets (user_id, type, stake_cents, total_odds, potential_cents, created_at, real_stake_cents) VALUES (?, 'single', 1000, 1.3, 1300, ?, 1000)").run(uid, nowIso()).lastInsertRowid);
+  db.prepare("INSERT INTO bet_legs (bet_id, event_id, selection_id, market, code, odds_x100) VALUES (?, ?, ?, '1x2', '1', 130)").run(bet, ev.id, sel);
+  const g = betby.stores.live.get(liverpool.id);
+  g.state = { status: 3, match_status: 100 }; g.updatedAt = 2;
+  t += 60_000; feed.sync();
+  assert.equal(db.prepare('SELECT status FROM events WHERE id = ?').get(ev.id).status, 'live'); // ended: waits for BETBY's confirmation
+  g.state = { status: 4, match_status: 100 }; g.updatedAt = 3;
+  t += 60_000; feed.sync();
+  const done = db.prepare('SELECT status, home_score, away_score, clock FROM events WHERE id = ?').get(ev.id);
+  assert.deepEqual([done.status, done.home_score, done.away_score, done.clock], ['finished', 2, 1, 'Final']);
+  settleEvent(db, ev.id);
+  assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(bet).status, 'won');
+  assert.equal(db.prepare('SELECT balance_cents FROM users WHERE id = ?').get(uid).balance_cents, 1300);
+});
+
+test('the main source: BETBY games are listed only when BETBY is the main source (and WinHouse then hidden)', async () => {
+  const { createApp } = await import('../server/app.js');
+  const db = openDb(':memory:');
+  const feed = createBetbyFeed(db, { betby: fakeBetby([structuredClone(liverpool)]), now: () => NOW });
+  feed.sync();
+  const ts = nowIso();
+  const wh = Number(db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, source, external_id, created_at, updated_at)
+    VALUES ('futebol', 'Liga', 'Benfica', 'Braga', ?, 'scheduled', 'winhouse', 'w1', ?, ?)`).run(new Date(Date.now() + 3600_000).toISOString(), ts, ts).lastInsertRowid);
+  db.prepare("INSERT INTO selections (event_id, market, code, odds_x100) VALUES (?, '1x2', '1', 200)").run(wh);
+  const server = createApp(db, { betbyFeed: feed }).listen(0);
+  await new Promise((r) => server.once('listening', r));
+  const get = async () => (await (await fetch(`http://127.0.0.1:${server.address().port}/api/events`)).json()).events.map((e) => e.home);
+  try {
+    assert.equal(primarySource(db), 'winhouse');
+    let names = await get();
+    assert.ok(names.includes('Benfica') && !names.includes('Liverpool LFC'));
+    setSetting(db, 'feed.primary', 'betby');
+    await new Promise((r) => setTimeout(r, 50));
+    names = await get();
+    assert.ok(names.includes('Liverpool LFC') && !names.includes('Benfica'), JSON.stringify(names));
+  } finally { server.close(); }
+});

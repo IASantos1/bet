@@ -1852,6 +1852,12 @@ function adminFeed(f) {
     <p class="muted">H2H, classificação e últimos 5 jogos no separador Estatísticas dos jogos de futebol das ligas grandes e médias (só estatísticas, sem odds). Chave <strong>GOAL_API_KEY</strong> nas Variables do Railway; no máximo <strong>GOAL_API_DAILY</strong> pedidos por dia (900 por omissão; o plano grátis dá 1000). Os jogos ligam-se pelo nome das equipas e pela hora.</p>
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="ga-check">Verificar GOAL API</button>
       <button class="ghost-btn btn-sm" data-action="ga-refresh">Pedir de novo a lista de jogos</button></div><div id="gaCheck"></div></div>
+  <div class="panel"><h3>Fonte principal dos jogos</h3>
+    <p class="muted">Que fonte o site mostra: <b>WinHouse</b> (atual) ou <b>BETBY</b> (jogos, nomes, ligas, estado ao vivo e mercados principais da BETBY: 1X2, dupla hipótese, empate anula, golos, ambas marcam, vencedor, handicap e sets). Os jogos da outra fonte ficam fora das listas; os bilhetes que já existem continuam a ser liquidados. Um jogo BETBY termina quando a BETBY o confirma (ou 10 min depois de dizer que acabou) e as apostas liquidam sozinhas. <b>Teste com o site em manutenção</b>: o feed é o de demonstração.</p>
+    <div class="form-actions"><button class="ghost-btn btn-sm" data-action="fp-load">Ver estado</button>
+      <button class="ghost-btn btn-sm" data-action="fp-set" data-primary="winhouse">Usar WinHouse</button>
+      <button class="primary-btn btn-sm" data-action="fp-set" data-primary="betby">Usar BETBY</button>
+      <button class="ghost-btn btn-sm" data-action="fp-sync">Importar BETBY agora</button></div><div id="fpOut"></div></div>
   <div class="panel"><h3>Coletor de mercados BETBY</h3>
     <p class="muted">Lê os mercados de jogador da BETBY no servidor (que a WinHouse não tem) para os oferecermos e liquidarmos nós, com a GOAL API a dizer quem marcou. Opt-in: <strong>BETBY_COLLECT=1</strong> + <strong>BETBY_BRAND_ID</strong> nas Variables. Só funciona se a BETBY tiver autorizado o IP do servidor (senão: HTTP 503 <code>bb-rsn: bc</code>). A verificação mostra se o servidor alcança a BETBY e a forma crua dos mercados e do catálogo de nomes.</p>
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="bb-check">Verificar coletor BETBY</button></div><div id="bbCheck"></div></div>
@@ -2762,6 +2768,26 @@ document.addEventListener('click', async (e) => {
     try {
       const { steps } = await api('/api/admin/betby/check', { method: 'POST', body: {} });
       $('#bbCheck').innerHTML = `<div class="table-wrap"><table><tbody>${steps.map((x) => `<tr><td>${x.ok ? '✅' : '❌'} ${esc(x.name)}</td><td>${esc(x.detail || '')}</td></tr>`).join('')}</tbody></table></div>`;
+    } catch (err) { toast('Erro', err.message, 'error'); }
+    actionEl.disabled = false;
+    return;
+  }
+  if (action === 'fp-load' || action === 'fp-set' || action === 'fp-sync') {
+    if (action === 'fp-set' && actionEl.dataset.primary === 'betby' && !confirm('Mostrar os jogos da BETBY no site em vez dos da WinHouse? (Recomendado com o site em manutenção.)')) return;
+    actionEl.disabled = true;
+    try {
+      const r = action === 'fp-set' ? await api('/api/admin/feed/primary', { method: 'PUT', body: { primary: actionEl.dataset.primary } })
+        : action === 'fp-sync' ? { primary: null, betby: await api('/api/admin/feed/betby-sync', { method: 'POST', body: {} }) }
+          : await api('/api/admin/feed/primary');
+      const b = r.betby || {};
+      const games = (b.games || []).map((g) => `${g.status}: ${g.n}`).join(' · ') || 'nenhum';
+      $('#fpOut').innerHTML = `<div class="table-wrap"><table><tbody>
+        ${r.primary ? `<tr><td>Fonte principal</td><td><b>${r.primary === 'betby' ? 'BETBY' : 'WinHouse'}</b></td></tr>` : ''}
+        <tr><td>Importador BETBY</td><td>${b.on ? '✅ ligado' : '❌ desligado (BETBY_COLLECT=1 + BETBY_BRAND_ID)'}</td></tr>
+        <tr><td>Última importação</td><td>${esc(b.lastSyncAt || 'nunca')}${b.error ? ` · ❌ ${esc(b.error)}` : ''}</td></tr>
+        <tr><td>Nesta volta</td><td>${b.events ?? 0} jogos escritos · ${b.selections ?? 0} preços · ${b.finished ?? 0} terminados · ${b.skipped ?? 0} ignorados (virtuais, e-sports, desportos que não temos, >7 dias)</td></tr>
+        <tr><td>Jogos BETBY na base</td><td>${esc(games)}</td></tr></tbody></table></div>`;
+      if (action === 'fp-set') toast('Fonte principal', r.primary === 'betby' ? 'O site mostra agora os jogos da BETBY.' : 'O site mostra agora os jogos da WinHouse.');
     } catch (err) { toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
     return;

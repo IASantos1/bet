@@ -68,6 +68,7 @@ import {
 import { previewRevshare, simulateRevshare, closeRevsharePeriod, approveRevsharePeriod, payRevsharePeriod, revshareHistory, saveRevshareCost, reconcileRevshare } from './affiliate-revshare.js';
 import { gradePlayerMarket } from './playermarkets.js';
 import { VIP_TIERS, VIP_LEVELS, vipState, claimVip } from './vip.js';
+import { primarySource } from './betbyfeed.js';
 import { raceView, racesConfig, saveRacesConfig, RACES } from './races.js';
 import { decodeJwt, maskTokens } from './jwtpeek.js';
 
@@ -303,7 +304,7 @@ const parseJson = (v) => { try { return v ? JSON.parse(v) : null; } catch { retu
 // ---------- app ----------
 
 export function createApp(db, {
-  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
+  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, betbyFeed = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -905,8 +906,10 @@ export function createApp(db, {
   const hideForeign = () => getSetting(db, 'events.hideForeign', true) !== false;
   const foreignName = (e) => FOREIGN_NAME_RE.test(e.home || '') || FOREIGN_NAME_RE.test(e.away || '');
 
+  // The games of the source that is not the site's main one (WinHouse or BETBY) stay out of the lists.
+  const hiddenSource = () => (primarySource(db) === 'betby' ? 'winhouse' : 'betby');
   function loadEvents(where, params = [], order = 'e.start_time ASC', limit = 300, { allMarkets = false } = {}) {
-    const all = db.prepare(`SELECT e.* FROM events e WHERE ${where} ORDER BY ${order} LIMIT ${limit}`).all(...params);
+    const all = db.prepare(`SELECT e.* FROM events e WHERE (${where}) AND e.source <> ? ORDER BY ${order} LIMIT ${limit}`).all(...params, hiddenSource());
     const bl = blockedLeagues();
     const hf = hideForeign();
     const kept = all.filter((e) => (!bl.size || !bl.has(leagueKey(e.competition))) && !(hf && foreignName(e)));
@@ -1123,6 +1126,7 @@ export function createApp(db, {
     prefetch: winhouseFeed?.readPageNow ? (ids) => { for (const id of ids) winhouseFeed.readPageNow(id).catch(() => {}); } : null,
     // The "Jogadores em destaque" scorers (below): two builder cards carry one of them.
     scorers: () => scorersCache.list,
+    hiddenSource: () => hiddenSource(),
   });
   app.get('/api/featured', (_req, res) => res.json(featured.get()));
 
@@ -1170,8 +1174,8 @@ export function createApp(db, {
       // One card per club, tier 1 first (the giants), then tier 2, then the Brazilian sides. Live games
       // stay up; otherwise the games of this day and week. Bounded.
       const rows = db.prepare(`SELECT id, sport, competition, home, away, start_time, status FROM events
-        WHERE sport = 'futebol' AND (status = 'live' OR (status = 'scheduled' AND start_time > ? AND start_time < ?))
-        ORDER BY status = 'live' DESC, start_time LIMIT 400`).all(nowIso(), new Date(Date.now() + 7 * 86_400_000).toISOString());
+        WHERE sport = 'futebol' AND source <> ? AND (status = 'live' OR (status = 'scheduled' AND start_time > ? AND start_time < ?))
+        ORDER BY status = 'live' DESC, start_time LIMIT 400`).all(hiddenSource(), nowIso(), new Date(Date.now() + 7 * 86_400_000).toISOString());
       const evs = rows.map((e) => {
         const homeClub = matchClub(e.home); const awayClub = matchClub(e.away);
         const club = (homeClub && awayClub) ? (homeClub.tier <= awayClub.tier ? homeClub : awayClub) : (homeClub || awayClub);
@@ -3683,6 +3687,16 @@ export function createApp(db, {
       res.json(await betbyCollector.sideItems());
     } catch (err) { next(err); }
   });
+  // The site's main source of games (WinHouse or BETBY) and the BETBY importer's state.
+  admin.get('/feed/primary', (_req, res) => res.json({ primary: primarySource(db), betby: betbyFeed?.status() || null }));
+  admin.put('/feed/primary', (req, res) => {
+    const primary = req.body?.primary === 'betby' ? 'betby' : 'winhouse';
+    if (primary === 'betby' && !betbyFeed?.on) throw new HttpError(409, 'O coletor BETBY está desligado (BETBY_COLLECT=1 e BETBY_BRAND_ID).');
+    setSetting(db, 'feed.primary', primary);
+    if (primary === 'betby') betbyFeed.sync();
+    res.json({ primary, betby: betbyFeed?.status() || null });
+  });
+  admin.post('/feed/betby-sync', (_req, res) => res.json(betbyFeed ? (betbyFeed.sync(), betbyFeed.status()) : { error: 'Importador BETBY não iniciado.' }));
   // A few real games exactly as the feed sends them (for building the BETBY importer).
   admin.post('/betby/sample', async (_req, res, next) => {
     try {
