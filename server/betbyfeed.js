@@ -526,7 +526,10 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       betby.fetchEventMarkets?.(feed, id).catch(() => null),
       betby.fetchEventDescriptions?.(id).catch(() => null),
     ]);
-    full.set(id, { at: now(), markets: markets && typeof markets === 'object' ? markets : null });
+    const prev = full.get(id);
+    // A failed request keeps what was there (it expires on its own); `tried` paces the next attempt.
+    if (markets && typeof markets === 'object') full.set(id, { at: now(), tried: now(), markets });
+    else full.set(id, { at: prev?.markets ? prev.at : 0, tried: now(), markets: prev?.markets || null });
   }
 
   /**
@@ -534,14 +537,18 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
    * live ones (every minute, the oldest first), then the pre-match ones of the next two days (every
    * 10 minutes). Bounded, so BETBY is asked a handful of times per round.
    */
-  async function enrich({ max = 60, parallel = 6 } = {}) {
+  // The pace adapts to BETBY: a round that mostly fails halves the next rounds' size and waits longer
+  // (BETBY slowing or refusing us); rounds that answer bring the pace back up.
+  const pace = { max: 30, pauseUntil: 0, pauseMs: 0 };
+  async function enrich({ max = pace.max, parallel = 4 } = {}) {
     // Only while BETBY is the site's main source: otherwise its games are not shown.
     if (!on || enriching || !betby.fetchEventMarkets || primarySource(db) !== 'betby') return 0;
+    if (now() < pace.pauseUntil) return 0;
     enriching = true;
     try {
       const t = now();
       const dict = betby.dict || {};
-      const age = (id) => t - (full.get(id)?.at || 0);
+      const age = (id) => t - (full.get(id)?.tried || full.get(id)?.at || 0);
       const pick = [];
       for (const [id, at] of viewed) {
         if (t - at > 3 * 60_000) { viewed.delete(id); continue; }
@@ -553,10 +560,16 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         && age(ev.id) > 10 * 60_000 && isWanted(ev, dict, t))
         .sort((a, b) => Number(full.has(a.id)) - Number(full.has(b.id)) || Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
       const ids = [...new Set([...pick, ...live, ...pre])].slice(0, max);
-      const t0 = Date.now();
+      const t0 = Date.now(); const t0Now = now();
       for (let i = 0; i < ids.length; i += parallel) await Promise.all(ids.slice(i, i + parallel).map((id) => fetchFull(id).catch(() => {})));
-      const got = ids.filter((id) => full.get(id)?.markets).length;
-      state.enrich = { rounds: (state.enrich?.rounds || 0) + 1, at: nowIso(), asked: ids.length, got, ms: Date.now() - t0, waiting: pick.length + live.length + pre.length - ids.length };
+      const got = ids.filter((id) => full.get(id)?.markets && full.get(id).at >= t0Now).length;
+      if (ids.length >= 4 && got / ids.length < 0.2) {
+        pace.max = Math.max(5, Math.floor(pace.max / 2));
+        pace.pauseMs = Math.min(10 * 60_000, Math.max(60_000, pace.pauseMs * 2));
+        pace.pauseUntil = now() + pace.pauseMs;
+      } else if (got / Math.max(1, ids.length) >= 0.8) { pace.max = Math.min(40, pace.max + 5); pace.pauseMs = 0; }
+      state.enrich = { rounds: (state.enrich?.rounds || 0) + 1, at: nowIso(), asked: ids.length, got, ms: Date.now() - t0, waiting: pick.length + live.length + pre.length - ids.length,
+        pace: pace.max, pausedUntil: pace.pauseUntil > now() ? new Date(pace.pauseUntil).toISOString() : null };
       // Forget games no longer in the feeds.
       for (const id of full.keys()) if (!betby.stores.live.has(id) && !betby.stores.prematch.has(id)) full.delete(id);
       return ids.length;
@@ -573,7 +586,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     if (!on || !id || (!betby.stores.live.has(id) && !betby.stores.prematch.has(id))) return Promise.resolve();
     viewed.set(id, now());
     const have = !!full.get(id)?.markets;
-    if (now() - (full.get(id)?.at || 0) < 20_000) return Promise.resolve();
+    if (now() - (full.get(id)?.tried || full.get(id)?.at || 0) < 20_000) return Promise.resolve();
     if (!touching.has(id)) {
       const p = fetchFull(id).then(() => { sync(); }).finally(() => touching.delete(id));
       touching.set(id, p);
@@ -582,7 +595,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   }
 
   const status = () => ({
-    on, primary: primarySource(db), ...state, full: full.size, collector: betby?.status?.() || null, trackers: betby?.trackerReport?.() || null,
+    on, primary: primarySource(db), ...state, full: [...full.values()].filter((f) => f.markets).length, collector: betby?.status?.() || null, trackers: betby?.trackerReport?.() || null,
     leaguesOut: [...skippedLeagues].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, n]) => { const [sport, league, reason] = k.split('|'); return { sport, league, reason, n }; }),
     games: db.prepare("SELECT status, COUNT(*) AS n FROM events WHERE source = 'betby' GROUP BY status").all(),
   });
