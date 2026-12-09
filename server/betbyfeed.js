@@ -34,6 +34,10 @@ export const primarySource = (db) => (getSetting(db, 'feed.primary', 'winhouse')
 const FAKE = /\(E\)|\(\d+x\d+ ?min\)|\bE-?soccer\b|\bEbasket|\bcyber|\bvirtual\b|\bsimulated\b|\besports?\b/i;
 // The pre-match board: games starting within the next week.
 const PREMATCH_DAYS = 7;
+// Betradar match statuses of a match that is over: ended, after extra time, after penalties.
+const ENDED_MS = new Set([100, 110, 120]);
+// A game in play gone from both feeds: hidden at once (its score would freeze); finished when BETBY last
+// said it had ended, else left for the operator / the WinHouse confirmation.
 // An ended match (status 3) waits this long for BETBY's confirmation (4) before it settles anyway.
 const ENDED_GRACE_MS = 10 * 60_000;
 
@@ -240,13 +244,14 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   const isWanted = (ev, dict, t, note = false) => wanted(ev, dict, t, block, note ? noteSkip : null);
   const synced = new Map(); // BETBY id → the collector's updatedAt last written
   const endedSince = new Map(); // BETBY id → when it was first seen ended (status 3)
+  const lastStatus = new Map(); // BETBY id → our status the feed last gave ('live', 'ended'…)
   const state = { lastSyncAt: null, events: 0, selections: 0, finished: 0, skipped: 0, error: null, bySport: {} };
 
   const findEvent = db.prepare('SELECT id, status FROM events WHERE source = ? AND external_id = ?');
   const insertEvent = db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, home_score, away_score, clock, source, external_id, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const updateEvent = db.prepare(`UPDATE events SET sport = ?, competition = ?, home = ?, away = ?, start_time = ?, status = ?, home_score = ?, away_score = ?, clock = ?,
-      reg_home_score = ?, reg_away_score = ?, period_scores = ?, match_stats = COALESCE(?, match_stats), red_home = ?, red_away = ?, live_odds_at = ?, updated_at = ? WHERE id = ?`);
+      reg_home_score = ?, reg_away_score = ?, period_scores = ?, match_stats = COALESCE(?, match_stats), red_home = ?, red_away = ?, live_odds_at = ?, wh_missing_since = NULL, updated_at = ? WHERE id = ?`);
   const upsertSel = db.prepare(`INSERT INTO selections (event_id, market, code, odds_x100, active) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(event_id, market, code) DO UPDATE SET odds_x100 = excluded.odds_x100, active = excluded.active`);
   const selsOf = db.prepare('SELECT market, code, odds_x100, active FROM selections WHERE event_id = ?');
@@ -275,7 +280,9 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
 
   /** Writes one feed event (when it changed since the last sync). Returns 'skip' | 'ok' | 'finished'. */
   function writeOne(ev, info, t) {
-    const st = statusOf(ev.state);
+    // BETBY can leave an ended game "in play" with its match status at Ended / AET / AP (100 / 110 / 120).
+    const st = Number(ev.state?.status) === 1 && ENDED_MS.has(Number(ev.state?.match_status)) ? 'ended' : statusOf(ev.state);
+    lastStatus.set(ev.id, st);
     let status = st === 'ended' ? 'live' : st;
     if (st === 'ended') {
       // Confirmed (4), or ended (3) long enough: finished, and its bets settle (settlement.js).
@@ -395,6 +402,18 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
           const row = findEvent.get(SOURCE, id);
           if (row) written.delete(row.id);
           if (row && row.status === 'scheduled') db.prepare('UPDATE selections SET active = 0 WHERE event_id = ?').run(row.id);
+        }
+        // Games in play no longer in either feed (also those left from before a restart).
+        const stamp = nowIso();
+        for (const row of db.prepare("SELECT id, external_id FROM events WHERE source = ? AND status = 'live' AND wh_missing_since IS NULL").all(SOURCE)) {
+          if (betby.stores.live.has(row.external_id) || betby.stores.prematch.has(row.external_id)) continue;
+          db.prepare('UPDATE selections SET active = 0 WHERE event_id = ?').run(row.id);
+          written.delete(row.id);
+          if (lastStatus.get(row.external_id) === 'ended') {
+            db.prepare("UPDATE events SET status = 'finished', clock = 'Final', updated_at = ? WHERE id = ?").run(stamp, row.id);
+            finished += 1;
+          } else db.prepare('UPDATE events SET wh_missing_since = ?, live_odds_at = NULL, updated_at = ? WHERE id = ?').run(stamp, stamp, row.id);
+          lastStatus.delete(row.external_id);
         }
       });
       // A quiet round (nothing written) keeps the last picture.

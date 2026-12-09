@@ -274,3 +274,23 @@ test('tennis games markets settle as ours; unnamed outcomes are found in any gro
   assert.equal(nm.outcome('7'), 'Outro'); // from another group of the market
   assert.equal(nm.outcome('sr:correct_score:2:1'), '2:1'); // not named anywhere: its value from the id
 });
+
+test('a game in play gone from the feeds leaves the board; finished when BETBY had said it ended', () => {
+  const db = openDb(':memory:');
+  const t = NOW;
+  const a = structuredClone(liverpool);
+  const b = { ...structuredClone(liverpool), id: 'b2', desc: { ...liverpool.desc, competitors: [{ name: 'Arsenal' }, { name: 'Chelsea' }] } };
+  const betby = fakeBetby([a, b]);
+  const feed = createBetbyFeed(db, { betby, now: () => t });
+  feed.sync();
+  // b: ended (match status 100) while still "in play", then both vanish from the feed.
+  b.state = { status: 1, match_status: 100 }; b.updatedAt = 5;
+  feed.sync();
+  betby.stores.live.clear();
+  feed.sync();
+  const row = (ext) => db.prepare("SELECT status, wh_missing_since FROM events WHERE source = 'betby' AND external_id = ?").get(ext);
+  assert.equal(row(b.id).status, 'finished');
+  assert.equal(row(a.id).status, 'live');
+  assert.ok(row(a.id).wh_missing_since);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM selections s JOIN events e ON e.id = s.event_id WHERE e.external_id = ? AND s.active = 1").get(a.id).n, 0);
+});
