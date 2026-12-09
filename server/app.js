@@ -1151,7 +1151,8 @@ export function createApp(db, {
   const unseenBefore = () => new Date(Date.now() - 150_000).toISOString();
 
   // How far ahead future games are imported and shown (admin setting; WINHOUSE_FUTURE_DAYS by default).
-  const futureDays = () => Math.min(180, Math.max(0, Number(getSetting(db, 'winhouse.futureDays', config.winhouse.futureDays)) || 0));
+  // With BETBY as the main source: 180 days (its games come that far ahead).
+  const futureDays = () => (primarySource(db) === 'betby' ? 180 : Math.min(180, Math.max(0, Number(getSetting(db, 'winhouse.futureDays', config.winhouse.futureDays)) || 0)));
   const horizonMs = (min) => Math.max(min, futureDays()) * 86_400_000;
 
   // Ready-made bets for the sports page: bet builders and four-leg multiples (featured.js).

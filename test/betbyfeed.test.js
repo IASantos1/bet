@@ -75,7 +75,7 @@ test('which games come in: real matches only, named "Country. League"', () => {
   assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, competitors: [{ name: "Indiana '98 (Jackson) (E)" }, { name: 'LA (E)' }] } }, dict, NOW), null);
   assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, type: 'outright' } }, dict, NOW), null);
   assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, sport: '999' } }, dict, NOW), null);
-  assert.equal(wanted({ ...liverpool, state: { status: 0 }, desc: { ...liverpool.desc, scheduled: NOW / 1000 + 9 * 86400 } }, dict, NOW), null); // too far ahead
+  assert.equal(wanted({ ...liverpool, state: { status: 0 }, desc: { ...liverpool.desc, scheduled: NOW / 1000 + 181 * 86400 } }, dict, NOW), null); // too far ahead (180 days)
 });
 
 function fakeBetby(events) {

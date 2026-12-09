@@ -34,8 +34,10 @@ export const primarySource = (db) => (getSetting(db, 'feed.primary', 'winhouse')
 
 // Simulated / e-sports fixtures dressed as real ones ("Indiana '98 (Jackson) (E)", "ESB Serie A (2x4 min)").
 const FAKE = /\(E\)|\(\d+x\d+ ?min\)|\bE-?soccer\b|\bEbasket|\bcyber|\bvirtual\b|\bsimulated\b|\besports?\b/i;
-// The pre-match board: games starting within the next week.
-const PREMATCH_DAYS = 7;
+// The pre-match board: games starting within the next 180 days. Their full markets are pre-loaded for
+// the next week only (a later game gets them when its page is opened).
+const PREMATCH_DAYS = 180;
+const PRELOAD_DAYS = 7;
 // A game in play gone from both feeds: hidden at once (its score would freeze); finished when BETBY last
 // said it had ended, else left for the operator / the WinHouse confirmation.
 // An ended match (status 3) waits this long for BETBY's confirmation (4) before it settles anyway.
@@ -556,7 +558,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       }
       const live = [...betby.stores.live.values()].filter((ev) => Number(ev.state?.status) === 1 && age(ev.id) > 45_000 && isWanted(ev, dict, t))
         .sort((a, b) => age(b.id) - age(a.id)).map((ev) => ev.id);
-      const pre = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t < PREMATCH_DAYS * 86_400_000
+      const pre = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t < PRELOAD_DAYS * 86_400_000
         && age(ev.id) > 10 * 60_000 && isWanted(ev, dict, t))
         .sort((a, b) => Number(full.has(a.id)) - Number(full.has(b.id)) || Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
       const ids = [...new Set([...pick, ...live, ...pre])].slice(0, max);
