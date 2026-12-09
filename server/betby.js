@@ -25,6 +25,8 @@ const PLAYER_TYPES = new Set(['PlayerProps', 'PlayerPropsPlus', 'PlayerPropsPlus
   'PlayerPropsTotal', 'PlayerPropsCombo', 'PlayerPropsExtra', 'PlayerPropsYesNo', 'PlayerPropsPrebuilt',
   'PlayerPropsOddEven', 'PlayerPropsEP', 'PlayersH2H']);
 const isPlayerType = (t) => Boolean(t && PLAYER_TYPES.has(String(t)));
+// The positional providers whose tracker page draws the live mini-field.
+const TRACKER_PROVIDERS = new Set(['statscore', 'oddin', 'betgenius']);
 
 // Map a BETBY player market to a grader kind (server/playermarkets.js) we can settle from GOAL API.
 // By market id first (confirmed from a real match: 40 anytime scorer, 898 2+, 899 3+), then by name.
@@ -48,12 +50,20 @@ function kindOf(marketId, marketName = '', variant = '') {
 }
 
 // Fill the BETBY name template markers ({$competitor1}, {total}, {hcp}…) with plain text; drop the rest.
+// {!setnr} is an ordinal ("1.º"), {+hcp} a signed line ("+1.5"), {-hcp} the same line from the other side.
 function fillTemplate(template, values) {
   return String(template || '').replace(/\{[^}]+\}/g, (tok) => {
-    const key = tok.slice(1, -1).trim().replace(/^[!%$]/, '').toLowerCase();
+    const raw = tok.slice(1, -1).trim();
+    const mark = /^[!%$+-]/.test(raw) ? raw[0] : '';
+    const key = (mark ? raw.slice(1) : raw).toLowerCase();
     if (key === 'competitor1') return values.competitor1 || '';
     if (key === 'competitor2') return values.competitor2 || '';
-    return values[key] != null ? String(values[key]) : '';
+    const v = values[key];
+    if (v == null) return '';
+    const n = Number(v);
+    if (mark === '!' && Number.isFinite(n)) return `${n}.º`;
+    if ((mark === '+' || mark === '-') && Number.isFinite(n)) { const x = mark === '-' ? -n : n; return `${x > 0 ? '+' : ''}${x}`; }
+    return String(v);
   }).replace(/\s+/g, ' ').trim();
 }
 
@@ -229,6 +239,7 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
   // (the event id is enough), so each template is tried with BOTH the event's feed and the other — a live
   // game whose live path has no full markets still gets them from the prematch path.
   let eventTpl = null;
+  let tplMisses = 0; let tplMissAt = 0;
   const eventMarketsCache = new Map(); // eventId -> { at, markets }
   async function fetchEventMarkets(feed, eventId) {
     const hit = eventMarketsCache.get(eventId);
@@ -238,8 +249,10 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     const tryOne = async (t, f) => { const raw = await requestJson('', fill(t, f)).catch(() => null); const m = raw ? extractMarkets(raw, eventId) : null; return m && Object.keys(m).length ? m : null; };
     let markets = null;
     if (eventTpl) for (const f of feeds) { markets = await tryOne(eventTpl, f); if (markets) break; }
-    if (!markets) {
+    // Discovering the path costs up to 16 requests: after three misses in a row, wait 10 minutes.
+    if (!markets && !eventTpl && !(tplMisses >= 3 && Date.now() - tplMissAt < 10 * 60_000)) {
       outer: for (const t of EVENT_CANDIDATES) for (const f of feeds) { const m = await tryOne(t, f); if (m) { eventTpl = t; markets = m; break outer; } }
+      if (markets) tplMisses = 0; else { tplMisses += 1; tplMissAt = Date.now(); }
     }
     if (markets) eventMarketsCache.set(eventId, { at: Date.now(), markets });
     return markets;
@@ -336,8 +349,75 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     return best;
   }
 
+  /**
+   * One market of a feed event with its names (catalog, and the per-event descriptions for players):
+   * { name, type, player, kind, outcome(id) → name | null }, or null when the catalog does not know it.
+   */
+  function namedMarket(ev, marketId, variant) {
+    const entry = catalog?.markets?.get(String(marketId)) || catalog?.markets?.get(String(Number(marketId)));
+    if (!entry) return null;
+    const descEntry = eventDescs.get(ev.id)?.markets?.get(String(marketId)) || null;
+    const teams = teamsOf(ev);
+    const vals = { ...specifiersOf(variant), competitor1: teams.home || '', competitor2: teams.away || '' };
+    const names = catalogOutcomes(descEntry, variant) || catalogOutcomes(entry, variant);
+    const name = fillTemplate(descEntry?.name || entry.name, vals);
+    const player = isPlayerType(entry.market_type);
+    return {
+      name, type: entry.market_type || null, player, kind: player ? kindOf(marketId, name, variant) : null,
+      outcome: (oid) => { const n = names?.find((x) => String(x.id) === String(oid))?.name; return n ? fillTemplate(n, vals) : null; },
+    };
+  }
+
+  // The side feed: per game, the widgets BETBY shows beside it — among them the positional provider
+  // (Statscore / Oddin / Betgenius) and its own event id, which open the live mini-field (minicampo).
+  // Cursor 0 gives the current version; each answer gives the next one. Read on its own timer so a slow
+  // answer never holds the markets back.
+  const widgets = new Map(); // BETBY event id → [widget]
+  let sideVersion = null; let sideAt = 0; let sideBusy = false; let sideError = null;
+  const sideUrl = (cursor) => `${baseUrl}/api/v1/side/brand/${brandId}/${cursor}`;
+  function applySide(payload) {
+    const items = payload?.items;
+    if (!Array.isArray(items)) return;
+    for (const item of items) {
+      if (!Array.isArray(item) || item.length !== 2) continue;
+      const key = item[0];
+      if (!Array.isArray(key) || key.length !== 2 || key[1] !== 'widget') continue;
+      const id = String(key[0]);
+      if (item[1] == null) widgets.delete(id); else if (Array.isArray(item[1])) widgets.set(id, item[1]);
+    }
+  }
+  async function refreshSide() {
+    if (!on || sideBusy || Date.now() - sideAt < 20_000) return;
+    sideBusy = true;
+    try {
+      if (sideVersion == null) {
+        const index = await requestJson('', sideUrl(0));
+        applySide(index);
+        if (index?.version != null) sideVersion = String(index.version);
+      }
+      if (sideVersion != null) {
+        const side = await requestJson('', sideUrl(sideVersion));
+        applySide(side);
+        if (side?.version != null) sideVersion = String(side.version);
+      }
+      sideError = null;
+    } catch (e) { sideVersion = null; sideError = e.message; } finally { sideAt = Date.now(); sideBusy = false; }
+  }
+  /** The live mini-field (tracker page) of a BETBY game, or null when BETBY has none for it. */
+  function trackerFor(eventId) {
+    const list = widgets.get(String(eventId));
+    const w = Array.isArray(list) ? list.find((x) => x && TRACKER_PROVIDERS.has(x.id) && x.event_id != null && /^\d{3,}$/.test(String(x.event_id))) : null;
+    if (!w || !cfg.tracker) return null;
+    const ev = stores.live.get(String(eventId)) || stores.prematch.get(String(eventId));
+    const sportId = ev?.desc?.sport;
+    if (sportId == null) return null;
+    const providers = JSON.stringify({ id: w.id, sportId: String(sportId), lang: String(cfg.trackerLang || cfg.locale || 'en').toLowerCase(), liveEvent: true, eventId: Number(w.event_id) });
+    return `${String(cfg.tracker).replace(/\/+$/, '')}/tracker.html?providers=${encodeURIComponent(providers)}`;
+  }
+
   async function poll() {
     if (!on || running) return;
+    refreshSide().catch(() => {});
     running = true;
     lastRunAt = new Date().toISOString();
     try {
@@ -442,7 +522,8 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     return steps;
   }
 
-  const status = () => ({ on, lastRunAt, lastOkAt, lastError, live: stores.live.size, prematch: stores.prematch.size, markets: catalog?.markets?.size || 0 });
+  const status = () => ({ on, lastRunAt, lastOkAt, lastError, live: stores.live.size, prematch: stores.prematch.size, markets: catalog?.markets?.size || 0,
+    trackers: widgets.size, sideError, eventPath: eventTpl });
 
   // Admin route discovery: fetch ONE path from the configured BETBY base URL (the demo API by default)
   // and return the raw answer, so the operator can learn which routes exist and the shape of their data
@@ -520,5 +601,5 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     };
   }
 
-  return { on, poll, diagnose, sample, status, raw, sideItems, stores, dict, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }) } };
+  return { on, poll, diagnose, sample, status, raw, sideItems, stores, dict, namedMarket, trackerFor, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
 }

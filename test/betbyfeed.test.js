@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, nowIso, setSetting } from '../server/db.js';
-import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource } from '../server/betbyfeed.js';
+import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource, specialMarket, tennisOf } from '../server/betbyfeed.js';
+import { createBetby } from '../server/betby.js';
 import { settleEvent } from '../server/betting.js';
 
 // The dictionary and games as BETBY sent them (admin → "Amostra de jogos BETBY").
@@ -137,4 +138,68 @@ test('the main source: BETBY games are listed only when BETBY is the main source
     names = await get();
     assert.ok(names.includes('Liverpool LFC') && !names.includes('Benfica'), JSON.stringify(names));
   } finally { server.close(); }
+});
+
+// A collector with the catalog loaded (no network): names markets the way BETBY's catalog does.
+function namedCollector() {
+  const c = createBetby({ collect: true, brandId: 'b1', tracker: 'https://ui.invisiblesport.com', locale: 'en-gb' }, { fetchImpl: async () => { throw new Error('offline'); } });
+  c._internal.setCatalog({ at: Date.now(), markets: new Map([
+    ['166', { id: '166', name: 'Total de cantos', market_type: 'Corners', variants: { 'total=9.5': [{ outcomes: [{ id: '12', name: 'mais de {total}' }, { id: '13', name: 'menos de {total}' }] }] } }],
+    ['245', { id: '245', name: '{!setnr} set - vencedor', market_type: 'Sets', variants: { x: [{ outcomes: [{ id: '4', name: '{$competitor1}' }, { id: '5', name: '{$competitor2}' }] }] } }],
+    ['40', { id: '40', name: 'Marcador a qualquer momento', market_type: 'PlayerProps', variants: { x: [{ outcomes: [{ id: 'p1', name: 'Salah' }] }] } }],
+  ]) });
+  return c;
+}
+
+test('every other BETBY market comes in as "Mais mercados", named from the catalog', () => {
+  const c = namedCollector();
+  const ev = { id: 'e1', desc: liverpool.desc };
+  const corners = specialMarket('166', 'total=9.5', { 12: { k: '1.9' }, 13: { k: '1.8' } }, c.namedMarket(ev, '166', 'total=9.5'), 'futebol');
+  assert.deepEqual(corners.map((x) => x.code), ['166~Total de cantos~mais de 9.5', '166~Total de cantos~menos de 9.5']);
+  const set = specialMarket('245', 'setnr=2', { 4: { k: '1.5' } }, c.namedMarket(ev, '245', 'setnr=2'), 'tenis');
+  assert.deepEqual(set.map((x) => x.code), ['245~2.º set - vencedor~Liverpool LFC']);
+  // Mapped to our own codes, unknown to the catalog, or a football scorer market we settle: not here.
+  assert.deepEqual(specialMarket('1', '', { 1: { k: '2' } }, c.namedMarket(ev, '1', ''), 'futebol'), []);
+  assert.deepEqual(specialMarket('999', '', { 1: { k: '2' } }, c.namedMarket(ev, '999', ''), 'futebol'), []);
+  assert.deepEqual(specialMarket('40', '', { p1: { k: '3' } }, c.namedMarket(ev, '40', ''), 'futebol'), []);
+});
+
+test('full markets: fetched per game, written as "Mais mercados", only the prices that moved', async () => {
+  const db = openDb(':memory:');
+  setSetting(db, 'feed.primary', 'betby');
+  const c = namedCollector();
+  const game = structuredClone(liverpool);
+  c.stores.live.set(game.id, game);
+  let asked = 0;
+  c.fetchEventMarkets = async () => { asked += 1; return { 166: { 'total=9.5': { 12: { k: '1.9' }, 13: { k: '1.8' } } } }; };
+  c.fetchEventDescriptions = async () => null;
+  const feed = createBetbyFeed(db, { betby: c, now: () => NOW });
+  feed.sync();
+  assert.equal(await feed.enrich(), 1);
+  feed.sync();
+  const ev = db.prepare("SELECT id FROM events WHERE source = 'betby'").get();
+  const x = db.prepare("SELECT code, odds_x100, active FROM selections WHERE event_id = ? AND market = 'x'").all(ev.id);
+  assert.deepEqual(x.map((s) => s.code).sort(), ['166~Total de cantos~mais de 9.5', '166~Total de cantos~menos de 9.5']);
+  assert.ok(x.every((s) => s.active === 1));
+  assert.equal(await feed.enrich(), 0); // fresh: not asked again this minute
+  assert.equal(asked, 1);
+});
+
+test('tennis in play: sets, point and server for the scoreboard', () => {
+  assert.deepEqual(tennisOf({ home_score: '1', away_score: '0', home_gamescore: '30', away_gamescore: '50', current_server: 2,
+    period_scores: [{ number: 2, home_score: 2, away_score: 3 }, { number: 1, home_score: 6, away_score: 4 }] }),
+  { set: 2, sets: [[6, 4], [2, 3]], point: '30-A', server: 'away' });
+  assert.equal(tennisOf({}), null);
+});
+
+test('the side feed gives each live game its mini-field (BETBY tracker page)', () => {
+  const c = namedCollector();
+  c.stores.live.set('e1', { id: 'e1', desc: { sport: '2' } });
+  c._internal.applySide({ items: [[['e1', 'widget'], [{ id: 'cns', type: 'iframe' }, { id: 'statscore', type: 'scoreboard', event_id: 6123456 }]]] });
+  const url = c.trackerFor('e1');
+  assert.ok(url.startsWith('https://ui.invisiblesport.com/tracker.html?providers='));
+  assert.deepEqual(JSON.parse(decodeURIComponent(url.split('providers=')[1])), { id: 'statscore', sportId: '2', lang: 'en-gb', liveEvent: true, eventId: 6123456 });
+  assert.equal(c.trackerFor('e2'), null);
+  c._internal.applySide({ items: [[['e1', 'widget'], null]] });
+  assert.equal(c.trackerFor('e1'), null);
 });

@@ -322,6 +322,8 @@ export const config = {
     baseUrl: (unquote(env.BETBY_BASE_URL) || 'https://demoapi.betby.com').replace(/\/$/, ''),
     brandId: unquote(env.BETBY_BRAND_ID),
     tracker: (unquote(env.BETBY_TRACKER_URL) || 'https://ui.invisiblesport.com').replace(/\/$/, ''),
+    // Idioma do minicampo (página do tracker): por omissão o do feed (en-gb). Ex.: BETBY_TRACKER_LANG=pt.
+    trackerLang: unquote(env.BETBY_TRACKER_LANG) || null,
     locale: unquote(env.BETBY_LOCALE) || 'en-gb',
     // all=true (por omissão): a BETBY é o minicampo de TODOS os desportos; os widgets nativos (campo 3D
     // do futebol WinHouse, court do ténis/críquete) ficam só como reserva, quando a BETBY não tem o jogo.

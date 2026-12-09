@@ -6232,7 +6232,7 @@ function leaveMatch() {
   clearInterval(m.timer);
   stopRapid();
   clearTimeout(m.clipTimer);
-  drop3D(); dropCourt3D();
+  drop3D(); dropCourt3D(); dropBetby();
   Object.assign(m, { score: null, kickoff: null, cornerWatch: null, clipGate: null, clipToken: null, clipTimer: null, clipHold: null });
   Object.assign(m, { id: null, data: null, extras: null, insights: null, picks: null, statTab: 'aovivo', tab: 'mercados', cat: 'todos', view: 'tracker', es: null, courtAsked: false, courtFailed: false, timer: null, ball: null, prevBall: null, actions: [], live: null, streaming: false, widget: null, widgetKind: null, streamEl: null, streamKey: null, momHalf: 'auto' });
   clearTimeout(m.streamTimer);
@@ -7689,6 +7689,64 @@ function ensureMomentum() {
   set('#momHomeScore', e.homeScore ?? 0); set('#momAwayScore', e.awayScore ?? 0); set('#momClock', e.clock || '');
 }
 
+// BETBY mini-field (minicampo): BETBY's own live tracker page for a BETBY game, in every sport it covers
+// (football, basketball, tennis, ice hockey…). The server sends its address as `betbyTracker`.
+function betbyWidget(e) {
+  return `<div class="trk" data-kind="betby">${expandBtn()}
+    <div class="trk-head"><span class="trk-team">${sideBadge(e, 'home', 'mini')}${esc(tname(e, 'home'))}</span>
+      <span class="trk-score"><b>${e.homeScore ?? 0}</b><span>-</span><b>${e.awayScore ?? 0}</b></span>
+      <span class="trk-team away">${esc(tname(e, 'away'))}${sideBadge(e, 'away', 'mini')}</span></div>
+    <div class="betby-turf"><iframe id="betbyFrame" class="betby-frame" title="Minicampo ao vivo" scrolling="no" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-popups" loading="lazy" allow="fullscreen"></iframe></div>
+  </div>`;
+}
+// The tracker stacks a scoreboard, the field and an icon bar: about 0.72 × width + 150 px, less for a flat
+// court (per sport, from the server). The tracker page also posts its real height, which then wins.
+function betbySizePct() {
+  const pct = Number(state.config?.betbyTracker?.sizes?.[state.match.data?.sport]);
+  return Number.isFinite(pct) && pct > 0 ? pct : null;
+}
+function sizeBetbyFrame(frame) {
+  const turf = frame?.parentElement;
+  const w = turf ? turf.clientWidth : frame?.clientWidth;
+  if (!frame || !(w > 0)) return;
+  const pct = betbySizePct();
+  frame.style.height = `${Math.round((0.72 * w + 150) * (pct ? pct / 100 : 1))}px`;
+}
+function betbyMsgHeight(data) {
+  if (typeof data === 'number') return data;
+  if (data && typeof data === 'object') return Number(data.height ?? data.frameHeight ?? data.scrollHeight ?? data?.payload?.height ?? NaN);
+  if (typeof data === 'string' && /height/i.test(data)) {
+    try { const o = JSON.parse(data); const h = Number(o.height ?? o.frameHeight ?? NaN); if (Number.isFinite(h)) return h; } catch { /* not JSON */ }
+    const m = data.match(/(\d{3,4})/);
+    return m ? Number(m[1]) : NaN;
+  }
+  return NaN;
+}
+function ensureBetbySize() {
+  const m = state.match;
+  const frame = m.widget && $('#betbyFrame', m.widget);
+  if (!frame) return;
+  if (!m.betbySized) sizeBetbyFrame(frame);
+  if (m.betbyRO) return; // already watching this frame
+  if (typeof ResizeObserver === 'function') {
+    m.betbyRO = new ResizeObserver(() => { if (!m.betbySized) sizeBetbyFrame(frame); });
+    m.betbyRO.observe(frame.parentElement || frame);
+  }
+  const origin = state.config?.betbyTracker?.origin;
+  m.betbyMsg = (ev) => {
+    if (!origin || ev.origin !== origin || state.match.widget !== m.widget || betbySizePct()) return;
+    const h = betbyMsgHeight(ev.data);
+    if (Number.isFinite(h) && h > 150 && h < 2400) { m.betbySized = true; frame.style.height = `${Math.round(h)}px`; }
+  };
+  window.addEventListener('message', m.betbyMsg);
+}
+function dropBetby() {
+  const m = state.match;
+  m.betbyRO?.disconnect();
+  if (m.betbyMsg) window.removeEventListener('message', m.betbyMsg);
+  Object.assign(m, { betbyRO: null, betbyMsg: null, betbySized: false, betbyUrl: null });
+}
+
 /** Mounts / moves the widget for the current match into the right slot. */
 function mountLiveWidget() {
   const m = state.match;
@@ -7720,27 +7778,35 @@ function mountLiveWidget() {
   const isFootball = e?.status === 'live' && e.sport === 'futebol';
   // Our native football mini-field (2D): a live football game the provider covers (ball position / situations).
   const nativePitch = isFootball && !!e.liveTracker;
+  // A BETBY game with BETBY's mini-field: that one, in every sport.
   const kind = e?.status !== 'live' ? null
-    : native ? native
-      : isFootball ? (nativePitch ? 'football' : 'momentum')
-        : 'momentum';
+    : e.betbyTracker ? 'betby'
+      : native ? native
+        : isFootball ? (nativePitch ? 'football' : 'momentum')
+          : 'momentum';
   if (!kind) {
-    drop3D(); dropCourt3D();
+    drop3D(); dropCourt3D(); dropBetby();
     m.widget?.remove();
     m.widget = null;
     if (m.streamEl?.parentElement) m.streamEl.remove();
     return;
   }
-  if (!m.widget || m.widgetKind !== kind) {
-    drop3D(); dropCourt3D();
+  if (!m.widget || m.widgetKind !== kind || (kind === 'betby' && m.betbyUrl !== e.betbyTracker)) {
+    drop3D(); dropCourt3D(); dropBetby();
     m.widget?.remove();
     const holder = document.createElement('div');
-    holder.innerHTML = kind === 'court' ? courtWidget(e) : kind === 'football' ? footballWidget(e) : momentumWidget(e);
+    holder.innerHTML = kind === 'court' ? courtWidget(e) : kind === 'football' ? footballWidget(e) : kind === 'betby' ? betbyWidget(e) : momentumWidget(e);
     m.widget = holder.firstElementChild;
     m.widgetKind = kind;
+    if (kind === 'betby') { m.betbyUrl = e.betbyTracker; const f = $('#betbyFrame', m.widget); if (f) f.src = e.betbyTracker; }
   }
   if (slot && m.widget.parentElement !== slot) slot.replaceChildren(m.widget);
-  if (kind === 'court') ensureCourt3D();
+  if (kind === 'betby') {
+    // The score above the field follows the game (the field itself is BETBY's page).
+    const b = m.widget.querySelectorAll('.trk-score b');
+    if (b.length === 2) { b[0].textContent = e.homeScore ?? 0; b[1].textContent = e.awayScore ?? 0; }
+    ensureBetbySize();
+  } else if (kind === 'court') ensureCourt3D();
   else if (kind === 'football') updateTracker({ instant: true }); // 2D, same idea as our own pitch
   else if (kind === 'momentum') ensureMomentum();
 }

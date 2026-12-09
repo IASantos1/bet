@@ -96,6 +96,8 @@ const REF_COOKIE = 'b62_ref'; // the referral code a visitor arrived with (affil
 const REF_DAYS = 30;
 const SPORTS = ['futebol', 'basquetebol', 'tenis', 'hoquei', 'dardos', 'voleibol', 'andebol', 'futsal', 'tenismesa', 'badminton',
   'futamericano', 'basebol', 'raguebi', 'criquete', 'boxe', 'mma'];
+// The BETBY mini-field's height per sport (% of 0.72 × width + 150 px): a flat court needs less.
+const BETBY_SIZES = { tenis: 76, tenismesa: 80, badminton: 84, voleibol: 88 };
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 // IANA-reserved / non-routable domains that no real customer can use — only bots and scanners register with
@@ -996,6 +998,8 @@ export function createApp(db, {
         court: theSportsCourt.covers(e),
         // Live video on WinHouse for this game (the TV filter and the play button).
         stream: e.status === 'live' && e.source === 'winhouse' && !!winhouseFeed?.streamOf?.(e.external_id).has,
+        // A live BETBY game: its mini-field (BETBY's tracker page, every sport it covers), or null.
+        betbyTracker: e.status === 'live' && e.source === 'betby' ? betbyFeed?.trackerOf?.(e.external_id) || null : null,
       };
       if (allMarkets) {
         const block = (m, list, suffix = '') => ({
@@ -1009,8 +1013,10 @@ export function createApp(db, {
         for (const s of rows.filter((r) => r.market === 'x').sort((a, b) => a.id - b.id)) {
           const sp = splitSpecial(s.code);
           if (!sp) continue;
-          if (!specials.has(sp.id)) specials.set(sp.id, { market: 'x', name: sp.group, selections: [] });
-          specials.get(sp.id).selections.push(pub(s));
+          // BETBY names each set / half / line of one market apart ("1.º set - vencedor"): a block each.
+          const key = e.source === 'betby' ? `${sp.id}|${sp.group}` : sp.id;
+          if (!specials.has(key)) specials.set(key, { market: 'x', name: sp.group, selections: [] });
+          specials.get(key).selections.push(pub(s));
         }
         // Period markets: one block per set / half, after the full-match ones.
         const periods = [...new Set(rows.filter((s) => PERIOD_MARKETS.has(s.market)).map((s) => splitPeriod(s.code)?.period).filter(Boolean))].sort();
@@ -1103,6 +1109,9 @@ export function createApp(db, {
       casinoCards: casinoCards(),
       // Games whose cover the admin stretched or moved (Casino → Tamanho dos jogos → Ajustar um jogo).
       casinoArt: casinoArt().map(({ image, zy, oy }) => ({ image, zy, oy })),
+      // The BETBY mini-field: the tracker page's origin (its height messages) and each sport's height (% of
+      // the plain formula; a flat court like tennis needs less).
+      betbyTracker: betbyFeed?.on ? { origin: (() => { try { return new URL(config.betby.tracker).origin; } catch { return null; } })(), sizes: BETBY_SIZES } : null,
     });
   });
 
@@ -1455,6 +1464,11 @@ export function createApp(db, {
       // before is refreshed in the background without holding the answer.
       if (winhouseFeed?.readPageNow) {
         await Promise.race([winhouseFeed.readPageNow(id).catch(() => false), new Promise((ok) => setTimeout(ok, 2_500).unref())]);
+      }
+      // A BETBY game: its full markets (the feed carries only the main ones), waiting at most 2.5 s.
+      if (betbyFeed?.on) {
+        const row = db.prepare("SELECT external_id FROM events WHERE id = ? AND source = 'betby' AND status IN ('scheduled', 'live')").get(id);
+        if (row) await Promise.race([betbyFeed.touch(row.external_id).catch(() => {}), new Promise((ok) => setTimeout(ok, 2_500).unref())]);
       }
       const [event] = loadEvents('e.id = ?', [id], 'e.id', 1, { allMarkets: true });
       if (!event) throw new HttpError(404, 'Evento não encontrado.');

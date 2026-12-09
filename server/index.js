@@ -263,7 +263,10 @@ const betbyFeed = createBetbyFeed(db, { betby: betbyCollector, log: (m) => conso
 if (betbyCollector.on) {
   console.log(`[betby] coletor de mercados ligado · marca ${config.betby.brandId} · a cada ${config.betby.pollMs} ms`);
   // After each read of the feeds, the BETBY games are written to the board (betbyfeed.js).
-  const runPoll = () => betbyCollector.poll().then(() => betbyFeed.sync()).catch((err) => console.warn(`[betby] ${err.message}`));
+  // Each round: the feeds, our games from them, then the full markets of a few games (written at once).
+  const runPoll = () => betbyCollector.poll().then(() => betbyFeed.sync())
+    .then(() => betbyFeed.enrich()).then((n) => { if (n) betbyFeed.sync(); })
+    .catch((err) => console.warn(`[betby] ${err.message}`));
   setTimeout(runPoll, 15_000).unref();
   setInterval(runPoll, config.betby.pollMs).unref();
 }

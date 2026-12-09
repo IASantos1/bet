@@ -68,6 +68,43 @@ export function mapMarket(marketId, variant, outcomes) {
   return out;
 }
 
+// The markets mapMarket turns into our own codes: their other lines (quarter lines) are left out.
+const MAPPED = new Set(['1', '10', '11', '29', '186', '219', '18', '225', '314', '16', '223', '188', '202']);
+const clean = (v) => String(v || '').replace(/[~|\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+/**
+ * Every other BETBY market → 'x' selections ("<market id>~<market name>~<outcome name>"), named from the
+ * catalog: corners, cards, halves, correct score, players… [{ market: 'x', code, outcome }]. `named` is
+ * the collector's namedMarket(ev, marketId, variant). Football player markets we settle ourselves
+ * (scorers: the player-market path) stay out, so they are not offered twice.
+ */
+export function specialMarket(marketId, variant, outcomes, named, sport) {
+  const id = String(marketId);
+  if (MAPPED.has(id) || !/^\d{1,6}$/.test(id) || !named) return [];
+  if (sport === 'futebol' && named.player && named.kind) return [];
+  const group = clean(named.name);
+  if (!group) return [];
+  const out = [];
+  for (const oid of Object.keys(outcomes || {})) {
+    const label = clean(named.outcome(oid));
+    if (label) out.push({ market: 'x', code: `${id}~${group}~${label}`, outcome: oid });
+  }
+  return out;
+}
+
+/** Tennis in play for the scoreboard: the set in play, the games of each set, the point and who serves. */
+export function tennisOf(score) {
+  if (!score) return null;
+  const sets = (Array.isArray(score.period_scores) ? score.period_scores : [])
+    .filter((p) => Number.isFinite(Number(p?.home_score)) && Number.isFinite(Number(p?.away_score)))
+    .sort((a, b) => Number(a.number) - Number(b.number)).map((p) => [Number(p.home_score), Number(p.away_score)]);
+  const pt = (v) => (v == null || v === '' ? null : String(v).toUpperCase() === 'A' || String(v) === '50' ? 'A' : String(v));
+  const h = pt(score.home_gamescore); const a = pt(score.away_gamescore);
+  const server = Number(score.current_server) === 1 ? 'home' : Number(score.current_server) === 2 ? 'away' : null;
+  if (!sets.length && h === null) return null;
+  return { set: sets.length || 1, sets, point: h !== null && a !== null ? `${h}-${a}` : null, server };
+}
+
 /** The site's status of a BETBY game, or null to leave it as it is. */
 export function statusOf(state) {
   const s = Number(state?.status);
@@ -163,8 +200,28 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       reg_home_score = ?, reg_away_score = ?, period_scores = ?, match_stats = COALESCE(?, match_stats), red_home = ?, red_away = ?, live_odds_at = ?, updated_at = ? WHERE id = ?`);
   const upsertSel = db.prepare(`INSERT INTO selections (event_id, market, code, odds_x100, active) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(event_id, market, code) DO UPDATE SET odds_x100 = excluded.odds_x100, active = excluded.active`);
-  const selsOf = db.prepare('SELECT id, market, code FROM selections WHERE event_id = ?');
-  const closeSel = db.prepare('UPDATE selections SET active = 0 WHERE id = ?');
+  const selsOf = db.prepare('SELECT market, code, odds_x100, active FROM selections WHERE event_id = ?');
+  const closeSel = db.prepare('UPDATE selections SET active = 0 WHERE event_id = ? AND market = ? AND code = ?');
+  const setDetail = db.prepare('UPDATE events SET live_detail = ? WHERE id = ?');
+  // What each game's selections are in the database ("market|code" → "odds|open"), so a sync writes
+  // only the prices that moved (a game can carry hundreds once its full markets are in).
+  const written = new Map(); // our event id → Map
+
+  // The full markets of a game (the feed carries only the main ones): fetched per game by enrich(),
+  // the games someone is looking at first, then the live ones, then the next pre-match ones.
+  const full = new Map(); // BETBY id → { at, markets }
+  const viewed = new Map(); // BETBY id → when its page was last opened
+  const FULL_FRESH_LIVE = 2 * 60_000; // a live game's full markets older than this are closed
+  const FULL_FRESH_PRE = 30 * 60_000;
+  let enriching = false;
+  const fullOf = (id, live, t) => { const f = full.get(id); return f?.markets && t - f.at < (live ? FULL_FRESH_LIVE : FULL_FRESH_PRE) ? f.markets : null; };
+  // The feed's own prices (fresher) over the full ones, variant by variant.
+  const mergeMarkets = (fullM, feedM) => {
+    if (!fullM) return feedM || {};
+    const out = { ...fullM };
+    for (const [mid, variants] of Object.entries(feedM || {})) out[mid] = { ...(fullM[mid] || {}), ...(variants || {}) };
+    return out;
+  };
 
   /** Writes one feed event (when it changed since the last sync). Returns 'skip' | 'ok' | 'finished'. */
   function writeOne(ev, info, t) {
@@ -184,21 +241,43 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     const at = nowIso();
     let id = row?.id;
     if (!id) id = Number(insertEvent.run(info.sport, info.competition, info.home, info.away, info.start, status, sc.home, sc.away, clock, SOURCE, ev.id, at, at).lastInsertRowid);
-    // Prices: our selections from its markets; a blocked or missing price is closed.
+    // Prices: our selections from its markets (the main ones in our codes, every other one as 'x');
+    // a blocked or missing price is closed.
     const priced = new Map();
-    for (const [mid, variants] of Object.entries(ev.markets || {})) {
+    const markets = mergeMarkets(fullOf(ev.id, live, t), ev.markets);
+    for (const [mid, variants] of Object.entries(markets)) {
       for (const [variant, outcomes] of Object.entries(variants || {})) {
-        for (const s of mapMarket(mid, variant, outcomes)) {
+        if (!outcomes || typeof outcomes !== 'object') continue;
+        const sels = MAPPED.has(String(mid)) ? mapMarket(mid, variant, outcomes)
+          : specialMarket(mid, variant, outcomes, betby.namedMarket?.(ev, mid, variant), info.sport);
+        for (const s of sels) {
+          const key = `${s.market}|${s.code}`;
+          if (priced.has(key)) continue;
           const cell = outcomes[s.outcome] || {};
           const k = Number(cell.k);
           const valid = Number.isFinite(k) && k > 1.0;
           // A blocked price is kept (closed) with its last odd; one without an odd is left out.
-          priced.set(`${s.market}|${s.code}`, { ...s, odds: valid ? Math.round(k * 100) : null, open: valid && cell.b !== 1 && status !== 'finished' });
+          priced.set(key, { ...s, odds: valid ? Math.round(k * 100) : null, open: valid && cell.b !== 1 && status !== 'finished' });
         }
       }
     }
-    for (const p of priced.values()) if (p.odds && p.odds > 100) upsertSel.run(id, p.market, p.code, p.odds, p.open ? 1 : 0);
-    for (const s of selsOf.all(id)) if (!priced.get(`${s.market}|${s.code}`)?.open) closeSel.run(s.id);
+    let cur = written.get(id);
+    if (!cur) { cur = new Map(selsOf.all(id).map((r) => [`${r.market}|${r.code}`, `${r.odds_x100}|${r.active}`])); written.set(id, cur); }
+    for (const [key, p] of priced) {
+      if (!(p.odds > 100)) continue;
+      const val = `${p.odds}|${p.open ? 1 : 0}`;
+      if (cur.get(key) === val) continue;
+      upsertSel.run(id, p.market, p.code, p.odds, p.open ? 1 : 0);
+      cur.set(key, val);
+    }
+    for (const [key, val] of cur) {
+      if (val.endsWith('|0') || priced.get(key)?.open) continue;
+      const i = key.indexOf('|');
+      closeSel.run(id, key.slice(0, i), key.slice(i + 1));
+      cur.set(key, `${val.split('|')[0]}|0`);
+    }
+    if (status === 'finished') written.delete(id);
+    if (info.sport === 'tenis' && live) { const d = tennisOf(ev.score); if (d) setDetail.run(JSON.stringify(d), id); }
     updateEvent.run(info.sport, info.competition, info.home, info.away, info.start, status, sc.home, sc.away, clock,
       sc.reg?.[0] ?? null, sc.reg?.[1] ?? null, sc.periods ? JSON.stringify(sc.periods) : null,
       sc.stats ? JSON.stringify({ ...sc.stats, at }) : null, sc.red?.[0] ?? null, sc.red?.[1] ?? null,
@@ -222,11 +301,12 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
             if (seen.has(ev.id)) continue; // a game in both feeds: the live one wins
             seen.add(ev.id);
             // Unchanged and not in play: nothing to write (a live game is written every time: its clock runs).
-            if (synced.get(ev.id) === ev.updatedAt && !endedSince.has(ev.id) && Number(ev.state?.status) !== 1) continue;
+            const mark = `${ev.updatedAt}|${full.get(ev.id)?.at || 0}`;
+            if (synced.get(ev.id) === mark && !endedSince.has(ev.id) && Number(ev.state?.status) !== 1) continue;
             const info = wanted(ev, dict, t);
             if (!info) { skipped += 1; continue; }
             const r = writeOne(ev, info, t);
-            synced.set(ev.id, ev.updatedAt);
+            synced.set(ev.id, mark);
             if (r === 'finished') finished += 1;
             if (r !== 'skip') events += 1;
           }
@@ -234,8 +314,9 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         // Games gone from both feeds before they started: their prices close.
         for (const id of [...synced.keys()]) {
           if (seen.has(id)) continue;
-          synced.delete(id);
+          synced.delete(id); full.delete(id);
           const row = findEvent.get(SOURCE, id);
+          if (row) written.delete(row.id);
           if (row && row.status === 'scheduled') db.prepare('UPDATE selections SET active = 0 WHERE event_id = ?').run(row.id);
         }
       });
@@ -245,9 +326,63 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     return state;
   }
 
+  /** Fetches one game's full markets (and its player names). */
+  async function fetchFull(id) {
+    const feed = betby.stores.live.has(id) ? 'live' : 'prematch';
+    const [markets] = await Promise.all([
+      betby.fetchEventMarkets?.(feed, id).catch(() => null),
+      betby.fetchEventDescriptions?.(id).catch(() => null),
+    ]);
+    full.set(id, { at: now(), markets: markets && typeof markets === 'object' ? markets : null });
+  }
+
+  /**
+   * Brings in the full markets of a few games per round: the ones being looked at (every 20 s), the
+   * live ones (every minute, the oldest first), then the pre-match ones of the next two days (every
+   * 10 minutes). Bounded, so BETBY is asked a handful of times per round.
+   */
+  async function enrich({ max = 12 } = {}) {
+    // Only while BETBY is the site's main source: otherwise its games are not shown.
+    if (!on || enriching || !betby.fetchEventMarkets || primarySource(db) !== 'betby') return 0;
+    enriching = true;
+    try {
+      const t = now();
+      const dict = betby.dict || {};
+      const age = (id) => t - (full.get(id)?.at || 0);
+      const pick = [];
+      for (const [id, at] of viewed) {
+        if (t - at > 3 * 60_000) { viewed.delete(id); continue; }
+        if (age(id) > 20_000) pick.push(id);
+      }
+      const live = [...betby.stores.live.values()].filter((ev) => Number(ev.state?.status) === 1 && age(ev.id) > 60_000 && wanted(ev, dict, t))
+        .sort((a, b) => age(b.id) - age(a.id)).map((ev) => ev.id);
+      const pre = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t < 2 * 86_400_000
+        && age(ev.id) > 10 * 60_000 && wanted(ev, dict, t))
+        .sort((a, b) => Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
+      const ids = [...new Set([...pick, ...live, ...pre])].slice(0, max);
+      for (const id of ids) await fetchFull(id);
+      // Forget games no longer in the feeds.
+      for (const id of full.keys()) if (!betby.stores.live.has(id) && !betby.stores.prematch.has(id)) full.delete(id);
+      return ids.length;
+    } finally { enriching = false; }
+  }
+
+  /** Someone opened this game's page: its full markets now (when not fresh), then written. */
+  async function touch(externalId) {
+    const id = String(externalId || '');
+    if (!on || !id || (!betby.stores.live.has(id) && !betby.stores.prematch.has(id))) return;
+    viewed.set(id, now());
+    if (now() - (full.get(id)?.at || 0) < 20_000) return;
+    full.set(id, { ...(full.get(id) || { markets: null }), at: now() }); // no second fetch meanwhile
+    await fetchFull(id);
+    sync();
+  }
+
   const status = () => ({
-    on, primary: primarySource(db), ...state,
+    on, primary: primarySource(db), ...state, full: full.size, collector: betby?.status?.() || null,
     games: db.prepare("SELECT status, COUNT(*) AS n FROM events WHERE source = 'betby' GROUP BY status").all(),
   });
-  return { on, sync, status };
+  /** The live mini-field (tracker page) of one of our BETBY games, or null. */
+  const trackerOf = (externalId) => (on ? betby.trackerFor?.(externalId) || null : null);
+  return { on, sync, enrich, touch, trackerOf, status };
 }
