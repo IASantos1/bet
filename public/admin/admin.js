@@ -1858,6 +1858,9 @@ function adminFeed(f) {
       <button class="ghost-btn btn-sm" data-action="fp-set" data-primary="winhouse">Usar WinHouse</button>
       <button class="primary-btn btn-sm" data-action="fp-set" data-primary="betby">Usar BETBY</button>
       <button class="ghost-btn btn-sm" data-action="fp-sync">Importar BETBY agora</button></div><div id="fpOut"></div></div>
+  <div class="panel betby-size"><h3>Minicampo BETBY — tamanho</h3>
+    <p class="muted">Cada desporto tem um campo com forma diferente (o ténis é alto, o basquetebol largo e baixo). Aqui ajusta a <b>altura</b> do minicampo de cada um: <b>100%</b> é o tamanho normal, menos encolhe (tira faixas vazias), mais aumenta (quando o campo aparece cortado em baixo). Vale para telemóvel e computador. O site muda depois de <b>Guardar</b> (os jogadores veem ao abrir um jogo).</p>
+    <div class="form-actions"><button class="ghost-btn btn-sm" data-action="bs-load">Ajustar o minicampo</button></div><div id="bsOut"></div></div>
   <div class="panel"><h3>Coletor de mercados BETBY</h3>
     <p class="muted">Lê os mercados de jogador da BETBY no servidor (que a WinHouse não tem) para os oferecermos e liquidarmos nós, com a GOAL API a dizer quem marcou. Opt-in: <strong>BETBY_COLLECT=1</strong> + <strong>BETBY_BRAND_ID</strong> nas Variables. Só funciona se a BETBY tiver autorizado o IP do servidor (senão: HTTP 503 <code>bb-rsn: bc</code>). A verificação mostra se o servidor alcança a BETBY e a forma crua dos mercados e do catálogo de nomes.</p>
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="bb-check">Verificar coletor BETBY</button></div><div id="bbCheck"></div></div>
@@ -2787,6 +2790,7 @@ document.addEventListener('click', async (e) => {
         <tr><td>Última importação</td><td>${esc(b.lastSyncAt || 'nunca')}${b.error ? ` · ❌ ${esc(b.error)}` : ''}</td></tr>
         <tr><td>Nesta volta</td><td>${b.events ?? 0} jogos escritos · ${b.selections ?? 0} preços · ${b.finished ?? 0} terminados · ${b.skipped ?? 0} ignorados (virtuais, e-sports, desportos que não temos, ligas fora da lista, >180 dias)</td></tr>
         <tr><td>Jogos BETBY na base</td><td>${esc(games)}</td></tr>
+        ${b.ahead ? `<tr><td>Pré-jogo no feed BETBY</td><td>${Object.entries(b.ahead).map(([k, [n, p]]) => `${esc(k)} dias: ${n} jogos (${p} com odds no feed)`).join(' · ')}</td></tr>` : ''}
         <tr><td>Mercados completos</td><td>${b.full ?? 0} jogos com a lista completa${b.collector?.eventPath ? '' : ' · ⚠️ caminho por jogo ainda não encontrado'}${b.enrich ? ` · última volta: ${b.enrich.got} de ${b.enrich.asked} pedidos em ${(b.enrich.ms / 1000).toFixed(1)} s · ${b.enrich.waiting} em fila · ${b.enrich.rounds} voltas · ritmo ${b.enrich.pace ?? '?'} por volta${b.enrich.pausedUntil ? ` · ⏸ em pausa até ${esc(b.enrich.pausedUntil)}` : ''}` : ''}</td></tr>
         ${b.collector?.eventFetch ? `<tr><td>Pedidos por jogo (BETBY)</td><td>${b.collector.eventFetch.ok} com resposta · ${b.collector.eventFetch.fail} falhados${b.collector.eventFetch.streak ? ` · ${b.collector.eventFetch.streak} falhas seguidas` : ''}${b.collector.eventFetch.lastError ? ` · último erro: <b>${esc(b.collector.eventFetch.lastError)}</b> (${esc(b.collector.eventFetch.lastErrorAt || '')})` : ''}${b.collector.eventFetch.lastOkAt ? ` · última resposta boa: ${esc(b.collector.eventFetch.lastOkAt)}` : ''}</td></tr>` : ''}
         ${Object.entries(b.bySport || {}).map(([sp, x]) => `<tr><td>No site · ${esc(sp)}</td><td>${x.games} jogos escritos (${x.full} com lista completa) · ${x.feedMarkets ?? 0} mercados recebidos · ${x.markets} extra · ${x.prices} preços${x.noPrices ? ` · ⚠️ ${x.noPrices} sem nenhum preço` : ''}${x.unnamed ? ` · ⚠️ ${x.unnamed} sem nome (ids ${esc((x.unnamedIds || []).join(', '))})` : ''}${x.live ? ` · minicampo ${x.tracker} de ${x.live} ao vivo` : ''}</td></tr>`).join('')}
@@ -2797,6 +2801,32 @@ document.addEventListener('click', async (e) => {
       if (action === 'fp-set') toast('Fonte principal', r.primary === 'betby' ? 'O site mostra agora os jogos da BETBY.' : 'O site mostra agora os jogos da WinHouse.');
     } catch (err) { toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
+    return;
+  }
+  if (action === 'bs-load') {
+    try {
+      const d = await api('/api/admin/betby-size');
+      const sizes = d.sizes || {};
+      $('#bsOut').innerHTML = (d.sports || []).map(([sp, label]) => {
+        const v = Number.isFinite(Number(sizes[sp])) ? Number(sizes[sp]) : 100;
+        return `<div class="bs-row" data-sport="${esc(sp)}">
+          <span class="bs-name">${esc(label)}</span>
+          <input type="range" data-bs="${esc(sp)}" min="40" max="200" step="1" value="${v}">
+          <b class="bs-out" id="bsOut-${esc(sp)}">${v}%</b>
+          <button class="primary-btn btn-sm" data-action="betby-size-save" data-sport="${esc(sp)}">Guardar</button>
+          <span class="muted bs-msg" id="bsMsg-${esc(sp)}"></span></div>`;
+      }).join('') || '<p class="muted">Importador BETBY desligado.</p>';
+    } catch (err) { toast('Erro', err.message, 'error'); }
+    return;
+  }
+  if (action === 'betby-size-save') {
+    const sp = actionEl.dataset.sport; const msg = $(`#bsMsg-${sp}`); const inp = $(`input[data-bs="${sp}"]`);
+    const v = Number(inp?.value) || 100;
+    try {
+      await api('/api/admin/betby-size', { method: 'POST', body: { [sp]: v } });
+      if (msg) msg.textContent = 'Guardado.';
+      toast('Minicampo guardado', `${sp}: ${v}%`);
+    } catch (err) { if (msg) msg.textContent = err.message; toast('Erro', err.message, 'error'); }
     return;
   }
   if (action === 'bb-sample') {
@@ -3590,6 +3620,7 @@ document.addEventListener('change', async (e) => {
 });
 
 document.addEventListener('input', (e) => {
+  if (e.target.dataset?.bs) { const o = document.getElementById(`bsOut-${e.target.dataset.bs}`); if (o) o.textContent = `${e.target.value}%`; return; }
   if (e.target.dataset?.cc) { applyCourtCropVars(e.target.dataset.sport); return; }
   if (banEd && (e.target.id === 'banPch' || e.target.id === 'banFocal')) { banChange(e.target); return; }
   if (e.target.id === 'lgSearch') {

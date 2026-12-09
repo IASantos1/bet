@@ -561,7 +561,12 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       const pre = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t < PRELOAD_DAYS * 86_400_000
         && age(ev.id) > 10 * 60_000 && isWanted(ev, dict, t))
         .sort((a, b) => Number(full.has(a.id)) - Number(full.has(b.id)) || Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
-      const ids = [...new Set([...pick, ...live, ...pre])].slice(0, max);
+      // Later games (up to 180 days): only those the feed sends with no price at all (else they would not
+      // show), every 6 hours, after the rest.
+      const far = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t >= PRELOAD_DAYS * 86_400_000
+        && !Object.keys(ev.markets || {}).length && age(ev.id) > 6 * 3600_000 && isWanted(ev, dict, t))
+        .sort((a, b) => Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
+      const ids = [...new Set([...pick, ...live, ...pre, ...far])].slice(0, max);
       const t0 = Date.now(); const t0Now = now();
       for (let i = 0; i < ids.length; i += parallel) await Promise.all(ids.slice(i, i + parallel).map((id) => fetchFull(id).catch(() => {})));
       const got = ids.filter((id) => full.get(id)?.markets && full.get(id).at >= t0Now).length;
@@ -570,7 +575,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         pace.pauseMs = Math.min(10 * 60_000, Math.max(60_000, pace.pauseMs * 2));
         pace.pauseUntil = now() + pace.pauseMs;
       } else if (got / Math.max(1, ids.length) >= 0.8) { pace.max = Math.min(40, pace.max + 5); pace.pauseMs = 0; }
-      state.enrich = { rounds: (state.enrich?.rounds || 0) + 1, at: nowIso(), asked: ids.length, got, ms: Date.now() - t0, waiting: pick.length + live.length + pre.length - ids.length,
+      state.enrich = { rounds: (state.enrich?.rounds || 0) + 1, at: nowIso(), asked: ids.length, got, ms: Date.now() - t0, waiting: pick.length + live.length + pre.length + far.length - ids.length,
         pace: pace.max, pausedUntil: pace.pauseUntil > now() ? new Date(pace.pauseUntil).toISOString() : null };
       // Forget games no longer in the feeds.
       for (const id of full.keys()) if (!betby.stores.live.has(id) && !betby.stores.prematch.has(id)) full.delete(id);
@@ -598,6 +603,17 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
 
   const status = () => ({
     on, primary: primarySource(db), ...state, full: [...full.values()].filter((f) => f.markets).length, collector: betby?.status?.() || null, trackers: betby?.trackerReport?.() || null,
+    // What BETBY's pre-match feed carries, by how far ahead (all its matches / with prices in the feed).
+    ahead: (() => {
+      const t = now(); const out = { '0-7': [0, 0], '7-30': [0, 0], '30-180': [0, 0], '180+': [0, 0] };
+      for (const ev of betby?.stores?.prematch?.values?.() || []) {
+        if (ev?.desc?.type !== 'match') continue;
+        const d = (Number(ev.desc.scheduled) * 1000 - t) / 86_400_000;
+        const k = d < 7 ? '0-7' : d < 30 ? '7-30' : d < 180 ? '30-180' : '180+';
+        out[k][0] += 1; if (Object.keys(ev.markets || {}).length) out[k][1] += 1;
+      }
+      return out;
+    })(),
     leaguesOut: [...skippedLeagues].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, n]) => { const [sport, league, reason] = k.split('|'); return { sport, league, reason, n }; }),
     games: db.prepare("SELECT status, COUNT(*) AS n FROM events WHERE source = 'betby' GROUP BY status").all(),
   });

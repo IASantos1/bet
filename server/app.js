@@ -96,8 +96,12 @@ const REF_COOKIE = 'b62_ref'; // the referral code a visitor arrived with (affil
 const REF_DAYS = 30;
 const SPORTS = ['futebol', 'basquetebol', 'tenis', 'hoquei', 'dardos', 'voleibol', 'andebol', 'futsal', 'tenismesa', 'badminton',
   'futamericano', 'basebol', 'raguebi', 'criquete', 'boxe', 'mma'];
-// The BETBY mini-field's height per sport (% of 0.72 × width + 150 px): a flat court needs less.
+// The BETBY mini-field's height per sport (% of 0.72 × width + 150 px): a flat field needs less. The
+// admin adjusts each sport (setting betby.sizes).
 const BETBY_SIZES = { tenis: 76, tenismesa: 80, badminton: 84, voleibol: 88 };
+const BETBY_SIZE_SPORTS = [['futebol', 'Futebol'], ['basquetebol', 'Basquetebol'], ['tenis', 'Ténis'], ['voleibol', 'Voleibol'], ['andebol', 'Andebol'],
+  ['hoquei', 'Hóquei no gelo'], ['futsal', 'Futsal'], ['tenismesa', 'Ténis de mesa'], ['badminton', 'Badminton'], ['futamericano', 'Futebol americano'],
+  ['basebol', 'Basebol'], ['criquete', 'Críquete'], ['dardos', 'Dardos'], ['raguebi', 'Râguebi'], ['snooker', 'Snooker']];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 // IANA-reserved / non-routable domains that no real customer can use — only bots and scanners register with
@@ -914,6 +918,7 @@ export function createApp(db, {
   // The games the lists show: with BETBY as the main source only BETBY's (and the operator's own), every
   // other feed (WinHouse, the Bzzoiro tennis / basketball / hockey…) left out; otherwise all but BETBY's.
   // Built from constants only (no player input), so it is inlined in the SQL.
+  const betbySizes = () => { const v = getSetting(db, 'betby.sizes', null); return { ...BETBY_SIZES, ...(v && typeof v === 'object' ? v : {}) }; };
   const shownSql = (alias = '') => (primarySource(db) === 'betby' ? `${alias}source IN ('betby', 'manual')` : `${alias}source <> 'betby'`);
   function loadEvents(where, params = [], order = 'e.start_time ASC', limit = 300, { allMarkets = false } = {}) {
     const all = db.prepare(`SELECT e.* FROM events e WHERE (${where}) AND ${shownSql('e.')} ORDER BY ${order} LIMIT ${limit}`).all(...params);
@@ -1136,7 +1141,7 @@ export function createApp(db, {
       casinoArt: casinoArt().map(({ image, zy, oy }) => ({ image, zy, oy })),
       // The BETBY mini-field: the tracker page's origin (its height messages) and each sport's height (% of
       // the plain formula; a flat court like tennis needs less).
-      betbyTracker: betbyFeed?.on ? { origin: (() => { try { return new URL(config.betby.tracker).origin; } catch { return null; } })(), sizes: BETBY_SIZES } : null,
+      betbyTracker: betbyFeed?.on ? { origin: (() => { try { return new URL(config.betby.tracker).origin; } catch { return null; } })(), sizes: betbySizes() } : null,
     });
   });
 
@@ -3742,6 +3747,20 @@ export function createApp(db, {
     setSetting(db, 'feed.primary', primary);
     if (primary === 'betby') betbyFeed.sync();
     res.json({ primary, betby: betbyFeed?.status() || null });
+  });
+  // BETBY mini-field size, per sport: its height as a % of the natural size (100 = the plain formula).
+  // Each sport's field has its own shape (tennis tall, basketball wide and short); phone and PC alike.
+  admin.get('/betby-size', (_req, res) => res.json({ sizes: betbySizes(), sports: BETBY_SIZE_SPORTS, enabled: !!betbyFeed?.on }));
+  admin.post('/betby-size', (req, res) => {
+    const body = req.body || {};
+    const saved = { ...betbySizes() };
+    for (const [sp] of BETBY_SIZE_SPORTS) {
+      if (body[sp] === undefined || body[sp] === null) continue;
+      const v = Number(body[sp]);
+      if (Number.isFinite(v)) saved[sp] = Math.max(40, Math.min(200, Math.round(v)));
+    }
+    setSetting(db, 'betby.sizes', saved);
+    res.json({ sizes: saved });
   });
   admin.post('/feed/betby-sync', (_req, res) => res.json(betbyFeed ? (betbyFeed.sync(), betbyFeed.status()) : { error: 'Importador BETBY não iniciado.' }));
   // A few real games exactly as the feed sends them (for building the BETBY importer).
