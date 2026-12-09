@@ -177,15 +177,78 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     return [...new Set(list.map(String).filter((v) => /^\d+$/.test(v)))];
   };
 
+  // BETBY's feed comes as SNAPSHOTS (as the BET62APOSTASESPORTIVAS reader found): the index lists a few
+  // versions (top / rest) and each one is the complete picture of its games; every ~30 s new versions
+  // come and the old ones leave. So the board is REBUILT from the current versions, never merged into
+  // the previous one: a market or a line that is not there any more (suspended in a dangerous moment,
+  // gone after a goal — "over 4.5" at 4-2) disappears instead of staying with its old odd, and a game
+  // that is not there leaves. A market whose content did not change keeps its object (the importer
+  // works a market out again only when its object changes) and a game's updatedAt moves only on a change.
+  const applied = { live: new Set(), prematch: new Set() };
+  const readAt = { live: 0, prematch: 0 };
+  const READ_EVERY = { live: 0, prematch: 60_000 }; // the pre-match picture is big: once a minute
+  function rebuild(store, payloads, now = Date.now()) {
+    const next = new Map();
+    for (const payload of payloads) {
+      const events = payload?.events;
+      if (!events || typeof events !== 'object' || Array.isArray(events)) continue;
+      for (const [id, raw] of Object.entries(events)) {
+        if (raw === null) { next.delete(id); continue; }
+        if (!raw || typeof raw !== 'object') continue;
+        const old = store.get(id);
+        const markets = {};
+        let changed = !old;
+        for (const [m, variants] of Object.entries(raw.markets || {})) {
+          if (!variants || typeof variants !== 'object') continue;
+          const clean = {};
+          for (const [v, outcomes] of Object.entries(variants)) if (outcomes && typeof outcomes === 'object') clean[v] = outcomes;
+          if (!Object.keys(clean).length) continue;
+          const prev = old?.markets?.[m];
+          if (prev && JSON.stringify(prev) === JSON.stringify(clean)) markets[m] = prev; else { markets[m] = clean; changed = true; }
+        }
+        if (old && Object.keys(old.markets || {}).some((m) => !(m in markets))) changed = true;
+        const ev = { ...(old || {}), id, markets };
+        for (const k of Object.keys(raw)) if (k !== 'markets') ev[k] = raw[k];
+        if (!raw.desc && old?.desc) ev.desc = old.desc;
+        if (!raw.state && old?.state) ev.state = old.state;
+        if (!raw.score && old?.score) ev.score = old.score;
+        const sc = (x) => `${x?.home_score ?? ''}-${x?.away_score ?? ''}`;
+        if (old && sc(old.score) !== sc(ev.score)) { ev.scoreChangedAt = now; changed = true; }
+        if (old && (JSON.stringify(old.state) !== JSON.stringify(ev.state) || JSON.stringify(old.score) !== JSON.stringify(ev.score))) changed = true;
+        ev.updatedAt = changed ? now : old.updatedAt;
+        next.set(id, ev);
+      }
+    }
+    // In place (the importer holds this Map): games gone leave, the rest take their new picture.
+    for (const id of [...store.keys()]) if (!next.has(id)) store.delete(id);
+    for (const [id, ev] of next) store.set(id, ev);
+  }
+
   async function fetchFeed(feed) {
+    if (Date.now() - readAt[feed] < READ_EVERY[feed]) return;
     const indexUrl = baseUrl + paths[feed];
     const index = await requestJson(feed, indexUrl);
     const store = stores[feed];
     mergeDict(index);
-    applyDeltas(store, index);
     const base = indexUrl.slice(0, indexUrl.lastIndexOf('/'));
-    let versions = versionsOf(index);
-    for (const version of versions) { const payload = await requestJson(feed, `${base}/${version}`).catch(() => null); if (payload) { mergeDict(payload); applyDeltas(store, payload); } }
+    const versions = versionsOf(index);
+    readAt[feed] = Date.now();
+    // The same versions as last time: nothing changed.
+    const same = versions.length === applied[feed].size && versions.every((v) => applied[feed].has(v));
+    if (!same) {
+      const pages = new Array(versions.length).fill(null);
+      let i = 0;
+      await Promise.all(Array.from({ length: Math.min(6, versions.length) }, async () => {
+        while (i < versions.length) { const k = i++; pages[k] = await requestJson(feed, `${base}/${versions[k]}`).catch(() => null); }
+      }));
+      // Only a complete set of pages makes the new picture (a missing one would drop its games).
+      if (pages.every(Boolean)) {
+        for (const p of pages) mergeDict(p);
+        await new Promise((r) => setImmediate(r));
+        rebuild(store, pages);
+        applied[feed] = new Set(versions);
+      } else throw new Error('algumas versões falharam');
+    }
     feeds[feed] = { ...feeds[feed], ok: true, error: null, events: store.size, indexKeys: Object.keys(index || {}).slice(0, 12), versions: versions.length };
   }
 
@@ -664,5 +727,5 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     };
   }
 
-  return { on, poll, diagnose, sample, status, raw, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
+  return { on, poll, diagnose, sample, status, raw, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, rebuild, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
 }

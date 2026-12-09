@@ -375,3 +375,40 @@ test('a BETBY game settles itself: its "Mais mercados" by ids when it ends, goal
   g2.state = { status: 1, match_status: 70 }; g2.updatedAt += 1; f2.sync();
   assert.equal(db2.prepare("SELECT status FROM events WHERE source = 'betby'").get().status, 'cancelled');
 });
+
+test('the feed is rebuilt from its snapshots: a line BETBY no longer sends is gone, a game not sent leaves', () => {
+  const c = namedCollector();
+  const ev = (markets, score = { home_score: '1', away_score: '0' }) => ({ events: { g1: { desc: liverpool.desc, state: { status: 1, match_status: 6 }, score, markets } } });
+  c._internal.rebuild(c.stores.live, [ev({ 18: { 'total=1.5': { 12: { k: '1.5' }, 13: { k: '2.5' } }, 'total=2.5': { 12: { k: '2.9' }, 13: { k: '1.4' } } } })], 1000);
+  const first = c.stores.live.get('g1');
+  assert.deepEqual(Object.keys(first.markets[18]), ['total=1.5', 'total=2.5']);
+  // A goal: BETBY's next picture has no 1.5 line any more.
+  c._internal.rebuild(c.stores.live, [ev({ 18: { 'total=2.5': { 12: { k: '1.6' }, 13: { k: '2.2' } } } }, { home_score: '2', away_score: '0' })], 2000);
+  const after = c.stores.live.get('g1');
+  assert.deepEqual(Object.keys(after.markets[18]), ['total=2.5']);
+  assert.equal(after.scoreChangedAt, 2000);
+  assert.equal(after.updatedAt, 2000);
+  // Nothing changed: same objects, same updatedAt (the importer skips the work).
+  c._internal.rebuild(c.stores.live, [ev({ 18: { 'total=2.5': { 12: { k: '1.6' }, 13: { k: '2.2' } } } }, { home_score: '2', away_score: '0' })], 3000);
+  assert.equal(c.stores.live.get('g1').markets[18], after.markets[18]);
+  assert.equal(c.stores.live.get('g1').updatedAt, 2000);
+  // Not in the picture: gone.
+  c._internal.rebuild(c.stores.live, [{ events: {} }], 4000);
+  assert.equal(c.stores.live.size, 0);
+});
+
+test('in play, lines the score has decided are closed even if a price still comes (over 4.5 at 4-2)', async () => {
+  const { decidedBy } = await import('../server/betbyfeed.js');
+  const d = decidedBy('futebol', { home: 4, away: 2, periods: [[2, 1]], reg: null, overtime: false }, 7);
+  assert.equal(d({ market: 'ou', code: 'O4.5' }), true);
+  assert.equal(d({ market: 'ou', code: 'U4.5' }), true);
+  assert.equal(d({ market: 'ou', code: 'O6.5' }), false);
+  assert.equal(d({ market: 'btts', code: 'Y' }), true);
+  assert.equal(d({ market: 'x', code: '68~1.ª parte - total~mais de 2.5', ids: ['68', 'total=2.5', '12'] }), true); // 1st half over (2-1)
+  assert.equal(d({ market: 'x', code: '19~Casa total~mais de 4.5', ids: ['19', 'total=4.5', '12'] }), false);
+  assert.equal(d({ market: '1x2', code: '1' }), false);
+  const tn = decidedBy('tenis', { home: 1, away: 0, periods: [[6, 4], [2, 1]] }, 9);
+  assert.equal(tn({ market: 'pw', code: '1:1' }), true);  // set 1 over
+  assert.equal(tn({ market: 'pw', code: '2:1' }), false);
+  assert.equal(tn({ market: 'gou', code: 'O12.5' }), true); // 13 games played
+});

@@ -25,6 +25,7 @@ import { blockReason, allowedLeagues, leagueTerms, LEAGUE_TREES } from './winhou
 import { config } from './config.js';
 import { betbyDecide, betbyResult, cancelledStatus, endedStatus } from './betbysettle.js';
 import { settleEvent, settleBet } from './betting.js';
+import { lockedGoalOutcome } from './markets.js';
 
 export const SOURCE = 'betby';
 const SPORT_BY_ID = Object.fromEntries(Object.entries(SPORT_ID).map(([slug, id]) => [id, slug]));
@@ -131,6 +132,40 @@ export function tennisOf(score) {
   const server = Number(score.current_server) === 1 ? 'home' : Number(score.current_server) === 2 ? 'away' : null;
   if (!sets.length && h === null) return null;
   return { set: sets.length || 1, sets, point: h !== null && a !== null ? `${h}-${a}` : null, server };
+}
+
+const lineOfCode = (code) => { const m = /^([OU])(\d+(?:\.\d+)?)$/.exec(String(code)); return m ? { side: m[1], line: Number(m[2]) } : null; };
+// An over / under line the running count has passed: decided for good (counts only go up).
+const passed = (code, count) => { const l = lineOfCode(code); return !!l && Number.isFinite(count) && count > l.line; };
+
+/**
+ * In play: which of a game's selections the score has already decided (so they are closed, not
+ * offered): full-match totals passed, both teams scored, tennis games totals passed, a finished set's
+ * markets, and BETBY's own markets that its settlement rules already decide (betbysettle.js).
+ */
+export function decidedBy(sport, sc, matchStatus) {
+  if (!Number.isInteger(sc?.home) || !Number.isInteger(sc?.away)) return null;
+  const sets = Array.isArray(sc.periods) ? sc.periods : [];
+  const games = sets.reduce((a, g) => a + g[0] + g[1], 0);
+  const r = betbyResult({ sport, status: 'live', home_score: sc.home, away_score: sc.away, reg_home_score: sc.reg?.[0] ?? null, reg_away_score: sc.reg?.[1] ?? null,
+    period_scores: JSON.stringify(sets), wh_overtime: sc.overtime ? 1 : 0 }, matchStatus);
+  return (p) => {
+    if (p.market === 'ou' || p.market === 'btts') return !!lockedGoalOutcome(p.market, p.code, sc.home, sc.away) || (p.market === 'ou' && passed(p.code, sc.home + sc.away));
+    if (p.market === 'gou') return passed(p.code, games);
+    if (p.market === 'pou' || p.market === 'pw') {
+      const m = /^(\d):(.+)$/.exec(p.code);
+      if (!m) return false;
+      const n = Number(m[1]);
+      if (sport === 'tenis' && sets.length > n) return true; // a later set has started: this one is over
+      if (p.market === 'pou') { const g = sets[n - 1]; return !!g && passed(m[2], g[0] + g[1]); }
+      return false;
+    }
+    if (p.market === 'x' && p.ids) {
+      const [, group = '', label = ''] = p.code.split('~');
+      return !!betbyDecide({ marketId: p.ids[0], variant: p.ids[1], outcomeId: p.ids[2], group, label }, r, { settled: true });
+    }
+    return false;
+  };
 }
 
 /** The site's status of a BETBY game, or null to leave it as it is. */
@@ -283,10 +318,18 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   // the games someone is looking at first, then the live ones, then the next pre-match ones.
   const full = new Map(); // BETBY id → { at, markets }
   const viewed = new Map(); // BETBY id → when its page was last opened
-  const FULL_FRESH_LIVE = 2 * 60_000; // a live game's full markets older than this are closed
+  const FULL_FRESH_LIVE = 90_000; // a live game's full markets older than this are closed
   const FULL_FRESH_PRE = 30 * 60_000;
   let enriching = false;
-  const fullOf = (id, live, t) => { const f = full.get(id); return f?.markets && t - f.at < (live ? FULL_FRESH_LIVE : FULL_FRESH_PRE) ? f.markets : null; };
+  // A game's full markets while they still hold: in play, fetched after the last score change (a goal
+  // makes the lines move or go) and not older than FULL_FRESH_LIVE.
+  const fullOf = (id, live, t) => {
+    const f = full.get(id);
+    if (!f?.markets || t - f.at >= (live ? FULL_FRESH_LIVE : FULL_FRESH_PRE)) return null;
+    const ev = betby.stores.live.get(id);
+    if (live && ev?.scoreChangedAt && f.at < ev.scoreChangedAt) return null;
+    return f.markets;
+  };
 
   /** Writes one feed event (when it changed since the last sync). Returns 'skip' | 'ok' | 'finished'. */
   function writeOne(ev, info, t) {
@@ -327,7 +370,9 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       const a = feedM[mid]; const b = fullM[mid];
       let hit = mc.get(mid);
       if (!hit || hit.a !== a || hit.b !== b || hit.ended !== ended) {
-        const variants = b ? { ...b, ...(a || {}) } : a || {};
+        // The feed's own picture of a market wins whole (a line it no longer carries is gone); the full
+        // list fills in only the markets the feed does not carry.
+        const variants = a || b || {};
         const list = []; let markets = 0; let unnamed = 0;
         for (const [variant, outcomes] of Object.entries(variants)) {
           if (!outcomes || typeof outcomes !== 'object') continue;
@@ -369,7 +414,11 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     let cur = written.get(id);
     if (!cur) { cur = new Map(selsOf.all(id).map((r) => [`${r.market}|${r.code}`, `${r.odds_x100}|${r.active}`])); written.set(id, cur); }
     let partial = false;
-    for (const [key, p] of priced) {
+    // In play, a line the score has already decided is never offered (over 4.5 at 4-2, both teams to
+    // score once both have scored, a finished set's winner, the 1st half after half time…).
+    const decided = live ? decidedBy(info.sport, sc, Number.isFinite(ms) ? ms : null) : null;
+    for (const [key, p0] of priced) {
+      const p = p0.open && decided?.(p0) ? { ...p0, open: false } : p0;
       if (!(p.odds > 100)) continue;
       const val = `${p.odds}|${p.open ? 1 : 0}`;
       if (cur.get(key) === val) continue;
@@ -381,7 +430,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       cur.set(key, val);
     }
     for (const [key, val] of cur) {
-      if (val.endsWith('|0') || priced.get(key)?.open) continue;
+      if (val.endsWith('|0') || (priced.get(key)?.open && !decided?.(priced.get(key)))) continue;
       const i = key.indexOf('|');
       closeSel.run(id, key.slice(0, i), key.slice(i + 1));
       cur.set(key, `${val.split('|')[0]}|0`);
@@ -556,8 +605,10 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         if (t - at > 3 * 60_000) { viewed.delete(id); continue; }
         if (age(id) > 20_000) pick.push(id);
       }
-      const live = [...betby.stores.live.values()].filter((ev) => Number(ev.state?.status) === 1 && age(ev.id) > 45_000 && isWanted(ev, dict, t))
-        .sort((a, b) => age(b.id) - age(a.id)).map((ev) => ev.id);
+      // A goal since the last full list: first (its lines moved), then the oldest.
+      const stale = (ev) => !!ev.scoreChangedAt && (full.get(ev.id)?.at || 0) < ev.scoreChangedAt;
+      const live = [...betby.stores.live.values()].filter((ev) => Number(ev.state?.status) === 1 && (age(ev.id) > 45_000 || (stale(ev) && age(ev.id) > 5_000)) && isWanted(ev, dict, t))
+        .sort((a, b) => Number(stale(b)) - Number(stale(a)) || age(b.id) - age(a.id)).map((ev) => ev.id);
       const pre = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t < PRELOAD_DAYS * 86_400_000
         && age(ev.id) > 10 * 60_000 && isWanted(ev, dict, t))
         .sort((a, b) => Number(full.has(a.id)) - Number(full.has(b.id)) || Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
