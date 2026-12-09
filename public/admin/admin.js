@@ -1863,7 +1863,8 @@ function adminFeed(f) {
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="bl-load">Ver ligações</button></div><div id="blOut"></div></div>
   <div class="panel"><h3>Vencedores de competição (WinHouse)</h3>
     <p class="muted">Fórmula 1, Copa do Mundo e outros eventos sem dois lados (um título e a lista de pilotos / equipas). Aparecem no site com "Aposta já"; a liquidação é sua, em Liquidação, quando a competição acabar (nunca são anulados pela regra das 72 h). Aqui vê como a WinHouse os envia e quais estão no site com preços.</p>
-    <div class="form-actions"><button class="ghost-btn btn-sm" data-action="wo-load">Ver eventos</button></div><div id="woOut"></div></div>
+    <div class="form-actions"><button class="ghost-btn btn-sm" data-action="wo-load">Ver eventos</button>
+      <button class="ghost-btn btn-sm" data-action="wo-probe">Perguntar à WinHouse agora</button></div><div id="woOut"></div><pre class="raw hidden" id="woProbe"></pre></div>
   <div class="panel betby-size"><h3>Minicampo BETBY — tamanho</h3>
     <p class="muted">Cada desporto tem um campo com forma diferente (o ténis é alto, o basquetebol largo e baixo). Aqui ajusta a <b>altura</b> do minicampo de cada um: <b>100%</b> é o tamanho normal, menos encolhe (tira faixas vazias), mais aumenta (quando o campo aparece cortado em baixo). Vale para telemóvel e computador. O site muda depois de <b>Guardar</b> (os jogadores veem ao abrir um jogo).</p>
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="bs-load">Ajustar o minicampo</button></div><div id="bsOut"></div></div>
@@ -2829,6 +2830,15 @@ document.addEventListener('click', async (e) => {
         ${(r.unlinked || []).map((g) => `<div class="panel"><b>${esc(g.home)} - ${esc(g.away)}</b> · ${esc(g.sport)} · ${esc(g.competition || '')} · ${esc(g.score)} ${esc(g.clock || '')}${cand(g)}</div>`).join('') || '<p class="muted">Todos os jogos ao vivo têm par.</p>'}`;
       if (action === 'bl-link') toast('Ligado', 'O jogo ficou ligado e os nomes foram guardados.');
     } catch (err) { toast('Erro', err.message, 'error'); }
+    actionEl.disabled = false;
+    return;
+  }
+  if (action === 'wo-probe') {
+    const box = $('#woProbe');
+    actionEl.disabled = true;
+    if (box) { box.textContent = 'A perguntar à WinHouse (pode demorar até 1 minuto)…'; box.classList.remove('hidden'); }
+    try { const r = await api('/api/admin/winhouse/outrights/probe', { method: 'POST', body: {} }); if (box) box.textContent = JSON.stringify(r, null, 2); }
+    catch (err) { if (box) box.textContent = err.message; }
     actionEl.disabled = false;
     return;
   }

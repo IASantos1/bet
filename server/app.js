@@ -3798,6 +3798,26 @@ export function createApp(db, {
         (SELECT COUNT(*) FROM selections s WHERE s.event_id = e.id AND s.active = 1) AS prices FROM events e
         WHERE e.source = 'winhouse' AND e.away = '' AND e.status IN ('scheduled', 'live') ORDER BY e.start_time LIMIT 100`).all(),
   }));
+  // Probe: what WinHouse lists right now for the outright sports (Formula 1, MotoGP, golf, cycling) and
+  // the football items that read like a competition's winner, raw; plus the book's routes that may serve
+  // them (outrights / long term / ante-post / futures). Read only.
+  admin.post('/winhouse/outrights/probe', async (_req, res, next) => {
+    try {
+      if (!winhouse?.enabled) throw new HttpError(409, 'WinHouse desligado.');
+      const out = {};
+      for (const [id, name] of [['40', 'Fórmula 1'], ['190', 'MotoGP'], ['9', 'Golfe'], ['17', 'Ciclismo'], ['1', 'Futebol']]) {
+        const r = await winhouse.prematchBySport(id).catch((err) => ({ ok: false, error: err.message }));
+        const items = r.ok ? eventsOf(r.body) : [];
+        const pick = id === '1' ? items.filter((x) => /mundo|world cup|vencedor|winner|campe[aã]o|outright|melhor marcador|top scorer/i.test(`${x?.name} ${x?.league}`)) : items;
+        out[name] = { status: r.status ?? (r.ok ? 200 : null), error: r.error || null, items: items.length, matching: pick.length,
+          sample: pick.slice(0, 3).map((x) => JSON.stringify(x).slice(0, 1200)),
+          keys: r.ok && r.body && typeof r.body === 'object' ? Object.keys(r.body).slice(0, 15) : null };
+      }
+      const d = await winhouse.discover({}).catch(() => null);
+      out.routes = (d?.routes || []).map((x) => x.path || x).filter((p) => /outright|long|ante|future|winner|special|tournament|champion/i.test(String(p))).slice(0, 40);
+      res.json(out);
+    } catch (err) { next(err); }
+  });
   admin.post('/feed/betby-sync', (_req, res) => res.json(betbyFeed ? (betbyFeed.sync({ force: true }), betbyFeed.status()) : { error: 'Importador BETBY não iniciado.' }));
   // A few real games exactly as the feed sends them (for building the BETBY importer).
   admin.post('/betby/sample', async (_req, res, next) => {
