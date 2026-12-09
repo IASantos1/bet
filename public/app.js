@@ -168,6 +168,18 @@ const inflight = new Map();
  * One API call. A read gives up after `timeoutMs` and, when the network failed (not the server),
  * is tried once more; a write is never repeated (it could be applied twice).
  */
+// Site visits for the admin dashboard: an anonymous id kept in this browser (no personal data), the page
+// shown (its first part: desporto, casino, jogo…) and whether it is a new view or the open page's heartbeat.
+const visitorId = (() => {
+  const fresh = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+  try { let v = localStorage.getItem('bet62_v'); if (!v || !/^[a-z0-9]{8,40}$/.test(v)) { v = fresh(); localStorage.setItem('bet62_v', v); } return v; } catch { return fresh(); }
+})();
+function visitBeacon(view) {
+  const page = (location.hash.replace(/^#\/?/, '').split(/[/?]/)[0] || 'inicio').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 30) || 'inicio';
+  fetch('/api/visit', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ v: visitorId, p: page, view }) }).catch(() => {});
+}
+
 function api(path, { method = 'GET', body, timeoutMs = method === 'GET' ? 15_000 : 30_000 } = {}) {
   if (method !== 'GET') return apiOnce(path, { method, body, timeoutMs });
   if (inflight.has(path)) return inflight.get(path);
@@ -6193,7 +6205,10 @@ function bindChrome() {
     }
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); setSlipOpen(false); const big = $('.expanded'); if (big) toggleExpand(big); } });
-  window.addEventListener('hashchange', () => { state.profileCollapsed = false; render(); });
+  window.addEventListener('hashchange', () => { state.profileCollapsed = false; render(); visitBeacon(true); });
+  visitBeacon(true);
+  // While the page is open and in view: a heartbeat a minute (who is on the site now, admin → Painel).
+  setInterval(() => { if (!document.hidden) visitBeacon(false); }, 60_000);
   // The bottom bar (and the top menu): the tab lights up and the page changes as soon as it is touched,
   // not when the finger lifts.
   document.addEventListener('pointerdown', (e) => {

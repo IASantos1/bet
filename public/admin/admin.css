@@ -946,3 +946,11 @@
 .adm-alerts-empty { padding: 16px; color: #8b909b; font-size: 12.5px; text-align: center; }
 .adm-alerts-btns { display: flex; gap: 6px; flex-wrap: wrap; }
 .totp-tip { margin-top: 8px; }
+
+/* Painel → Visitas */
+.vs-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: #3ddc84; box-shadow: 0 0 0 3px rgba(61, 220, 132, .25); animation: vsPulse 1.6s infinite; }
+@keyframes vsPulse { 50% { box-shadow: 0 0 0 6px rgba(61, 220, 132, 0); } }
+.vs-bars { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; align-items: end; height: 120px; margin: 14px 0 6px; }
+.vs-bar { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; height: 100%; }
+.vs-bar i { display: block; width: 100%; max-width: 46px; min-height: 2px; border-radius: 8px 8px 3px 3px; background: linear-gradient(180deg, #3ddc84, #1f8f52); }
+.vs-bar small { font-size: 11px; color: #9fb0c4; }

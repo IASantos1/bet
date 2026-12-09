@@ -996,7 +996,30 @@ async function refreshBadge() {
 
 // ---------- tabs ----------
 
-function dashboard(s, settle, backups = null, totp = null) {
+// Site visits: who is on the site now, and the views / visitors of today, yesterday, 7 and 30 days.
+const PAGE_NAMES = { inicio: 'Início', desporto: 'Desporto', 'ao-vivo': 'Ao vivo', jogo: 'Página de jogo', casino: 'Casino', promocoes: 'Promoções', perfil: 'Perfil', bonus: 'Bónus VIP', classificacao: 'Classificação' };
+function visitsPanel(v) {
+  if (!v) return '';
+  const n = (x) => Number(x || 0).toLocaleString('pt-PT');
+  const max = Math.max(1, ...v.days.map((d) => d.visitors));
+  const bars = v.days.map((d) => `<div class="vs-bar" title="${esc(d.day)}: ${n(d.visitors)} visitantes, ${n(d.views)} visualizações"><i data-h="${Math.round((d.visitors / max) * 100)}"></i><small>${esc(d.day.slice(8))}/${esc(d.day.slice(5, 7))}</small></div>`).join('');
+  return `<div class="panel" id="visitsPanel"><div class="adm-panel-heading"><div><span class="adm-eyebrow">SITE</span><h3>Visitas</h3></div>
+      <span class="adm-panel-count"><span class="vs-dot"></span>${n(v.online.now)} agora</span></div>
+    <div class="adm-cards">
+      <div class="adm-card green"><small>Ativos agora</small><strong>${n(v.online.now)}</strong><em>${n(v.online.signed)} com sessão iniciada · últimos 3 min</em></div>
+      <div class="adm-card blue"><small>Hoje</small><strong>${n(v.today.visitors)}</strong><em>visitantes · ${n(v.today.views)} visualizações</em></div>
+      <div class="adm-card gold"><small>Ontem</small><strong>${n(v.yesterday.visitors)}</strong><em>visitantes · ${n(v.yesterday.views)} visualizações</em></div>
+      <div class="adm-card"><small>Últimos 7 / 30 dias</small><strong>${n(v.week.visitors)} / ${n(v.month.visitors)}</strong><em>visitantes diferentes</em></div>
+    </div>
+    <div class="vs-bars">${bars}</div>
+    ${v.online.pages.length ? `<p class="muted">Agora em: ${v.online.pages.map(([p, c]) => `${esc(PAGE_NAMES[p] || p)} ${n(c)}`).join(' · ')}</p>` : ''}
+    <p class="muted">Conta só o site (o painel e as contas de administrador não contam). Cada navegador conta como um visitante; não são guardados dados pessoais nem IPs.</p></div>`;
+}
+
+/** The bars' heights (set from JS: no inline styles under the CSP). */
+function applyVisitBars() { for (const i of document.querySelectorAll('.vs-bar i[data-h]')) i.style.setProperty('height', `${Math.max(2, Number(i.dataset.h) || 0)}%`); }
+
+function dashboard(s, settle, backups = null, totp = null, visits = null) {
   const card = (icon, label, value, sub = '', tone = '') => `<div class="adm-card ${tone}"><span class="adm-card-icon">${adminIcon(icon, 19)}</span><small>${esc(label)}</small><strong>${esc(value)}</strong>${sub ? `<em>${esc(sub)}</em>` : ''}</div>`;
   const alert = s.pendingWithdrawals ? `<button class="adm-alert" data-tab="levantamentos"><span class="adm-alert-icon">${adminIcon('warning', 17)}</span><span>${s.pendingWithdrawals} levantamento(s) pendente(s) a aguardar aprovação — total ${esc(money(s.pendingWithdrawalAmount))}</span><span class="adm-alert-arrow">→</span></button>` : '';
   const sm = settle?.summary || {};
@@ -1017,6 +1040,7 @@ function dashboard(s, settle, backups = null, totp = null) {
       ${card('wallet', 'Pago hoje', money(sm.paidToday), '', 'gold')}
       ${card('trend', 'Margem hoje', money(sm.marginToday), '', 'green')}
     </div>
+    ${visitsPanel(visits)}
     ${securityPanel(totp)}
     ${backupsPanel(backups)}
     <div class="panel adm-shortcut-panel"><div class="adm-panel-heading"><div><span class="adm-eyebrow">ACESSO RÁPIDO</span><h3>Atalhos de operação</h3></div><span class="adm-panel-count">${TABS.length - 1} atalhos</span></div><div class="adm-shortcuts">
@@ -1119,12 +1143,22 @@ async function loadTab() {
   try {
     const tab = state.tab;
     if (tab === 'painel') {
-      const [s, settle, backups, totp] = await Promise.all([
+      const [s, settle, backups, totp, visits] = await Promise.all([
         api('/api/admin/stats'), api('/api/admin/settlement').catch(() => null),
         api('/api/admin/backups').catch(() => null), api('/api/admin/2fa').catch(() => null),
+        api('/api/admin/visits').catch(() => null),
       ]);
       state.stats = s;
-      main.innerHTML = dashboard(s, settle, backups, totp);
+      main.innerHTML = dashboard(s, settle, backups, totp, visits);
+      applyVisitBars();
+      // "Online now" refreshes on its own while the Painel is open.
+      clearInterval(state.visitsTimer);
+      state.visitsTimer = setInterval(async () => {
+        const box = $('#visitsPanel');
+        if (!box || state.tab !== 'painel') { clearInterval(state.visitsTimer); return; }
+        const v = await api('/api/admin/visits').catch(() => null);
+        if (v) { box.outerHTML = visitsPanel(v); applyVisitBars(); }
+      }, 30_000);
     }
     else if (tab === 'novo') main.innerHTML = adminNewEvent();
     else if (tab === 'feed') main.innerHTML = adminFeed(await api('/api/admin/feed'));

@@ -5,6 +5,7 @@ import { loopDelay } from './loopdelay.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
+import { createVisits } from './visits.js';
 import { parseLivestream, sessionRefused } from './whlive.js';
 import { divisionOf } from './footballdivisions.js';
 import { COUNTRY_SPORTS, leagueCountry } from './countryleagues.js';
@@ -873,6 +874,7 @@ export function createApp(db, {
   };
 
   // Markets the operator hid, per sport (admin → Catálogo de mercados): 'x:<provider id>' or ours ('ml', '1x2'…).
+  const visits = createVisits(db);
   const hiddenMarkets = () => getSetting(db, 'markets.hidden', {}) || {};
   const marketKeyOf = (s) => (s.market === 'x' ? `x:${splitSpecial(s.code)?.id}` : s.market);
   const isHidden = (hidden, sport, s) => !!hidden[sport]?.includes(marketKeyOf(s));
@@ -1078,6 +1080,15 @@ export function createApp(db, {
   }
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
+
+  // Site visits (admin → Painel): a page shown on the public site, or its heartbeat. Administrators
+  // browsing the site are not counted (and the admin panel never sends any).
+  app.post('/api/visit', (req, res) => {
+    if (req.user?.role !== 'admin') {
+      visits.hit({ visitor: req.body?.v, page: req.body?.p, view: req.body?.view === true, userId: req.user?.id || null });
+    }
+    res.status(204).end();
+  });
 
   // Maintenance screen, switched in the admin (e.g. while WinHouse is down): the whole site, or only
   // sports (the casino stays open). Meanwhile bets and cash-out are refused, and casino games too
@@ -2932,6 +2943,7 @@ export function createApp(db, {
     res.json({ entries: db.prepare('SELECT id, admin_email AS admin, method, path, detail, ip, created_at AS at FROM admin_audit ORDER BY id DESC LIMIT ?').all(limit) });
   });
 
+  admin.get('/visits', (_req, res) => res.json(visits.report()));
   admin.get('/stats', (_req, res) => {
     const one = (sql, ...p) => db.prepare(sql).get(...p);
     const users = one("SELECT COUNT(*) AS n FROM users WHERE role = 'user'").n;
