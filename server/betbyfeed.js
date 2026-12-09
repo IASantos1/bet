@@ -461,8 +461,12 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   const budget = { left: WRITE_BUDGET };
 
   /** Writes the games that changed since the last call; quick when nothing moved. */
-  function sync() {
-    if (!on) return state;
+  // Only while BETBY is the main source — or while BETBY games still have open bets (they settle):
+  // with WinHouse as the main source the importer otherwise stays idle.
+  const hasOpenLegs = db.prepare("SELECT 1 FROM bet_legs l JOIN events e ON e.id = l.event_id WHERE l.status = 'open' AND e.source = 'betby' LIMIT 1");
+  const needed = () => primarySource(db) === 'betby' || !!hasOpenLegs.get();
+  function sync({ force = false } = {}) {
+    if (!on || (!force && !needed())) return state;
     const t = now();
     let events = 0; let finished = 0; let skipped = 0;
     state.selections = 0;

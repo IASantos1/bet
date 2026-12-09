@@ -912,9 +912,15 @@ export function createApp(db, {
   const hideForeign = () => getSetting(db, 'events.hideForeign', true) !== false;
   const foreignName = (e) => FOREIGN_NAME_RE.test(e.home || '') || FOREIGN_NAME_RE.test(e.away || '');
 
-  // The SportScore court (tennis / cricket mini-field) is switched off: the mini-field is BETBY's.
-  // The setting court.sportscore=true brings it back (never for a BETBY game).
-  const courtOn = (e) => getSetting(db, 'court.sportscore', false) === true && e?.source !== 'betby' && theSportsCourt.covers(e);
+  // The SportScore court (tennis / cricket mini-field): with BETBY as the main source it is off (the
+  // mini-field is BETBY's); with WinHouse it works as before. The setting court.sportscore (true / false)
+  // forces it either way. Never on a BETBY game.
+  const courtOn = (e) => {
+    if (e?.source === 'betby') return false;
+    const forced = getSetting(db, 'court.sportscore', null);
+    const on = forced === true || forced === false ? forced : primarySource(db) !== 'betby';
+    return on && theSportsCourt.covers(e);
+  };
   // The games the lists show: with BETBY as the main source only BETBY's (and the operator's own), every
   // other feed (WinHouse, the Bzzoiro tennis / basketball / hockey…) left out; otherwise all but BETBY's.
   // Built from constants only (no player input), so it is inlined in the SQL.
@@ -3762,7 +3768,7 @@ export function createApp(db, {
     setSetting(db, 'betby.sizes', saved);
     res.json({ sizes: saved });
   });
-  admin.post('/feed/betby-sync', (_req, res) => res.json(betbyFeed ? (betbyFeed.sync(), betbyFeed.status()) : { error: 'Importador BETBY não iniciado.' }));
+  admin.post('/feed/betby-sync', (_req, res) => res.json(betbyFeed ? (betbyFeed.sync({ force: true }), betbyFeed.status()) : { error: 'Importador BETBY não iniciado.' }));
   // A few real games exactly as the feed sends them (for building the BETBY importer).
   admin.post('/betby/sample', async (_req, res, next) => {
     try {

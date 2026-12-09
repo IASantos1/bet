@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { openDb, nowIso, setSetting } from '../server/db.js';
 import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource, specialMarket, tennisOf } from '../server/betbyfeed.js';
 import { createBetby } from '../server/betby.js';
+
+// A database with BETBY as the main source (the importer is idle otherwise).
+const bbDb = () => { const d = openDb(':memory:'); setSetting(d, 'feed.primary', 'betby'); return d; };
 import { settleEvent } from '../server/betting.js';
 
 // The dictionary and games as BETBY sent them (admin → "Amostra de jogos BETBY").
@@ -83,7 +86,7 @@ function fakeBetby(events) {
 }
 
 test('the importer writes the games and their prices, closes blocked prices, settles a finished game', () => {
-  const db = openDb(':memory:');
+  const db = bbDb();
   let t = NOW;
   const betby = fakeBetby([structuredClone(liverpool)]);
   const feed = createBetbyFeed(db, { betby, now: () => t });
@@ -121,7 +124,7 @@ test('the main source: BETBY games are listed only when BETBY is the main source
   const { createApp } = await import('../server/app.js');
   const db = openDb(':memory:');
   const feed = createBetbyFeed(db, { betby: fakeBetby([structuredClone(liverpool)]), now: () => NOW });
-  feed.sync();
+  feed.sync({ force: true });
   const ts = nowIso();
   const wh = Number(db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, source, external_id, created_at, updated_at)
     VALUES ('futebol', 'Liga', 'Benfica', 'Braga', ?, 'scheduled', 'winhouse', 'w1', ?, ?)`).run(new Date(Date.now() + 3600_000).toISOString(), ts, ts).lastInsertRowid);
@@ -168,7 +171,7 @@ test('every other BETBY market comes in as "Mais mercados", named from the catal
 });
 
 test('full markets: fetched per game, written as "Mais mercados", only the prices that moved', async () => {
-  const db = openDb(':memory:');
+  const db = bbDb();
   setSetting(db, 'feed.primary', 'betby');
   const c = namedCollector();
   for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
@@ -276,7 +279,7 @@ test('tennis games markets settle as ours; unnamed outcomes are found in any gro
 });
 
 test('a game in play gone from the feeds leaves the board; finished when BETBY had said it ended', () => {
-  const db = openDb(':memory:');
+  const db = bbDb();
   const t = NOW;
   const a = structuredClone(liverpool);
   const b = { ...structuredClone(liverpool), id: 'b2', desc: { ...liverpool.desc, competitors: [{ name: 'Arsenal' }, { name: 'Chelsea' }] } };
@@ -326,7 +329,7 @@ test('BETBY markets settled by their Betradar ids (the BET62APOSTASESPORTIVAS ru
 });
 
 test('a BETBY game settles itself: its "Mais mercados" by ids when it ends, goal lines in play after the VAR delay', () => {
-  const db = openDb(':memory:');
+  const db = bbDb();
   let t = NOW;
   const c = namedCollector();
   for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
@@ -366,7 +369,7 @@ test('a BETBY game settles itself: its "Mais mercados" by ids when it ends, goal
   game.state = { status: 4, match_status: 100 }; game.updatedAt += 1; t += 60_000; feed.sync();
   assert.equal(status(second), 'won');
   // A cancelled game voids.
-  const db2 = openDb(':memory:');
+  const db2 = bbDb();
   const g2 = structuredClone(game); g2.state = { status: 1, match_status: 6 };
   const c2 = namedCollector(); for (const k of Object.keys(dict)) Object.assign(c2.dict[k], dict[k]);
   c2.stores.live.set(g2.id, g2);
@@ -411,4 +414,13 @@ test('in play, lines the score has decided are closed even if a price still come
   assert.equal(tn({ market: 'pw', code: '1:1' }), true);  // set 1 over
   assert.equal(tn({ market: 'pw', code: '2:1' }), false);
   assert.equal(tn({ market: 'gou', code: 'O12.5' }), true); // 13 games played
+});
+
+test('with WinHouse as the main source the BETBY importer stays idle (unless BETBY games still have open bets)', () => {
+  const db = openDb(':memory:');
+  const feed = createBetbyFeed(db, { betby: fakeBetby([structuredClone(liverpool)]), now: () => NOW });
+  feed.sync();
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE source = 'betby'").get().n, 0);
+  feed.sync({ force: true }); // the admin's "Importar BETBY agora"
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE source = 'betby'").get().n, 1);
 });
