@@ -70,4 +70,4 @@ export function scoreTeams(a, b) {
 export function sameTeam(a, b) { return scoreTeams(a, b) >= 0.5; }
 
 // Our sport slug → BETBY/Betradar sport id (the collector reads the BETBY event's sport from this).
-export const SPORT_ID = { futebol: '1', basquetebol: '2', tenis: '5', hoquei: '4', andebol: '6', voleibol: '23', basebol: '3', criquete: '21', futamericano: '16', raguebi: '12', dardos: '22', tenismesa: '20', badminton: '31', futsal: '29', boxe: '10', mma: '117' };
+export const SPORT_ID = { futebol: '1', basquetebol: '2', tenis: '5', hoquei: '4', andebol: '6', voleibol: '23', basebol: '3', criquete: '21', futamericano: '16', raguebi: '12', dardos: '22', tenismesa: '20', badminton: '31', futsal: '29', boxe: '10', mma: '117', snooker: '19' };

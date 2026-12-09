@@ -905,6 +905,13 @@ export function createApp(db, {
   // Leagues the operator switched off in the admin (by normalized name). Hidden from the whole site at
   // once, reversibly (nothing is deleted — switching a league back on brings its games straight back).
   const blockedLeagues = () => { const s = getSetting(db, 'leagues.blocked', null); return new Set(Array.isArray(s) ? s.map(leagueKey) : []); };
+  // Switched on at the operator's request (Dec 2026): snooker's World Shoot-Out and rugby's Champions Cup
+  // and Pro D2, should they be on the blocked list. Once.
+  if (!getSetting(db, 'leagues.unblocked.2026-12', false)) {
+    const list = getSetting(db, 'leagues.blocked', null);
+    if (Array.isArray(list)) setSetting(db, 'leagues.blocked', list.filter((n) => !/snooker|championscup|prod2/.test(leagueKey(n))));
+    setSetting(db, 'leagues.unblocked.2026-12', true);
+  }
   // Hide games whose team names arrive untranslated — in a non-Latin script (Chinese, Japanese, Korean,
   // Cyrillic, Arabic, Hebrew, Thai…). A Portuguese player can't read them, so they are blocked from the
   // board automatically. On by default; the admin can turn it off with the setting events.hideForeign=false.
