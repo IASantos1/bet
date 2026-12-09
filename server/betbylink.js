@@ -24,6 +24,9 @@ const WIDE_MS = 3 * 3600_000;
 const STRONG = 0.85; // one team "clearly the same"
 const GOOD = 0.6;    // both teams like this: a pair by names
 const MISMATCH_MS = 4 * 60_000; // scores disagreeing this long: the pair is dropped
+const VIRTUAL = /\((V|E)\)|\bvirtual\b|\bsimulated\b|\bcyber\b|\be-?sports?\b|\bsrl\b|\(\d+x\d+ ?min\)/i;
+// The games without a pair are listed by how much the pairing matters (football first: penalties).
+const SPORT_ORDER = ['futebol', 'futsal', 'andebol', 'hoquei', 'basquetebol', 'voleibol', 'tenis'];
 
 /** "63'" / "45+2'" → minutes, or null. */
 const minuteOf = (clock) => { const m = /^(\d+)(?:\+(\d+))?'/.exec(String(clock || '').trim()); return m ? Number(m[1]) + Number(m[2] || 0) : null; };
@@ -81,6 +84,8 @@ export function createBetbyLink(db, { betby, log = () => {}, now = () => Date.no
         if (!d || d.type !== 'match' || d.virtual || String(d.sport) !== sportId) continue;
         const names = teamsOf(ev);
         if (!names) continue;
+        // Virtual / e-sports games ("Rajasthan (V)", "Virtual Cricket", "(E)") are never a real game's pair.
+        if (VIRTUAL.test(`${names[0]} ${names[1]} ${leagueText(ev)}`)) continue;
         const gap = Number.isFinite(start) ? Math.abs(Number(d.scheduled) * 1000 - start) : 0;
         if (gap > WIDE_MS) continue;
         const straight = [nameScore(e.sport, e.home, names[0]), nameScore(e.sport, e.away, names[1])];
@@ -198,7 +203,9 @@ export function createBetbyLink(db, { betby, log = () => {}, now = () => Date.no
   /** Admin: the links, and the games in play left without a pair with their best candidates. */
   function report() {
     const t = now();
-    const live = db.prepare("SELECT id, sport, competition, home, away, start_time, status, home_score, away_score, clock FROM events WHERE source = 'winhouse' AND status = 'live' ORDER BY sport, start_time LIMIT 400").all();
+    const rank = (sp) => { const i = SPORT_ORDER.indexOf(sp); return i < 0 ? 99 : i; };
+    const live = db.prepare("SELECT id, sport, competition, home, away, start_time, status, home_score, away_score, clock FROM events WHERE source = 'winhouse' AND status = 'live' ORDER BY sport, start_time LIMIT 400").all()
+      .sort((a, b) => rank(a.sport) - rank(b.sport));
     const bySport = {};
     const unlinked = [];
     for (const e of live) {
