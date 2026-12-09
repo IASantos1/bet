@@ -69,8 +69,10 @@ export function createSettlementEngine(db, {
     // Provider markets still open on a match that ended a while ago: read once more, else voided.
     const specials = db.prepare(
       `SELECT DISTINCT e.id FROM events e JOIN bet_legs l ON l.event_id = e.id AND l.status = 'open'
-        WHERE e.status = 'finished' AND l.market = 'x' AND e.updated_at <= ?`
+        WHERE e.status = 'finished' AND l.market = 'x' AND e.updated_at <= ? AND e.source <> 'betby'`
     ).all(new Date(now - specialVoidHours * H).toISOString());
+    // (A BETBY game's own markets the result does not decide wait for the operator until the 72 h rule
+    // below, as in the BET62APOSTASESPORTIVAS engine.)
     for (const { id } of specials) {
       tx(db, () => {
         settleEvent(db, id, { source: 'engine', note: 'Mercados especiais lidos automaticamente' });

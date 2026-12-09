@@ -538,6 +538,17 @@ CREATE TABLE IF NOT EXISTS race_prizes (
   created_at   TEXT    NOT NULL
 );
 
+-- A BETBY game's 'x' selections: the Betradar market, variant and outcome each came from, so a leg is
+-- settled by what it is (betbysettle.js), not by reading its name.
+CREATE TABLE IF NOT EXISTS betby_outcomes (
+  event_id   INTEGER NOT NULL,
+  code       TEXT    NOT NULL,
+  market_id  TEXT    NOT NULL,
+  variant    TEXT    NOT NULL,
+  outcome_id TEXT    NOT NULL,
+  PRIMARY KEY (event_id, code)
+);
+
 CREATE TABLE IF NOT EXISTS affiliate_audit (
   id            INTEGER PRIMARY KEY,
   actor_user_id INTEGER,

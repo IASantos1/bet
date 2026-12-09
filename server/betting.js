@@ -1,3 +1,4 @@
+import { betbyDecide, betbyResult } from './betbysettle.js';
 import { config } from './config.js';
 import { nowIso, tx } from './db.js';
 import { HttpError } from './security.js';
@@ -420,12 +421,21 @@ export function settleLiveHalves(db, eventId, { varDelayMs = 60_000 } = {}) {
 }
 
 export function settleEvent(db, eventId, { source = 'engine', userId = null, note = null } = {}) {
-  const ev = db.prepare('SELECT sport, home, away, status, home_score, away_score, reg_home_score, reg_away_score, home_games, away_games, retired, period_scores, live_detail, match_stats FROM events WHERE id = ?').get(eventId);
+  const ev = db.prepare('SELECT sport, home, away, status, home_score, away_score, reg_home_score, reg_away_score, home_games, away_games, retired, period_scores, live_detail, match_stats, source, wh_overtime FROM events WHERE id = ?').get(eventId);
   if (!ev || (ev.status !== 'finished' && ev.status !== 'cancelled')) return 0;
   const legs = db.prepare("SELECT id, bet_id, market, code FROM bet_legs WHERE event_id = ? AND status = 'open'").all(eventId);
   const setLeg = db.prepare('UPDATE bet_legs SET status = ? WHERE id = ?');
   const periods = periodsOf(ev);
+  // A BETBY game's own markets: decided by their Betradar ids first (betbysettle.js).
+  const bbOutcome = db.prepare('SELECT market_id, variant, outcome_id FROM betby_outcomes WHERE event_id = ? AND code = ?');
+  const bbResult = ev.source === 'betby' ? betbyResult(ev) : null;
   for (const leg of legs) {
+    if (leg.market === 'x' && bbResult) {
+      const ids = bbOutcome.get(eventId, leg.code);
+      const [, group = '', label = ''] = leg.code.split('~');
+      const out = ids ? betbyDecide({ marketId: ids.market_id, variant: ids.variant, outcomeId: ids.outcome_id, group, label }, bbResult) : null;
+      if (out) { setLeg.run(out, leg.id); continue; }
+    }
     // The provider's own markets: read when they are a period's winner / total, else they wait.
     if (leg.market === 'x') {
       // Tennis set and games markets: read from complete sets only (else they wait for the operator).

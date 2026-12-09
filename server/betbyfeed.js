@@ -23,6 +23,8 @@ import { nowIso, tx, getSetting } from './db.js';
 import { SPORT_ID } from './betby-match.js';
 import { blockReason, allowedLeagues, leagueTerms, LEAGUE_TREES } from './winhouse.js';
 import { config } from './config.js';
+import { betbyDecide, betbyResult, cancelledStatus, endedStatus } from './betbysettle.js';
+import { settleEvent, settleBet } from './betting.js';
 
 export const SOURCE = 'betby';
 const SPORT_BY_ID = Object.fromEntries(Object.entries(SPORT_ID).map(([slug, id]) => [id, slug]));
@@ -34,8 +36,6 @@ export const primarySource = (db) => (getSetting(db, 'feed.primary', 'winhouse')
 const FAKE = /\(E\)|\(\d+x\d+ ?min\)|\bE-?soccer\b|\bEbasket|\bcyber|\bvirtual\b|\bsimulated\b|\besports?\b/i;
 // The pre-match board: games starting within the next week.
 const PREMATCH_DAYS = 7;
-// Betradar match statuses of a match that is over: ended, after extra time, after penalties.
-const ENDED_MS = new Set([100, 110, 120]);
 // A game in play gone from both feeds: hidden at once (its score would freeze); finished when BETBY last
 // said it had ended, else left for the operator / the WinHouse confirmation.
 // An ended match (status 3) waits this long for BETBY's confirmation (4) before it settles anyway.
@@ -165,6 +165,10 @@ export function clockOf(sport, state, now = Date.now()) {
 const pairOf = (o) => (o && Number.isInteger(Number(o.home)) && Number.isInteger(Number(o.away)) ? [Number(o.home), Number(o.away)] : null);
 // Football / futsal periods that are extra time or penalties (not part of regulation time).
 const EXTRA_CODES = new Set([40, 41, 42, 50]);
+const REG_SPORTS = new Set(['futebol', 'futsal', 'hoquei', 'andebol']);
+// Sports where BETBY's 1X2 (market 1) is regular time but the game can go to overtime and the score we
+// keep includes it: the 1X2 stays a BETBY market (settled by its ids: the operator after overtime).
+const OT_1X2 = new Set(['basquetebol', 'futamericano', 'basebol']);
 
 /** Scores of a BETBY game for our columns: final, regulation (after extra time), periods, stats. */
 export function scoresOf(sport, score, state) {
@@ -172,15 +176,18 @@ export function scoresOf(sport, score, state) {
   const periods = (Array.isArray(score?.period_scores) ? score.period_scores : [])
     .filter((p) => Number.isFinite(Number(p?.home_score)) && Number.isFinite(Number(p?.away_score)))
     .sort((a, b) => Number(a.number) - Number(b.number));
-  const football = sport === 'futebol' || sport === 'futsal';
-  const regular = football ? periods.filter((p) => !EXTRA_CODES.has(Number(p.match_status_code))) : periods;
-  const wentExtra = football && periods.some((p) => EXTRA_CODES.has(Number(p.match_status_code)));
-  const reg = wentExtra && regular.length ? regular.reduce((a, p) => [a[0] + Number(p.home_score), a[1] + Number(p.away_score)], [0, 0]) : null;
+  // Sports whose main markets are regular time (football, futsal, ice hockey, handball): their extra
+  // time / overtime / penalties are kept apart and the regulation score is the regular periods'.
+  const regTime = REG_SPORTS.has(sport);
+  const extraOf = (p) => EXTRA_CODES.has(Number(p.match_status_code));
+  const overtime = periods.some(extraOf) || [110, 120].includes(Number(state?.match_status));
+  const regular = regTime ? periods.filter((p) => !extraOf(p)) : periods;
+  const reg = regTime && overtime && regular.length ? regular.reduce((a, p) => [a[0] + Number(p.home_score), a[1] + Number(p.away_score)], [0, 0]) : null;
   const st = score?.statistics || {};
   const stats = { corners: pairOf(st.corners), yellow: pairOf(st.yellow_cards) };
   const ended = statusOf(state) === 'ended';
   return {
-    home, away, reg,
+    home, away, reg, overtime,
     periods: regular.length ? regular.map((p) => [Number(p.home_score), Number(p.away_score)]) : null,
     stats: stats.corners || stats.yellow ? { ...stats, final: ended } : null,
     red: pairOf(st.red_cards),
@@ -245,9 +252,15 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   const synced = new Map(); // BETBY id → the collector's updatedAt last written
   const endedSince = new Map(); // BETBY id → when it was first seen ended (status 3)
   const lastStatus = new Map(); // BETBY id → our status the feed last gave ('live', 'ended'…)
+  const matchStatus = new Map(); // BETBY id → the Betradar match status last seen
   const state = { lastSyncAt: null, events: 0, selections: 0, finished: 0, skipped: 0, error: null, bySport: {} };
 
-  const findEvent = db.prepare('SELECT id, status FROM events WHERE source = ? AND external_id = ?');
+  const findEvent = db.prepare('SELECT id, status, home_score, away_score, ht_home FROM events WHERE source = ? AND external_id = ?');
+  const setScoreAt = db.prepare('UPDATE events SET score_at = ? WHERE id = ?');
+  const setHalfTime = db.prepare('UPDATE events SET ht_home = ?, ht_away = ? WHERE id = ? AND ht_home IS NULL');
+  const setOvertime = db.prepare('UPDATE events SET wh_overtime = 1 WHERE id = ? AND wh_overtime = 0');
+  const keepOutcome = db.prepare('INSERT OR IGNORE INTO betby_outcomes (event_id, code, market_id, variant, outcome_id) VALUES (?, ?, ?, ?, ?)');
+  const toSettle = new Set(); // our ids that finished or were cancelled this round: settled after it
   const insertEvent = db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, home_score, away_score, clock, source, external_id, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const updateEvent = db.prepare(`UPDATE events SET sport = ?, competition = ?, home = ?, away = ?, start_time = ?, status = ?, home_score = ?, away_score = ?, clock = ?,
@@ -276,7 +289,10 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   /** Writes one feed event (when it changed since the last sync). Returns 'skip' | 'ok' | 'finished'. */
   function writeOne(ev, info, t) {
     // BETBY can leave an ended game "in play" with its match status at Ended / AET / AP (100 / 110 / 120).
-    const st = Number(ev.state?.status) === 1 && ENDED_MS.has(Number(ev.state?.match_status)) ? 'ended' : statusOf(ev.state);
+    // Betradar's match status first: cancelled (70) / abandoned… (90–99) voids, 100 and up is over.
+    const ms = Number(ev.state?.match_status);
+    const st = cancelledStatus(ms) ? 'cancelled' : Number(ev.state?.status) === 1 && endedStatus(ms) ? 'ended' : statusOf(ev.state);
+    matchStatus.set(ev.id, Number.isFinite(ms) ? ms : null);
     lastStatus.set(ev.id, st);
     let status = st === 'ended' ? 'live' : st;
     if (st === 'ended') {
@@ -301,7 +317,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     // delta touches it, and the full list is a new object per fetch (so its names are fresh too).
     const fullM = fullOf(ev.id, live, t) || {};
     const feedM = ev.markets || {};
-    const ended = status === 'finished';
+    const ended = status === 'finished' || status === 'cancelled';
     let mc = mcache.get(ev.id);
     if (!mc) { mc = new Map(); mcache.set(ev.id, mc); }
     const mids = new Set([...Object.keys(fullM), ...Object.keys(feedM)]);
@@ -314,7 +330,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         for (const [variant, outcomes] of Object.entries(variants)) {
           if (!outcomes || typeof outcomes !== 'object') continue;
           let sels;
-          if (MAPPED.has(String(mid))) sels = mapMarket(mid, variant, outcomes);
+          if (MAPPED.has(String(mid)) && !(String(mid) === '1' && OT_1X2.has(info.sport))) sels = mapMarket(mid, variant, outcomes);
           else {
             const named = betby.namedMarket?.(ev, mid, variant);
             sels = (info.sport === 'tenis' && gamesMarket(mid, variant, outcomes, named)) || specialMarket(mid, variant, outcomes, named, info.sport);
@@ -326,7 +342,8 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
             const k = Number(cell.k);
             const valid = Number.isFinite(k) && k > 1.0;
             // A blocked price is kept (closed) with its last odd; one without an odd is left out.
-            list.push({ key: `${x.market}|${x.code}`, market: x.market, code: x.code, odds: valid ? Math.round(k * 100) : null, open: valid && cell.b !== 1 && !ended });
+            list.push({ key: `${x.market}|${x.code}`, market: x.market, code: x.code, odds: valid ? Math.round(k * 100) : null, open: valid && cell.b !== 1 && !ended,
+              ids: x.market === 'x' ? [String(mid), variant, String(x.outcome)] : null });
           }
         }
         hit = { a, b, ended, list, markets, unnamed };
@@ -358,6 +375,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       if (budget.left <= 0) { partial = true; continue; }
       budget.left -= 1;
       upsertSel.run(id, p.market, p.code, p.odds, p.open ? 1 : 0);
+      if (p.ids) keepOutcome.run(id, p.code, ...p.ids);
       cur.set(key, val);
     }
     for (const [key, val] of cur) {
@@ -367,6 +385,13 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       cur.set(key, `${val.split('|')[0]}|0`);
     }
     if (status === 'finished') { written.delete(id); mcache.delete(ev.id); }
+    // For the in-play settlement (settlement.js / betbysettle.js): when the score last moved (VAR delay),
+    // the half-time score once the 1st half is over, and whether the game went to overtime.
+    if (!row || row.home_score !== sc.home || row.away_score !== sc.away) setScoreAt.run(new Date(t).toISOString(), id);
+    const htDone = ms === 31 || ms === 7 || (sc.periods?.length || 0) >= 2 || status === 'finished';
+    if (REG_SPORTS.has(info.sport) && htDone && sc.periods?.[0] && row?.ht_home == null) setHalfTime.run(sc.periods[0][0], sc.periods[0][1], id);
+    if (sc.overtime) setOvertime.run(id);
+    if ((status === 'finished' || status === 'cancelled') && row?.status !== status) toSettle.add(id);
     if (info.sport === 'tenis') {
       const d = tennisOf(ev.score);
       if (d && live) setDetail.run(JSON.stringify(d), id);
@@ -438,17 +463,60 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
           written.delete(row.id); openCount.set(row.id, 0);
           if (lastStatus.get(row.external_id) === 'ended') {
             db.prepare("UPDATE events SET status = 'finished', clock = 'Final', updated_at = ? WHERE id = ?").run(stamp, row.id);
-            finished += 1;
+            finished += 1; toSettle.add(row.id);
+          } else if (lastStatus.get(row.external_id) === 'cancelled') {
+            db.prepare("UPDATE events SET status = 'cancelled', updated_at = ? WHERE id = ?").run(stamp, row.id);
+            toSettle.add(row.id);
           } else db.prepare('UPDATE events SET wh_missing_since = ?, live_odds_at = NULL, updated_at = ? WHERE id = ?').run(stamp, stamp, row.id);
           lastStatus.delete(row.external_id);
         }
       });
+      settleRound(t);
       // A quiet round (nothing written) keeps the last picture.
       if (!Object.keys(state.bySport).length) state.bySport = before;
       Object.assign(state, { lastSyncAt: nowIso(), events, finished, skipped, error: null });
       if (finished) log(`BETBY: ${finished} jogo(s) terminado(s)`);
     } catch (err) { state.error = err.message; log(`BETBY importador: ${err.message}`); }
     return state;
+  }
+
+  // In play, a BETBY market leg is decided only once the score has held this long (VAR).
+  const VAR_MS = 60_000;
+  const outcomeOf = db.prepare('SELECT market_id, variant, outcome_id FROM betby_outcomes WHERE event_id = ? AND code = ?');
+  /**
+   * Settlement after each round (the BET62APOSTASESPORTIVAS rules, betbysettle.js): the games that
+   * finished or were cancelled are settled at once (every market: ours by the score, BETBY's by their
+   * ids); in play, BETBY's goal lines and 1st-half markets already decided are settled once the score
+   * has held for the VAR delay. Our own in-play markets are the settlement engine's (every minute).
+   */
+  function settleRound(t) {
+    for (const id of toSettle) {
+      try { tx(db, () => settleEvent(db, id, { source: 'feed', note: 'Resultado da BETBY' })); } catch (err) { log(`BETBY liquidação ${id}: ${err.message}`); }
+    }
+    toSettle.clear();
+    const live = db.prepare(`SELECT DISTINCT e.id, e.external_id, e.sport, e.status, e.home_score, e.away_score, e.reg_home_score, e.reg_away_score,
+        e.period_scores, e.wh_overtime, e.score_at FROM events e JOIN bet_legs l ON l.event_id = e.id AND l.status = 'open' AND l.market = 'x'
+        WHERE e.source = ? AND e.status = 'live'`).all(SOURCE);
+    for (const ev of live) {
+      const held = ev.score_at && t - Date.parse(ev.score_at) >= VAR_MS;
+      if (!held) continue;
+      const r = betbyResult(ev, matchStatus.get(ev.external_id) ?? null);
+      try {
+        tx(db, () => {
+          const bets = new Set();
+          for (const leg of db.prepare("SELECT id, bet_id, code FROM bet_legs WHERE event_id = ? AND market = 'x' AND status = 'open'").all(ev.id)) {
+            const ids = outcomeOf.get(ev.id, leg.code);
+            if (!ids) continue;
+            const [, group = '', label = ''] = leg.code.split('~');
+            const out = betbyDecide({ marketId: ids.market_id, variant: ids.variant, outcomeId: ids.outcome_id, group, label }, r, { settled: true });
+            if (!out) continue;
+            db.prepare('UPDATE bet_legs SET status = ? WHERE id = ?').run(out, leg.id);
+            bets.add(leg.bet_id);
+          }
+          for (const b of bets) settleBet(db, b);
+        });
+      } catch (err) { log(`BETBY liquidação ao vivo ${ev.id}: ${err.message}`); }
+    }
   }
 
   /** Fetches one game's full markets (and its player names). */

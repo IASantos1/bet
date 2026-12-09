@@ -294,3 +294,84 @@ test('a game in play gone from the feeds leaves the board; finished when BETBY h
   assert.ok(row(a.id).wh_missing_since);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM selections s JOIN events e ON e.id = s.event_id WHERE e.external_id = ? AND s.active = 1").get(a.id).n, 0);
 });
+
+test('BETBY markets settled by their Betradar ids (the BET62APOSTASESPORTIVAS rules)', async () => {
+  const { betbyDecide, betbyResult } = await import('../server/betbysettle.js');
+  const ev = { sport: 'futebol', status: 'finished', home_score: 3, away_score: 1, period_scores: JSON.stringify([[1, 0], [2, 1]]) };
+  const r = betbyResult(ev);
+  const d = (marketId, variant, outcomeId, extra = {}) => betbyDecide({ marketId, variant, outcomeId, ...extra }, r);
+  assert.equal(d('68', 'total=0.5', '12'), 'won');    // 1st half over 0.5 (1-0)
+  assert.equal(d('69', 'total=1.5', '13'), 'won');    // home 1st half under 1.5
+  assert.equal(d('90', 'total=2.5', '13'), 'lost');   // 2nd half: 3 goals
+  assert.equal(d('19', 'total=2.5', '12'), 'won');    // home total 3
+  assert.equal(d('20', 'total=1', '13'), 'void');     // away total 1, whole line
+  assert.equal(d('20', 'total=1.25', '13'), null);    // quarter line: the operator
+  assert.equal(d('60', '', '1'), 'won');              // 1st half 1X2: home
+  assert.equal(d('83', '', '1'), 'won');              // 2nd half 2-1
+  assert.equal(d('14', 'hcp=0:2', '1713'), 'lost');   // European handicap: 3-3 → draw (1712)
+  assert.equal(d('14', 'hcp=0:2', '1712'), 'won');
+  assert.equal(d('999', '', '1', { group: 'Resultado exato', label: '3:1' }), 'won');
+  assert.equal(d('999', '', '1', { group: 'Resultado exato', label: '2:1' }), 'lost');
+  assert.equal(d('139', '', '1', { group: 'Total de cantos' }), null); // corners: the operator
+  // In play: an over passed is won, an under lost; a line not passed waits.
+  const live = betbyResult({ ...ev, status: 'live', period_scores: JSON.stringify([[1, 0]]) }, 6);
+  assert.equal(betbyDecide({ marketId: '19', variant: 'total=2.5', outcomeId: '12' }, live), 'won');
+  assert.equal(betbyDecide({ marketId: '20', variant: 'total=1.5', outcomeId: '12' }, live), null);
+  assert.equal(betbyDecide({ marketId: '60', variant: '', outcomeId: '1' }, live), null); // 1st half not over yet
+  assert.equal(betbyDecide({ marketId: '60', variant: '', outcomeId: '1' }, betbyResult({ ...ev, status: 'live', period_scores: JSON.stringify([[1, 0]]) }, 31)), 'won');
+  // Cancelled: void.
+  assert.equal(betbyDecide({ marketId: '19', variant: 'total=2.5', outcomeId: '12' }, betbyResult({ ...ev, status: 'cancelled' })), 'void');
+  // Another sport's regular-time 1X2 after overtime: the operator.
+  assert.equal(betbyDecide({ marketId: '1', variant: '', outcomeId: '1' }, betbyResult({ sport: 'basquetebol', status: 'finished', home_score: 101, away_score: 99, wh_overtime: 1 })), null);
+});
+
+test('a BETBY game settles itself: its "Mais mercados" by ids when it ends, goal lines in play after the VAR delay', () => {
+  const db = openDb(':memory:');
+  let t = NOW;
+  const c = namedCollector();
+  for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
+  c._internal.setCatalog({ at: Date.now(), markets: new Map([
+    ['19', { id: '19', name: '{$competitor1} total', variants: { x: [{ outcomes: [{ id: '12', name: 'mais de {total}' }, { id: '13', name: 'menos de {total}' }] }] } }],
+    ['68', { id: '68', name: '1.ª parte - total', variants: { x: [{ outcomes: [{ id: '12', name: 'mais de {total}' }, { id: '13', name: 'menos de {total}' }] }] } }],
+    ['90', { id: '90', name: '2.ª parte - total', variants: { x: [{ outcomes: [{ id: '12', name: 'mais de {total}' }, { id: '13', name: 'menos de {total}' }] }] } }],
+  ]) });
+  const game = structuredClone(liverpool);
+  game.markets[19] = { 'total=1.5': { 12: { k: '1.5' }, 13: { k: '2.4' } } };
+  game.markets[68] = { 'total=2.5': { 12: { k: '3.5' }, 13: { k: '1.2' } } };
+  game.markets[90] = { 'total=1.5': { 12: { k: '2.5' }, 13: { k: '1.5' } } };
+  c.stores.live.set(game.id, game);
+  const feed = createBetbyFeed(db, { betby: c, now: () => t });
+  feed.sync();
+  const ev = db.prepare("SELECT id FROM events WHERE source = 'betby'").get();
+  const uid = Number(db.prepare("INSERT INTO users (email, name, birthdate, password_hash, balance_cents, created_at) VALUES ('s@x.pt','S','1990-01-01','x',0,?)").run(nowIso()).lastInsertRowid);
+  const bet = (code) => {
+    const sel = db.prepare("SELECT id, odds_x100 FROM selections WHERE event_id = ? AND market = 'x' AND code = ?").get(ev.id, code);
+    assert.ok(sel, code);
+    const b = Number(db.prepare("INSERT INTO bets (user_id, type, stake_cents, total_odds, potential_cents, created_at, real_stake_cents) VALUES (?, 'single', 1000, ?, ?, ?, 1000)").run(uid, sel.odds_x100 / 100, sel.odds_x100 * 10, nowIso()).lastInsertRowid);
+    db.prepare("INSERT INTO bet_legs (bet_id, event_id, selection_id, market, code, odds_x100) VALUES (?, ?, ?, 'x', ?, ?)").run(b, ev.id, sel.id, code, sel.odds_x100);
+    return b;
+  };
+  const home = bet('19~Liverpool LFC total~mais de 1.5');   // home has 2: decided in play
+  const half = bet('68~1.ª parte - total~menos de 2.5');    // 1st half over (1-1): under 2.5 decided in play
+  const second = bet('90~2.ª parte - total~menos de 1.5');  // 2nd half (1-0 so far): only at the end
+  const status = (b) => db.prepare('SELECT status FROM bets WHERE id = ?').get(b).status;
+  // Score has not held 60 s yet: nothing.
+  t += 10_000; game.updatedAt += 1; feed.sync();
+  assert.equal(status(home), 'open');
+  t += 70_000; game.updatedAt += 1; feed.sync();
+  assert.equal(status(home), 'won');
+  assert.equal(status(half), 'won');
+  assert.equal(status(second), 'open');
+  // The game ends (confirmed): the rest by ids.
+  game.state = { status: 4, match_status: 100 }; game.updatedAt += 1; t += 60_000; feed.sync();
+  assert.equal(status(second), 'won');
+  // A cancelled game voids.
+  const db2 = openDb(':memory:');
+  const g2 = structuredClone(game); g2.state = { status: 1, match_status: 6 };
+  const c2 = namedCollector(); for (const k of Object.keys(dict)) Object.assign(c2.dict[k], dict[k]);
+  c2.stores.live.set(g2.id, g2);
+  const f2 = createBetbyFeed(db2, { betby: c2, now: () => t });
+  f2.sync();
+  g2.state = { status: 1, match_status: 70 }; g2.updatedAt += 1; f2.sync();
+  assert.equal(db2.prepare("SELECT status FROM events WHERE source = 'betby'").get().status, 'cancelled');
+});
