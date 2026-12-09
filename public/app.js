@@ -581,7 +581,7 @@ function oddsButtons(e, { labels = 'code' } = {}) {
     // Main market closed or not worth it (a big lead), other markets open: straight to them.
     if (mainGone && e.marketCount > 0) return `<a class="odds-state bet-now" href="#/jogo/${e.id}">Aposte já</a>`;
     // Nothing open (goal, penalty, card, VAR…): suspended until the book reopens.
-    if (!open.length) return '<div class="odds-state suspended" aria-disabled="true">Suspenso</div>';
+    if (!open.length) return `<div class="odds-state suspended" aria-disabled="true">${isShootout(e) ? 'Penáltis' : 'Suspenso'}</div>`;
   }
   // No main market but others to bet on (pre-match too): straight to them, as in play.
   if (!sels.length && e.marketCount > 0 && isOpen(e)) return `<a class="odds-state bet-now" href="#/jogo/${e.id}">Aposte já</a>`;
@@ -892,6 +892,8 @@ function homeSpotlight(event) {
 // minute sports ("67'") come ready from the server.
 const SET_SPORTS = new Set(['tenis', 'tenismesa', 'badminton', 'voleibol']);
 const currentSet = (e) => (e.sport === 'tenis' && e.tennis?.set) || (Number(e.homeScore) || 0) + (Number(e.awayScore) || 0) + 1;
+// A penalty shootout (the server's clock "Pénaltis", from WinHouse's tracker or its stopped clock).
+const isShootout = (e) => e?.status === 'live' && /p[eé]nalt|shoot.?out|\bpen\b/i.test(String(e.clock || ''));
 const clockLabel = (e) => (SET_SPORTS.has(e.sport) ? `${currentSet(e)}.º set` : e.clock || 'Ao vivo');
 function liveClock(e) {
   const text = clockLabel(e);
@@ -6913,7 +6915,7 @@ function marketsView(e) {
   const betbyMk = state.match.betby?.markets || [];
   const betbyCount = betbyMk.reduce((n, mk) => n + mk.outcomes.length, 0);
   if (!wh.length && !betbyMk.length) {
-    return `<div class="panel empty">${e.status === 'live' ? '<span class="odds-state suspended">Suspenso</span>' : 'Ainda não há mercados para este jogo.'}</div>`;
+    return `<div class="panel empty">${e.status === 'live' ? `<span class="odds-state suspended">${isShootout(e) ? 'Desempate por penáltis' : 'Suspenso'}</span>` : 'Ainda não há mercados para este jogo.'}</div>`;
   }
   const counts = new Map();
   for (const mk of wh) counts.set(marketCat(mk, e.sport), (counts.get(marketCat(mk, e.sport)) || 0) + 1);

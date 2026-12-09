@@ -1332,3 +1332,20 @@ test('one game listed twice: a team name written longer in one listing still mat
   assert.ok(!sameGame({ home: 'Lugano', away: 'Zalgiris' }, { home: 'Lugano B', away: 'Zalgiris Kaunas' })); // one team must be the same
   assert.ok(!sameGame({ home: 'Twente', away: 'FC' }, { home: 'Twente', away: 'FC Pafos' })); // too short to say
 });
+
+test('a level game stopped in extra time is in its penalty shootout: "Pénaltis", held until decided', async () => {
+  const { inShootout, listedButOver, SHOOTOUT_HOLD_MS } = await import('../server/winhouse.js');
+  const now = Date.parse('2026-12-09T12:38:00Z');
+  const ev = { sport: 'futebol', competition: 'Japan. Emperors Cup', minutes: 113, homeScore: 1, awayScore: 1 };
+  const since = (min) => ({ minute: 113, since: now - min * 60_000 });
+  assert.equal(inShootout(ev, since(1), now), false); // a short stop (the break between the halves of extra time)
+  assert.equal(inShootout(ev, since(5), now), true);
+  assert.equal(inShootout({ ...ev, minutes: 120 }, { minute: 120, since: now - 90_000 }, now), true); // 120': after a minute
+  assert.equal(inShootout({ ...ev, homeScore: 2 }, since(10), now), false); // not level: no shootout
+  assert.equal(inShootout({ ...ev, minutes: 88 }, { minute: 88, since: now - 600_000 }, now), false); // normal time
+  assert.equal(inShootout({ ...ev, sport: 'andebol' }, since(10), now), false);
+  // Not declared over while the shootout lasts (a stopped clock otherwise ends it after 10 minutes)…
+  assert.equal(listedButOver(ev, { clock: since(15), now }), null);
+  // …only once the hold is over.
+  assert.match(listedButOver(ev, { clock: { minute: 113, since: now - SHOOTOUT_HOLD_MS - 60_000 }, now }), /relógio parado/);
+});

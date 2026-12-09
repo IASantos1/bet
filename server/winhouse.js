@@ -993,6 +993,17 @@ export function setsToWin(sport, competition = '', home = '', away = '') {
 // (table tennis longer: some events are best of seven).
 const SETS_DONE_MS = { tenis: 3 * 60_000, badminton: 3 * 60_000, voleibol: 5 * 60_000, tenismesa: 12 * 60_000, squash: 3 * 60_000 };
 
+// A penalty shootout: WinHouse's clock stops (at the minute extra time ended, or wherever it stuck) and
+// says nothing of it. A level football game whose clock is in extra time and has not moved for a while is
+// in its shootout (from 118' after a minute; earlier after four, longer than the break between halves).
+export const SHOOTOUT_HOLD_MS = 25 * 60_000;
+export function inShootout(ev, clock, now = Date.now()) {
+  const m = ev.minutes;
+  if (ev.sport !== 'futebol' || !Number.isFinite(m) || m < 105 || !clock || clock.minute !== m) return false;
+  if (!Number.isInteger(ev.homeScore) || ev.homeScore !== ev.awayScore) return false;
+  return now - clock.since >= (m >= 118 ? 60_000 : 4 * 60_000);
+}
+
 /** Why a game still in the live list is over (or null): `clock` is { minute, since } (the minute
  * shown and since when), `liveSince` when it was first seen live. */
 export function listedButOver(ev, { clock = null, liveSince = null, score = null, now = Date.now() } = {}) {
@@ -1011,7 +1022,8 @@ export function listedButOver(ev, { clock = null, liveSince = null, score = null
     // declaring it over. Once extra time begins the clock moves past 90' and this no longer applies.
     const maybeExtraTime = ev.sport === 'futebol' && m >= FULL_TIME.futebol && m < FULL_TIME.futebol + 3
       && Number.isInteger(h) && Number.isInteger(a) && h === a && KNOCKOUT_RE.test(ev.competition || '');
-    const grace = maybeExtraTime ? EXTRA_TIME_BREAK_MS : FROZEN_MS[ev.sport];
+    // A level game stopped in extra time is in its penalty shootout: held until it is decided.
+    const grace = inShootout(ev, clock, now) ? SHOOTOUT_HOLD_MS : maybeExtraTime ? EXTRA_TIME_BREAK_MS : FROZEN_MS[ev.sport];
     if (now - clock.since >= grace) return `relógio parado em ${Math.floor(m)}' há ${Math.round((now - clock.since) / 60_000)} min`;
   }
   if (liveSince && now - liveSince > (MAX_LIVE_MS[ev.sport] ?? MAX_LIVE_DEFAULT_MS)) return `ao vivo há ${Math.round((now - liveSince) / 60_000)} min`;
@@ -1508,7 +1520,9 @@ export function createWinHouseFeed(db, {
           db.prepare(`UPDATE events SET status = 'live', home_score = ?, away_score = ?, clock = ?, wh_minute = COALESCE(?, wh_minute),
               wh_seen_at = ?, wh_missing_since = NULL, review_reason = NULL, postponed_at = NULL, updated_at = ? WHERE id = ?`)
             // Tennis has no clock: the sets the tracker wrote (when someone watches the match) stay.
-            .run(home, away, row.sport === 'tenis' ? row.clock : clockText(row.sport, cappedMinutes(row.sport, minutes, row.start_time), ev.clockRaw, row.competition), minutes, nowIso(), nowIso(), row.id);
+            .run(home, away, row.sport === 'tenis' ? row.clock
+              : inShootout({ ...ev, homeScore: home, awayScore: away }, clockSeen.get(ev.externalId)) ? 'Pénaltis'
+                : clockText(row.sport, cappedMinutes(row.sport, minutes, row.start_time), ev.clockRaw, row.competition), minutes, nowIso(), nowIso(), row.id);
           if (overtime) {
             const tie = Math.min(home, away);
             db.prepare('UPDATE events SET wh_overtime = 1, reg_home_score = ?, reg_away_score = ? WHERE id = ?').run(tie, tie, row.id);
