@@ -236,7 +236,9 @@ export function competitionOf(dict, desc) {
   const t = dict?.tournaments?.[String(desc?.tournament)]?.name || '';
   const c = dict?.categories?.[String(desc?.category)]?.name || '';
   if (!t) return c || 'BETBY';
-  if (!c || /international|world|internacional|^other/i.test(c) || t.toLowerCase().includes(c.toLowerCase())) return t;
+  // The country is left out only for international competitions or when the tournament already starts
+  // with it ("Portugal Cup"); "Liga Portugal 2" stays "Portugal. Liga Portugal 2" (as WinHouse names it).
+  if (!c || /international|world|internacional|^other/i.test(c) || t.toLowerCase().startsWith(c.toLowerCase())) return t;
   return `${c}. ${t}`;
 }
 

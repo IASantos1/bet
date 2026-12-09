@@ -71,6 +71,9 @@ test('status, clock and scores from the state', () => {
 
 test('which games come in: real matches only, named "Country. League"', () => {
   assert.equal(competitionOf(dict, { category: 'C1', tournament: 'T1' }), 'England. Premier League');
+  const pt = { categories: { P: { name: 'Portugal' } }, tournaments: { L2: { name: 'Liga Portugal 2' }, PC: { name: 'Portugal Cup' } } };
+  assert.equal(competitionOf(pt, { category: 'P', tournament: 'L2' }), 'Portugal. Liga Portugal 2');
+  assert.equal(competitionOf(pt, { category: 'P', tournament: 'PC' }), 'Portugal Cup');
   assert.equal(competitionOf(dict, { category: 'C2', tournament: 'T2' }), 'UEFA Champions League');
   assert.deepEqual(wanted(liverpool, dict, NOW), { sport: 'futebol', competition: 'UEFA Champions League', home: 'Liverpool LFC', away: 'FC Porto', start: new Date(1796828400000).toISOString() });
   assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, virtual: true } }, dict, NOW), null);

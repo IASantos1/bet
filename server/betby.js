@@ -318,20 +318,20 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     };
     let markets = null;
     if (eventTpl) for (const f of feeds) { markets = await tryOne(eventTpl, f); if (markets) break; }
-    // The path stopped answering for every game: look for it again (after the backoff below).
-    if (!markets && eventTpl && eventFetch.streak >= 40) { eventTpl = null; eventFetch.streak = 0; }
+
     // Discovering the path costs up to 16 requests: after three misses in a row, wait 10 minutes.
     if (!markets && !eventTpl && !(tplMisses >= 3 && Date.now() - tplMissAt < 10 * 60_000)) {
       outer: for (const t of EVENT_CANDIDATES) for (const f of feeds) { const m = await tryOne(t, f); if (m) { eventTpl = t; markets = m; break outer; } }
       if (markets) tplMisses = 0; else { tplMisses += 1; tplMissAt = Date.now(); }
     }
     if (markets) { eventMarketsCache.set(eventId, { at: Date.now(), markets }); eventFetch.ok += 1; eventFetch.streak = 0; eventFetch.lastOkAt = new Date().toISOString(); }
-    else { eventFetch.fail += 1; eventFetch.streak += 1; eventFetch.lastError = why || 'sem resposta'; eventFetch.lastErrorAt = new Date().toISOString(); }
+    else if (why) { eventFetch.fail += 1; eventFetch.streak += 1; eventFetch.lastError = why; eventFetch.lastErrorAt = new Date().toISOString(); }
+    else eventFetch.skipped += 1; // no request made (the path is being looked for again later)
     return markets;
   }
   // How the per-game markets requests are going (admin): answered, failed, the last error (HTTP status,
   // BETBY's bb-rsn block reason) and the failures in a row.
-  const eventFetch = { ok: 0, fail: 0, streak: 0, lastError: null, lastErrorAt: null, lastOkAt: null };
+  const eventFetch = { ok: 0, fail: 0, skipped: 0, streak: 0, lastError: null, lastErrorAt: null, lastOkAt: null };
 
   // The team names of a feed event, from its desc.competitors (the feed DOES carry them in desc).
   function teamsOf(ev) {
