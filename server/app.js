@@ -947,12 +947,32 @@ export function createApp(db, {
     const events = drop.size ? kept.filter((e) => !drop.has(e.id)) : kept;
     if (!events.length) return [];
     const ids = events.map((e) => e.id);
-    const sels = db.prepare(
-      `SELECT id, event_id, market, code, odds_x100, active, src FROM selections WHERE event_id IN (${ids.map(() => '?').join(',')})
-       ${allMarkets ? '' : "AND (market IN ('1x2', 'ml') OR active = 1)"}`
-    ).all(...ids);
+    const inIds = ids.map(() => '?').join(',');
     const byEvent = new Map(ids.map((id) => [id, []]));
+    // The lists need only the main market of each game and how many others are open: reading every
+    // open price of every game (hundreds each from BETBY) would hold the server up. The other markets
+    // come as one row per market (its first selection, flagged `stub`), enough to count and hide them;
+    // a game with no main market gets all its provider prices (its winner is read from them).
+    const known = new Map(allMarkets ? [] : events.filter((e) => e.source === 'betby').map((e) => [e.id, betbyFeed?.marketCount?.(e.id)]).filter(([, n]) => n !== undefined));
+    const countIds = ids.filter((id) => !known.has(id));
+    const sels = allMarkets
+      ? db.prepare(`SELECT id, event_id, market, code, odds_x100, active, src FROM selections WHERE event_id IN (${inIds})`).all(...ids)
+      : [
+        ...db.prepare(`SELECT id, event_id, market, code, odds_x100, active, src FROM selections WHERE event_id IN (${inIds}) AND market IN ('1x2', 'ml')`).all(...ids),
+        // (BETBY's games: their count comes from the importer, which already has it.)
+        ...(countIds.length ? db.prepare(`SELECT MIN(id) AS id, event_id, market, MIN(code) AS code, 0 AS odds_x100, 1 AS active, NULL AS src, 1 AS stub FROM selections
+            WHERE event_id IN (${countIds.map(() => '?').join(',')}) AND active = 1 AND market NOT IN ('1x2', 'ml')
+            GROUP BY event_id, market, CASE WHEN market = 'x' THEN substr(code, 1, instr(code, '~') - 1) ELSE '' END`).all(...countIds) : []),
+      ];
     for (const s of sels) byEvent.get(s.event_id).push(s);
+    if (!allMarkets) {
+      const noMain = ids.filter((id) => !byEvent.get(id).some((s) => s.market === '1x2' || s.market === 'ml'));
+      if (noMain.length) {
+        for (const id of noMain) byEvent.set(id, byEvent.get(id).filter((s) => s.market !== 'x'));
+        const xs = db.prepare(`SELECT id, event_id, market, code, odds_x100, active, src FROM selections WHERE event_id IN (${noMain.map(() => '?').join(',')}) AND market = 'x' AND active = 1`).all(...noMain);
+        for (const s of xs) byEvent.get(s.event_id).push(s);
+      }
+    }
     const hidden = hiddenMarkets();
     const plFresh = (e) => e.pl_live_at && Date.now() - new Date(e.pl_live_at).getTime() <= config.liveOddsMaxAgeSeconds * 1000;
     return events.map((raw) => {
@@ -978,7 +998,7 @@ export function createApp(db, {
         selections: rows.some((s) => s.market === main)
           ? rows.filter((s) => s.market === main).sort((a, b) => codeRank(main, a.code) - codeRank(main, b.code)).map(pub)
           : providerWinner(rows, e).map((s) => ({ ...pub(s), code: s.short })),
-        marketCount: new Set(rows.filter((s) => s.active && s.market !== main).map((s) => (s.market === 'x' ? `x${splitSpecial(s.code)?.id}` : s.market))).size,
+        marketCount: known.get(e.id) ?? new Set(rows.filter((s) => s.active && s.market !== main).map((s) => (s.market === 'x' ? `x${splitSpecial(s.code)?.id}` : s.market))).size,
         // WinHouse's own badge first; then, for FOOTBALL the GOAL API badge, for the OTHER sports the
         // API-Football one. A team no source has shows just its name.
         homeLogo: nat ? null : teamLogo(e.source, e.home_team_ext) || (e.sport === 'futebol' ? gBadge?.home : teamLogos?.get(e.sport, e.home)?.logo) || null,
@@ -1471,14 +1491,20 @@ export function createApp(db, {
         await Promise.race([winhouseFeed.readPageNow(id).catch(() => false), new Promise((ok) => setTimeout(ok, 2_500).unref())]);
       }
       // A BETBY game: its full markets (the feed carries only the main ones).
+      let pending = false;
       if (betbyFeed?.on) {
         const row = db.prepare("SELECT external_id FROM events WHERE id = ? AND source = 'betby' AND status IN ('scheduled', 'live')").get(id);
-        // Already in (pre-loaded in the background): no wait. Never fetched: at most 2 s.
-        if (row) await Promise.race([betbyFeed.touch(row.external_id).catch(() => {}), new Promise((ok) => setTimeout(ok, 2_000).unref())]);
+        // Already in (pre-loaded in the background): no wait. Never fetched: at most 1.2 s (the page then fills in).
+        if (row) {
+          let done = false;
+          await Promise.race([betbyFeed.touch(row.external_id).catch(() => {}).then(() => { done = true; }), new Promise((ok) => setTimeout(ok, 1_200).unref())]);
+          // Still on its way: the page asks again in a moment instead of at its usual 5 s.
+          if (!done) pending = true;
+        }
       }
       const [event] = loadEvents('e.id = ?', [id], 'e.id', 1, { allMarkets: true });
       if (!event) throw new HttpError(404, 'Evento não encontrado.');
-      res.json({ event });
+      res.json(pending ? { event, pending: true } : { event });
     } catch (err) { next(err); }
   });
 

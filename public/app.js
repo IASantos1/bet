@@ -6284,8 +6284,10 @@ function matchFromList(id) {
 
 async function loadMatch(id, { quiet = false } = {}) {
   try {
-    const { event } = await (takePrefetched(id) || api(`/api/events/${id}`));
+    const { event, pending } = await (takePrefetched(id) || api(`/api/events/${id}`));
     if (state.match.id !== id) return;
+    // The full markets were still on their way: ask again in a second.
+    if (pending) setTimeout(() => { if (state.match.id === id) loadMatch(id, { quiet: true }); }, 1_000);
     const wasLive = state.match.data?.status === 'live';
     // Tennis: the live board (sets, point) from the stream stays when the polled event has none yet.
     if (event.sport === 'tenis' && !event.tennis && state.match.data?.id === event.id && state.match.data.tennis) event.tennis = state.match.data.tennis;
