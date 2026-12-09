@@ -403,16 +403,41 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
       sideError = null;
     } catch (e) { sideVersion = null; sideError = e.message; } finally { sideAt = Date.now(); sideBusy = false; }
   }
+  // The widget that opens the mini-field: a known positional provider with its own event id (Statscore
+  // and Betgenius use numbers, Oddin "od:match:123").
+  const trackerWidget = (list) => (Array.isArray(list)
+    ? list.find((x) => x && TRACKER_PROVIDERS.has(String(x.id).toLowerCase()) && x.event_id != null && /^[\w:.-]{3,60}$/.test(String(x.event_id))) || null
+    : null);
   /** The live mini-field (tracker page) of a BETBY game, or null when BETBY has none for it. */
   function trackerFor(eventId) {
-    const list = widgets.get(String(eventId));
-    const w = Array.isArray(list) ? list.find((x) => x && TRACKER_PROVIDERS.has(x.id) && x.event_id != null && /^\d{3,}$/.test(String(x.event_id))) : null;
+    const w = trackerWidget(widgets.get(String(eventId)));
     if (!w || !cfg.tracker) return null;
     const ev = stores.live.get(String(eventId)) || stores.prematch.get(String(eventId));
     const sportId = ev?.desc?.sport;
     if (sportId == null) return null;
-    const providers = JSON.stringify({ id: w.id, sportId: String(sportId), lang: String(cfg.trackerLang || cfg.locale || 'en').toLowerCase(), liveEvent: true, eventId: Number(w.event_id) });
+    const eid = /^\d+$/.test(String(w.event_id)) ? Number(w.event_id) : String(w.event_id);
+    const providers = JSON.stringify({ id: String(w.id).toLowerCase(), sportId: String(sportId), lang: String(cfg.trackerLang || cfg.locale || 'en').toLowerCase(), liveEvent: true, eventId: eid });
     return `${String(cfg.tracker).replace(/\/+$/, '')}/tracker.html?providers=${encodeURIComponent(providers)}`;
+  }
+
+  /**
+   * Admin: the mini-fields of the live games, per sport — how many games, how many have one, and for the
+   * rest what the side feed sends (widget kinds), so a sport without them can be explained.
+   */
+  function trackerReport() {
+    const bySport = {};
+    for (const ev of stores.live.values()) {
+      if (Number(ev?.state?.status) !== 1 || ev?.desc?.type !== 'match' || ev?.desc?.virtual) continue;
+      const name = sportName(ev.desc.sport) || `#${ev.desc.sport}`;
+      const r = (bySport[name] ||= { live: 0, withTracker: 0, noWidgets: 0, otherKinds: {}, example: null });
+      r.live += 1;
+      const list = widgets.get(String(ev.id));
+      if (trackerWidget(list)) { r.withTracker += 1; continue; }
+      if (!Array.isArray(list) || !list.length) { r.noWidgets += 1; continue; }
+      for (const w of list) { const k = `${w?.id ?? '?'}${w?.type ? `/${w.type}` : ''}`; r.otherKinds[k] = (r.otherKinds[k] || 0) + 1; }
+      if (!r.example) r.example = JSON.stringify(list).slice(0, 300);
+    }
+    return { widgets: widgets.size, sideError, sideAt: sideAt ? new Date(sideAt).toISOString() : null, bySport };
   }
 
   async function poll() {
@@ -601,5 +626,5 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     };
   }
 
-  return { on, poll, diagnose, sample, status, raw, sideItems, stores, dict, namedMarket, trackerFor, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
+  return { on, poll, diagnose, sample, status, raw, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
 }

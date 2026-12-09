@@ -203,3 +203,18 @@ test('the side feed gives each live game its mini-field (BETBY tracker page)', (
   c._internal.applySide({ items: [[['e1', 'widget'], null]] });
   assert.equal(c.trackerFor('e1'), null);
 });
+
+test('mini-field report per sport: which live games have one and what the others carry', () => {
+  const c = namedCollector();
+  c.dict.sports['5'] = { name: 'Tennis' };
+  c.stores.live.set('t1', { id: 't1', desc: { type: 'match', sport: '5' }, state: { status: 1 } });
+  c.stores.live.set('t2', { id: 't2', desc: { type: 'match', sport: '5' }, state: { status: 1 } });
+  c.stores.live.set('t3', { id: 't3', desc: { type: 'match', sport: '5' }, state: { status: 1 } });
+  c._internal.applySide({ items: [
+    [['t1', 'widget'], [{ id: 'oddin', event_id: 'od:match:991' }]],
+    [['t2', 'widget'], [{ id: 'cns', type: 'iframe' }]],
+  ] });
+  assert.deepEqual(JSON.parse(decodeURIComponent(c.trackerFor('t1').split('providers=')[1])).eventId, 'od:match:991');
+  const r = c.trackerReport().bySport.Tennis;
+  assert.deepEqual([r.live, r.withTracker, r.noWidgets, r.otherKinds], [3, 1, 1, { 'cns/iframe': 1 }]);
+});

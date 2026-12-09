@@ -379,7 +379,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   }
 
   const status = () => ({
-    on, primary: primarySource(db), ...state, full: full.size, collector: betby?.status?.() || null,
+    on, primary: primarySource(db), ...state, full: full.size, collector: betby?.status?.() || null, trackers: betby?.trackerReport?.() || null,
     games: db.prepare("SELECT status, COUNT(*) AS n FROM events WHERE source = 'betby' GROUP BY status").all(),
   });
   /** The live mini-field (tracker page) of one of our BETBY games, or null. */

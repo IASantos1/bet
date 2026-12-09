@@ -2786,7 +2786,11 @@ document.addEventListener('click', async (e) => {
         <tr><td>Importador BETBY</td><td>${b.on ? '✅ ligado' : '❌ desligado (BETBY_COLLECT=1 + BETBY_BRAND_ID)'}</td></tr>
         <tr><td>Última importação</td><td>${esc(b.lastSyncAt || 'nunca')}${b.error ? ` · ❌ ${esc(b.error)}` : ''}</td></tr>
         <tr><td>Nesta volta</td><td>${b.events ?? 0} jogos escritos · ${b.selections ?? 0} preços · ${b.finished ?? 0} terminados · ${b.skipped ?? 0} ignorados (virtuais, e-sports, desportos que não temos, >7 dias)</td></tr>
-        <tr><td>Jogos BETBY na base</td><td>${esc(games)}</td></tr></tbody></table></div>`;
+        <tr><td>Jogos BETBY na base</td><td>${esc(games)}</td></tr>
+        <tr><td>Mercados completos</td><td>${b.full ?? 0} jogos com a lista completa${b.collector?.eventPath ? '' : ' · ⚠️ caminho por jogo ainda não encontrado'}</td></tr>
+        <tr><td>Minicampos (side feed)</td><td>${b.trackers ? `${b.trackers.widgets} jogos com widgets · lido ${esc(b.trackers.sideAt || 'nunca')}${b.trackers.sideError ? ` · ❌ ${esc(b.trackers.sideError)}` : ''}` : '—'}</td></tr>
+        ${Object.entries(b.trackers?.bySport || {}).map(([sport, t]) => `<tr><td>Minicampo · ${esc(sport)}</td><td>${t.withTracker} de ${t.live} ao vivo${t.noWidgets ? ` · ${t.noWidgets} sem widgets` : ''}${Object.keys(t.otherKinds).length ? ` · outros: ${esc(Object.entries(t.otherKinds).map(([k, n]) => `${k} (${n})`).join(', '))}` : ''}${t.example ? `<br><small>${esc(t.example)}</small>` : ''}</td></tr>`).join('')}
+        </tbody></table></div>`;
       if (action === 'fp-set') toast('Fonte principal', r.primary === 'betby' ? 'O site mostra agora os jogos da BETBY.' : 'O site mostra agora os jogos da WinHouse.');
     } catch (err) { toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
