@@ -268,12 +268,34 @@ export function createBetbyLink(db, { betby, goalApi = null, log = () => {}, now
     if (!e || !ev) return false;
     const names = teamsOf(ev);
     if (!names) return false;
+    // A BETBY game is one game: already paired with another of ours, it must be unlinked there first.
+    const other = db.prepare('SELECT event_id FROM betby_links WHERE betby_id = ? AND event_id <> ?').get(String(betbyId), e.id);
+    if (other) return 'taken';
     const swapped = scoreTeams(e.home, names[1]) + scoreTeams(e.away, names[0]) > scoreTeams(e.home, names[0]) + scoreTeams(e.away, names[1]);
     putLink.run(e.id, String(betbyId), swapped ? 1 : 0, 'manual', 1, nowIso());
     learn(e, names, swapped);
     return true;
   }
-  const unlink = (eventId) => dropLink.run(eventId).changes > 0;
+  /** Removes a pair, and the names it taught the dictionary (a wrong pair taught wrong names). */
+  function unlink(eventId) {
+    const link = getLink.get(eventId);
+    const e = db.prepare('SELECT sport, home, away FROM events WHERE id = ?').get(eventId);
+    const ev = link ? betbyEvent(link.betby_id) : null;
+    const names = ev ? teamsOf(ev) : null;
+    if (e && names) {
+      const del = db.prepare('DELETE FROM betby_names WHERE sport = ? AND ours = ? AND theirs IN (?, ?)');
+      del.run(e.sport, key(e.home), names[0], names[1]);
+      del.run(e.sport, key(e.away), names[0], names[1]);
+    }
+    return dropLink.run(eventId).changes > 0;
+  }
+  /** Repair: a BETBY game paired with more than one of ours (an older manual mistake) keeps none of them. */
+  function repair() {
+    const dup = db.prepare('SELECT betby_id FROM betby_links GROUP BY betby_id HAVING COUNT(*) > 1').all();
+    for (const { betby_id: id } of dup) for (const r of db.prepare("SELECT event_id FROM betby_links WHERE betby_id = ? AND how = 'manual'").all(id)) unlink(r.event_id);
+    return dup.length;
+  }
+  if (on) { try { repair(); } catch { /* table empty */ } }
 
   return { on, run, bridge, liveOf, report, linkByHand, unlink, _internal: { candidates, choose } };
 }

@@ -549,6 +549,9 @@ const MINOR = new RegExp([
   String.raw`\b\d\s?x\s?\d\b`,
   String.raw`\bfifa\b(?!\s*(world cup|club world cup|intercontinental|series|copa do mundo|mundial))`,
   String.raw`\b(att|setka cup|tt cup|win cup|tt elite series|tt star series|pro tennis series|utr)\b`,
+  // Video-game simulations named after the game and its year: "NHL 26. Blast hockey league" (players
+  // "(flaks)"), "CB 26. Champions League" (badminton), "CTT 21. World Championship" (table tennis).
+  String.raw`\b(nhl|nba|cb|ctt)\s?\d{2}\b`,
 ].join('|'), 'i');
 const MINOR_TT = /\bliga pro\b/i; // table tennis only ("LigaPro" is also Ecuador's football league)
 /** Extra terms from WINHOUSE_BLOCK_LEAGUES ("ATT, Setka") → one case-insensitive pattern, or null. */

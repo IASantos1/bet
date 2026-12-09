@@ -3777,6 +3777,7 @@ export function createApp(db, {
   admin.post('/betby-link', (req, res) => {
     if (!betbyLink?.on) throw new HttpError(409, 'Coletor BETBY desligado.');
     const ok = betbyLink.linkByHand(Number(req.body?.eventId), str(req.body?.betbyId, 40));
+    if (ok === 'taken') throw new HttpError(409, 'Esse jogo da BETBY já está ligado a outro jogo. Desligue-o lá primeiro.');
     if (!ok) throw new HttpError(404, 'Jogo da WinHouse ou da BETBY não encontrado.');
     res.json({ ok: true });
   });

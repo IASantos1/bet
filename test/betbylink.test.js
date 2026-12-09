@@ -84,3 +84,17 @@ test('football: the GOAL API as a bridge pairs a game whose WinHouse names do no
   // And the dictionary learned them: next time no bridge is needed.
   assert.equal(db.prepare("SELECT theirs FROM betby_names WHERE ours = 'wolves'").get().theirs, 'Wolverhampton Wanderers');
 });
+
+test('by hand: a BETBY game already paired is refused; unlinking forgets the names it taught', () => {
+  const { db, link, add } = setup([bb('8', 'Stusek, Martin', 'Silhan, Petr', { score: ['2', '2'], minute: 5 })]);
+  const a = add('Martin Stusek', 'Petr Silhan', { score: [2, 2], clock: "5'" });
+  const b = add('Leandro Comoli', 'Julio Amendola', { score: [0, 0], clock: "5'" });
+  link.run();
+  assert.equal(linkOf(db, a).betby_id, '8');
+  assert.equal(link.linkByHand(b, '8'), 'taken');
+  assert.equal(link.unlink(a), true);
+  assert.equal(link.linkByHand(b, '8'), true);
+  assert.ok(db.prepare("SELECT 1 FROM betby_names WHERE ours = 'leandrocomoli'").get());
+  link.unlink(b);
+  assert.equal(db.prepare("SELECT 1 FROM betby_names WHERE ours = 'leandrocomoli'").get(), undefined);
+});
