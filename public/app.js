@@ -818,6 +818,9 @@ const TEAM_PHOTO = {
   marseille: ['marseille', 'olympique marseille', 'olympique de marseille'],
   psv: ['psv', 'psv eindhoven'],
   dortmund: ['borussia dortmund', 'dortmund', 'bvb', 'b dortmund'],
+  elche: ['elche', 'elche club de futbol'],
+  benfica: ['benfica', 'sl benfica', 'sport lisboa e benfica', 's l benfica'],
+  milan: ['milan', 'associazione calcio milan'],
 };
 // Other clubs that share a photo club's name once "fc/sc…" is dropped (Barcelona SC is Ecuadorian).
 const PHOTO_NOT = new Set(['barcelona sc', 'barcelona s c', 'barcelona guayaquil']);
