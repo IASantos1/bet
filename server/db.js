@@ -549,6 +549,24 @@ CREATE TABLE IF NOT EXISTS betby_outcomes (
   PRIMARY KEY (event_id, code)
 );
 
+-- WinHouse ↔ BETBY: which BETBY game each WinHouse game is (betbylink.js), and the team names learned.
+CREATE TABLE IF NOT EXISTS betby_links (
+  event_id   INTEGER PRIMARY KEY,
+  betby_id   TEXT    NOT NULL,
+  swapped    INTEGER NOT NULL DEFAULT 0,
+  how        TEXT,
+  score      REAL,
+  created_at TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS betby_names (
+  sport      TEXT    NOT NULL,
+  ours       TEXT    NOT NULL,
+  theirs     TEXT    NOT NULL,
+  hits       INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT    NOT NULL,
+  PRIMARY KEY (sport, ours)
+);
+
 CREATE TABLE IF NOT EXISTS affiliate_audit (
   id            INTEGER PRIMARY KEY,
   actor_user_id INTEGER,

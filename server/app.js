@@ -310,7 +310,7 @@ const parseJson = (v) => { try { return v ? JSON.parse(v) : null; } catch { retu
 // ---------- app ----------
 
 export function createApp(db, {
-  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, betbyFeed = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
+  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, betbyFeed = null, betbyLink = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -991,6 +991,7 @@ export function createApp(db, {
       const nat = nationalSides(raw.home, raw.away);
       const e = nat ? { ...raw, home: nat.home.pt, away: nat.away.pt } : raw;
       // In play a PropLine price shows only while its live confirmation is recent.
+      const bbLive = e.status === 'live' && e.source === 'winhouse' ? betbyLink?.liveOf?.(e.id) : null;
       const rows = byEvent.get(e.id).filter((s) => !isHidden(hidden, e.sport, s)).map((s) => (s.src === 'pl' && e.status === 'live' && !plFresh(e) ? { ...s, active: 0 } : s));
       // Main market on the cards: 1X2, or the match winner in sports without a draw.
       const main = rows.some((s) => s.market === '1x2') || !rows.some((s) => s.market === 'ml') ? '1x2' : 'ml';
@@ -1005,7 +1006,10 @@ export function createApp(db, {
         startTime: e.start_time, status: e.status, homeScore: e.home_score, awayScore: e.away_score,
         // A watched WinHouse match: the tracker knows the period ("Intervalo", "45+2'"), the live list does not.
         // Never ahead of the time since the kick-off shown (WinHouse can start counting early).
-        clock: e.status === 'live' ? cappedClock(e.sport, (e.source === 'winhouse' && winhouseTracker?.clockOf?.(e.id)) || e.clock, e.start_time) : e.clock, result: e.result, featured: !!e.featured, source: e.source,
+        // A WinHouse game paired with BETBY: in an extra-time break or a penalty shootout, BETBY's state
+        // ("Pénaltis 4-3"), which WinHouse does not send.
+        clock: e.status === 'live' ? (bbLive?.clock || cappedClock(e.sport, (e.source === 'winhouse' && winhouseTracker?.clockOf?.(e.id)) || e.clock, e.start_time)) : e.clock, result: e.result, featured: !!e.featured, source: e.source,
+        shootout: bbLive?.shootout || null,
         selections: rows.some((s) => s.market === main)
           ? rows.filter((s) => s.market === main).sort((a, b) => codeRank(main, a.code) - codeRank(main, b.code)).map(pub)
           : providerWinner(rows, e).map((s) => ({ ...pub(s), code: s.short })),
@@ -3768,6 +3772,15 @@ export function createApp(db, {
     setSetting(db, 'betby.sizes', saved);
     res.json({ sizes: saved });
   });
+  // WinHouse ↔ BETBY pairs (layer 6: by hand).
+  admin.get('/betby-link', (_req, res) => res.json(betbyLink ? betbyLink.report() : { on: false }));
+  admin.post('/betby-link', (req, res) => {
+    if (!betbyLink?.on) throw new HttpError(409, 'Coletor BETBY desligado.');
+    const ok = betbyLink.linkByHand(Number(req.body?.eventId), str(req.body?.betbyId, 40));
+    if (!ok) throw new HttpError(404, 'Jogo da WinHouse ou da BETBY não encontrado.');
+    res.json({ ok: true });
+  });
+  admin.delete('/betby-link/:id', (req, res) => res.json({ ok: !!betbyLink?.unlink(Number(req.params.id)) }));
   admin.post('/feed/betby-sync', (_req, res) => res.json(betbyFeed ? (betbyFeed.sync({ force: true }), betbyFeed.status()) : { error: 'Importador BETBY não iniciado.' }));
   // A few real games exactly as the feed sends them (for building the BETBY importer).
   admin.post('/betby/sample', async (_req, res, next) => {

@@ -26,6 +26,7 @@ import { createBrevo } from './brevo.js';
 import { createTeamLogos, NAMED_PACKS } from './teamlogos.js';
 import { createGoalApi } from './goalapi.js';
 import { createBetby } from './betby.js';
+import { createBetbyLink } from './betbylink.js';
 import { createBetbyFeed } from './betbyfeed.js';
 import { createBetbyBets } from './betbybets.js';
 import { settleBetbyLegs } from './betting.js';
@@ -260,11 +261,13 @@ const stopPush = push.start();
 const betbyCollector = createBetby(config.betby, { log: (m) => console.warn(`[betby] ${m}`) });
 // BETBY as a source of the board (its games and main markets as ours); shown when 'feed.primary' is 'betby'.
 const betbyFeed = createBetbyFeed(db, { betby: betbyCollector, log: (m) => console.log(`[betby-feed] ${m}`) });
+// WinHouse ↔ BETBY pairs (read only for WinHouse games: the shootout state and score WinHouse does not send).
+const betbyLink = createBetbyLink(db, { betby: betbyCollector, log: (m) => console.log(`[betby-link] ${m}`) });
 if (betbyCollector.on) {
   console.log(`[betby] coletor de mercados ligado · marca ${config.betby.brandId} · a cada ${config.betby.pollMs} ms`);
   // After each read of the feeds, the BETBY games are written to the board (betbyfeed.js).
   // Each round: the feeds, our games from them, then the full markets of a few games (written at once).
-  const runPoll = () => betbyCollector.poll().then(() => betbyFeed.sync())
+  const runPoll = () => betbyCollector.poll().then(() => { try { betbyLink.run(); } catch (err) { console.warn(`[betby-link] ${err.message}`); } }).then(() => betbyFeed.sync())
     .then(() => betbyFeed.enrich()).then((n) => { if (n) betbyFeed.sync(); })
     .catch((err) => console.warn(`[betby] ${err.message}`));
   setTimeout(runPoll, 15_000).unref();
@@ -279,7 +282,7 @@ if (betbyCollector.on && goalApi.enabled) {
   ]);
   setInterval(runSettle, 3 * 60_000).unref();
 }
-const app = createApp(db, { feed, tennis, tennisLive, sports, casino, liveSocket, settlement, propline, winhouse, winhouseFeed, winhouseTracker, winhouseLive, rapidStream, sportscore, thesportsLive, stripe, eupago, revolutPay, bigbang, telegram, revolut, brevo, teamLogos, goalApi, backups, sanctions, push, betbyCollector, betbyBets, betbyFeed, boardCacheMs: 2000, blockReservedEmails: true, adminAlerts: true });
+const app = createApp(db, { feed, tennis, tennisLive, sports, casino, liveSocket, settlement, propline, winhouse, winhouseFeed, winhouseTracker, winhouseLive, rapidStream, sportscore, thesportsLive, stripe, eupago, revolutPay, bigbang, telegram, revolut, brevo, teamLogos, goalApi, backups, sanctions, push, betbyCollector, betbyBets, betbyFeed, betbyLink, boardCacheMs: 2000, blockReservedEmails: true, adminAlerts: true });
 // Free spins played on the Palace casino that ran out of time: their money there is taken back first.
 setInterval(() => app.locals.expirePalaceSpins().catch((err) => console.warn(`free spins palace: ${err.message}`)), 5 * 60_000).unref();
 // A Palace game closed without leaving it (tab closed): its balance comes back to the wallet.

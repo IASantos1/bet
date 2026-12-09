@@ -1858,6 +1858,9 @@ function adminFeed(f) {
       <button class="ghost-btn btn-sm" data-action="fp-set" data-primary="winhouse">Usar WinHouse</button>
       <button class="primary-btn btn-sm" data-action="fp-set" data-primary="betby">Usar BETBY</button>
       <button class="ghost-btn btn-sm" data-action="fp-sync">Importar BETBY agora</button></div><div id="fpOut"></div></div>
+  <div class="panel"><h3>Ligação WinHouse ↔ BETBY</h3>
+    <p class="muted">Cada jogo da WinHouse ao vivo é ligado ao mesmo jogo da BETBY, para mostrar o que a WinHouse não envia: o <b>desempate por penáltis</b> e o seu resultado ("Pénaltis 4-3"). Só acrescenta informação: odds, mercados e liquidação da WinHouse não mudam. A ligação é feita por camadas: desporto e hora (10 min), resultado e minuto iguais, uma equipa claramente igual, liga como desempate e um dicionário de nomes que aprende. O que sobrar liga-se aqui à mão (e ensina o dicionário).</p>
+    <div class="form-actions"><button class="ghost-btn btn-sm" data-action="bl-load">Ver ligações</button></div><div id="blOut"></div></div>
   <div class="panel betby-size"><h3>Minicampo BETBY — tamanho</h3>
     <p class="muted">Cada desporto tem um campo com forma diferente (o ténis é alto, o basquetebol largo e baixo). Aqui ajusta a <b>altura</b> do minicampo de cada um: <b>100%</b> é o tamanho normal, menos encolhe (tira faixas vazias), mais aumenta (quando o campo aparece cortado em baixo). Vale para telemóvel e computador. O site muda depois de <b>Guardar</b> (os jogadores veem ao abrir um jogo).</p>
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="bs-load">Ajustar o minicampo</button></div><div id="bsOut"></div></div>
@@ -2799,6 +2802,29 @@ document.addEventListener('click', async (e) => {
         ${(b.leaguesOut || []).length ? `<tr><td>Ligas deixadas de fora (regras da WinHouse)</td><td>${b.leaguesOut.map((x) => `${esc(x.sport)} · ${esc(x.league)} — ${esc(x.reason)} (${x.n})`).join('<br>')}</td></tr>` : ''}
         </tbody></table></div>`;
       if (action === 'fp-set') toast('Fonte principal', r.primary === 'betby' ? 'O site mostra agora os jogos da BETBY.' : 'O site mostra agora os jogos da WinHouse.');
+    } catch (err) { toast('Erro', err.message, 'error'); }
+    actionEl.disabled = false;
+    return;
+  }
+  if (action === 'bl-load' || action === 'bl-link' || action === 'bl-unlink') {
+    actionEl.disabled = true;
+    try {
+      if (action === 'bl-link') await api('/api/admin/betby-link', { method: 'POST', body: { eventId: Number(actionEl.dataset.id), betbyId: actionEl.dataset.bb } });
+      if (action === 'bl-unlink') await api(`/api/admin/betby-link/${actionEl.dataset.id}`, { method: 'DELETE' });
+      const r = await api('/api/admin/betby-link');
+      if (!r.on) { $('#blOut').innerHTML = '<p class="muted">Coletor BETBY desligado.</p>'; actionEl.disabled = false; return; }
+      const sports = Object.entries(r.bySport || {}).map(([sp, x]) => `${esc(sp)}: ${x.linked} de ${x.live}`).join(' · ') || 'nenhum jogo ao vivo';
+      const how = Object.entries(r.byHow || {}).map(([k, n]) => `${esc(k)} ${n}`).join(' · ') || '—';
+      const cand = (g) => (g.candidates || []).map((c) => `<div class="muted">${esc(c.home)} - ${esc(c.away)} · ${esc(c.score)} · ${esc(c.league)} · ${esc(new Date(c.start).toLocaleString('pt-PT'))} · nomes ${c.names}%${c.sameScore ? ' · <b>mesmo resultado</b>' : ''}
+          <button class="ghost-btn btn-sm" data-action="bl-link" data-id="${g.id}" data-bb="${esc(c.betbyId)}">Ligar</button></div>`).join('') || '<div class="muted">Sem candidatos da BETBY a essa hora.</div>';
+      $('#blOut').innerHTML = `<div class="table-wrap"><table><tbody>
+        <tr><td>Ligados ao vivo</td><td>${sports}</td></tr>
+        <tr><td>Como foram ligados</td><td>${how} · dicionário: ${r.names} nomes · última volta ${esc(r.lastRunAt || 'nunca')}${r.dropped ? ` · ${r.dropped} desfeitos (resultado diferente)` : ''}</td></tr>
+        ${(r.links || []).map((l) => `<tr><td>${esc(l.home)} - ${esc(l.away)}</td><td>BETBY ${esc(l.betby_id)} · ${esc(l.how || '')} <button class="ghost-btn btn-sm" data-action="bl-unlink" data-id="${l.event_id}">Desligar</button></td></tr>`).join('')}
+        </tbody></table></div>
+        <h4>Sem par (${(r.unlinked || []).length})</h4>
+        ${(r.unlinked || []).map((g) => `<div class="panel"><b>${esc(g.home)} - ${esc(g.away)}</b> · ${esc(g.sport)} · ${esc(g.competition || '')} · ${esc(g.score)} ${esc(g.clock || '')}${cand(g)}</div>`).join('') || '<p class="muted">Todos os jogos ao vivo têm par.</p>'}`;
+      if (action === 'bl-link') toast('Ligado', 'O jogo ficou ligado e os nomes foram guardados.');
     } catch (err) { toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
     return;
