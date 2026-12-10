@@ -227,3 +227,27 @@ export function saveRevshareCost(db, { affiliateUserId, period, costCents, reaso
       meta: { period, costCents, reason: String(reason).trim().slice(0,300) } });
   });
 }
+
+/**
+ * An NGR affiliate's own panel (profile → Programa de Afiliados): this month so far (estimated, not final:
+ * the month is closed and approved by the operator), what is still to be paid (closed months approved or
+ * waiting for approval), what has been paid, and the last months. Amounts in euros ('12.50').
+ */
+export function affiliateEarnings(db, userId, { now = new Date() } = {}) {
+  const period = now.toISOString().slice(0, 7);
+  let current = null;
+  try {
+    const row = previewRevshare(db, { period, mode: 'test' }).rows.find((r) => r.affiliateUserId === Number(userId));
+    if (row) current = { period, players: row.referredPlayers, ggr: row.amounts.ggr, ngr: row.amounts.ngr, carry: row.amounts.openingCarry, commission: row.amounts.commission };
+  } catch { /* no estimate */ }
+  const months = db.prepare(`SELECT period, status, ngr_cents, commission_cents, closing_carry_cents FROM affiliate_revshare_periods
+    WHERE affiliate_user_id = ? AND mode = 'live' ORDER BY period DESC LIMIT 12`).all(Number(userId));
+  const sum = (sts) => months.filter((m) => sts.includes(m.status)).reduce((t, m) => t + (m.commission_cents || 0), 0);
+  const paidAll = db.prepare(`SELECT COALESCE(SUM(commission_cents), 0) AS c FROM affiliate_revshare_periods WHERE affiliate_user_id = ? AND mode = 'live' AND status = 'paid'`).get(Number(userId)).c;
+  return {
+    current,
+    toReceive: money(sum(['pending_approval', 'approved'])),
+    paid: money(paidAll),
+    months: months.map((m) => ({ period: m.period, status: m.status, ngr: money(m.ngr_cents), commission: money(m.commission_cents), carry: money(m.closing_carry_cents) })),
+  };
+}

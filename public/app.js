@@ -1108,6 +1108,8 @@ async function loadAffHome() {
   state.affHome = { uid };
   try { state.affHome = { ...(await api('/api/affiliates/me')), uid }; } catch { state.affHome = { enabled: false, uid }; }
   renderSideInvite();
+  // The profile's menu shows "Programa de Afiliados" only to an affiliate: redrawn once known.
+  if (state.affHome.enrolled && currentRoute().page === 'perfil') render();
 }
 
 // Home: the leagues people look for first (then the busiest others), as cards with a round badge.
@@ -3225,7 +3227,9 @@ function accountPage(sub) {
     return `<div class="panel empty"><p>Inicie sessão para ver a sua conta.</p><div class="hero-actions"><button class="primary-btn" data-action="login">Entrar</button><button class="outline-btn" data-action="register">Criar conta</button></div></div>${footer()}`;
   }
   const u = state.user;
-  const active = PROFILE_SECTIONS.find((s) => s.id === (PROFILE_ALIAS[sub] ?? sub))?.id || 'pessoais';
+  if (state.affHome?.uid !== u.id) setTimeout(loadAffHome); // is this player an affiliate? (the menu waits for it)
+  let active = PROFILE_SECTIONS.find((s) => s.id === (PROFILE_ALIAS[sub] ?? sub))?.id || 'pessoais';
+  if (active === 'afiliados' && !(state.affHome?.uid === u.id && state.affHome.enrolled)) active = 'pessoais';
   const excluded = u.excludedUntil && new Date(u.excludedUntil) > new Date();
   const head = `<div class="pf-head">
     <div class="pf-avatar${u.avatar ? ' emblem' : ''}">${u.avatar ? `<img src="/media/avatar-${esc(u.avatar)}.webp" alt="" width="160" height="160">` : esc(initials(u.name))}</div>
@@ -3235,8 +3239,10 @@ function accountPage(sub) {
   </div>`;
   const extra = `${u.role === 'admin' ? `<a class="pf-link" href="/admin">${pfIcon('admin')}<span>Administração</span></a>` : ''}<button class="pf-link" data-action="logout">${pfIcon('sair')}<span>Terminar sessão</span></button>`;
   // The sections in their groups, each group under its heading.
+  // "Programa de Afiliados" only for a player the operator made an affiliate.
+  const isAffiliate = state.affHome?.uid === u.id && !!state.affHome.enrolled;
   const grouped = (row) => PROFILE_GROUPS.map(([g, title]) => {
-    const list = PROFILE_SECTIONS.filter((s) => PROFILE_GROUP_OF[s.id] === g);
+    const list = PROFILE_SECTIONS.filter((s) => PROFILE_GROUP_OF[s.id] === g && (s.id !== 'afiliados' || isAffiliate));
     return list.length ? `<div class="pf-group"><h4 class="pf-group-title">${title}</h4>${list.map(row).join('')}</div>` : '';
   }).join('');
   const card = (s) => `<div class="pf-card"><div class="pf-card-head"><h3>${s.title}</h3><p>${s.text}</p></div>${profileSection(s.id)}</div>`;
@@ -3571,15 +3577,18 @@ const COMMISSION_LABEL = { pending: 'Em análise', approved: 'Aprovada', paid: '
 const REFERRAL_LABEL = { pending: 'Registado', qualified: 'Qualificado', rejected: 'Não elegível' };
 
 async function loadAffiliates() {
-  let me; let stats; let refs; let coms;
+  let me; let stats; let refs; let coms; let earn;
   try {
-    [me, stats, refs, coms] = await Promise.all([
+    [me, stats, refs, coms, earn] = await Promise.all([
       api('/api/affiliates/me'), api('/api/affiliates/me/stats'), api('/api/affiliates/me/referrals?size=20'), api('/api/affiliates/me/commissions'),
+      api('/api/affiliates/me/earnings').catch(() => null),
     ]);
   } catch (err) { toast('Erro', err.message, 'error'); return; }
   const box = $('#affBox');
   if (!box) return;
   const isRev = me.model === 'revshare';
+  // An NGR affiliate: their own panel (link, people brought, this month so far, to receive, paid).
+  if (isRev && me.enrolled && earn?.enrolled) { box.innerHTML = ngrAffiliatePanel(me, stats, refs, earn); return; }
   if (!me.enabled) {
     const msg = me.enrolled === false
       ? 'O programa de afiliados é por convite. Se quiser participar, fale connosco pelo suporte.'
@@ -3625,6 +3634,52 @@ async function loadAffiliates() {
     <h4 class="aff-h">${isRev ? 'Histórico anterior' : 'Comissões de primeiro depósito'}</h4>
     ${coms.items.length ? `<div class="pf-list">${coms.items.map((c) => `<div class="pf-row"><div><b>${money(Number(c.amount))}</b><small>${esc(fmtDateTime(c.createdAt))}${isRev ? ' · modelo anterior de primeiro depósito' : ''}</small></div><span class="pf-badge ${c.status === 'paid' ? 'verified' : ''}">${COMMISSION_LABEL[c.status] || c.status}</span></div>`).join('')}</div>` : `<p class="muted small">${isRev ? 'Sem comissões históricas do modelo anterior.' : 'Ainda não tem comissões.'}</p>`}
     <details class="aff-rules"><summary>Regras do programa</summary>${rules}</details>`;
+}
+
+const NGR_MONTH_STATUS = { pending_approval: 'Em aprovação', approved: 'Aprovada · a pagar', paid: 'Paga', rejected: 'Sem comissão' };
+const monthName = (p) => { const [y, m] = String(p).split('-').map(Number); return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('pt-PT', { month: 'long', year: 'numeric', timeZone: 'UTC' }); };
+/** The NGR affiliate's panel in the profile. */
+function ngrAffiliatePanel(me, stats, refs, earn) {
+  const [cls, label] = AFF_STATE[me.status] || ['', me.status];
+  const cur = earn.current;
+  const eur = (v) => money(Number(v || 0));
+  const tile = (name, value, sub = '') => `<div class="aff-sum"><small>${name}</small><b>${value}</b>${sub ? `<em>${sub}</em>` : ''}</div>`;
+  const live = me.enabled; // production: commissions are paid
+  return `
+    <div class="aff-link">
+      <small>O seu link de afiliado</small>
+      <div class="aff-url"><input readonly value="${esc(me.referralUrl)}" aria-label="Link de afiliado"><button class="primary-btn" data-aff-copy="${esc(me.referralUrl)}">Copiar</button>${navigator.share ? `<button class="outline-btn" data-aff-share="${esc(me.referralUrl)}">Partilhar</button>` : ''}</div>
+      <div class="aff-code">Código: <b>${esc(me.referralCode)}</b> <span class="pf-badge ${cls}">${label}</span></div>
+      ${me.reason ? `<p class="muted small">${esc(me.reason)}</p>` : ''}
+    </div>
+    ${live ? '' : '<div class="notice">O programa ainda está em preparação: os valores abaixo são uma estimativa e as comissões só são pagas quando o programa estiver ativo.</div>'}
+    <h4 class="aff-h">Resumo</h4>
+    <div class="aff-sums">
+      ${tile('Visitas ao link', stats.clicks)}
+      ${tile('Pessoas registadas', stats.referrals)}
+      ${tile('A receber', eur(earn.toReceive), 'meses fechados')}
+      ${tile('Já recebido', eur(earn.paid))}
+    </div>
+    <h4 class="aff-h">Este mês${cur ? ` · ${esc(monthName(cur.period))}` : ''}</h4>
+    ${cur ? `<div class="aff-sums">
+      ${tile('Jogadores seus', cur.players)}
+      ${tile('NGR até agora', eur(cur.ngr))}
+      ${tile('Comissão estimada', eur(cur.commission), '20% do NGR positivo')}
+    </div>${Number(cur.carry) < 0 ? `<p class="muted small">Saldo negativo de meses anteriores (${eur(cur.carry)}) é descontado antes de haver comissão.</p>` : ''}
+    <p class="muted small">Estimativa: o valor final é apurado no fecho do mês e aprovado pela BET62 antes de ser pago na sua carteira.</p>` : '<p class="muted small">Sem dados deste mês ainda.</p>'}
+    ${earn.months.length ? `<h4 class="aff-h">Meses anteriores</h4><div class="pf-list">${earn.months.map((m) => `<div class="pf-row"><div><b>${esc(monthName(m.period))}</b><small>NGR ${eur(m.ngr)}</small></div>
+      <div class="aff-month"><b>${eur(m.commission)}</b><span class="pf-badge ${m.status === 'paid' ? 'verified' : ''}">${NGR_MONTH_STATUS[m.status] || esc(m.status)}</span></div></div>`).join('')}</div>` : ''}
+    <h4 class="aff-h">Pessoas que se registaram pelo seu link</h4>
+    ${refs.items.length ? `<div class="pf-list">${refs.items.map((r) => `<div class="pf-row"><div><b>${esc(r.name)}</b><small>${esc(fmtDateTime(r.registeredAt))}</small></div>
+      <span class="pf-badge">${REFERRAL_LABEL[r.status] || 'Registado'}</span></div>`).join('')}</div>
+      ${refs.total > refs.items.length ? `<p class="muted small">A mostrar ${refs.items.length} de ${refs.total}.</p>` : ''}` : '<p class="muted small">Ainda ninguém se registou pelo seu link. Partilhe-o!</p>'}
+    <details class="aff-rules"><summary>Como funciona</summary><ul>
+      <li>Recebe <b>20% do NGR mensal positivo</b> gerado pelos jogadores que se registaram pelo seu link.</li>
+      <li>NGR = o que esses jogadores apostaram com dinheiro real menos o que ganharam${'' /* casino per the operator's setting */}, menos custos (bónus e free spins não contam).</li>
+      <li>Um mês negativo passa para o seguinte e é descontado antes de voltar a haver comissão.</li>
+      <li>No fim de cada mês a comissão é apurada, aprovada pela BET62 e paga na sua carteira.</li>
+      <li>Não é permitido registar-se pelo próprio link nem criar contas duplicadas.</li>
+    </ul></details>`;
 }
 
 async function loadSessions() {

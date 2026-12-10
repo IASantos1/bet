@@ -66,7 +66,7 @@ import {
   affiliateReferrals, affiliateCommissions, adminAffiliates, adminCommissions, adminAudit, reconcile, recover, reviewCommission,
   payCommission, reverseCommission, setAffiliateStatus, setAffiliateModel, enrollAffiliate, unenrollAffiliate, onReferredDeposit, refreshProfile, siteUrl, audit as affiliateAudit,
 } from './affiliates.js';
-import { previewRevshare, simulateRevshare, closeRevsharePeriod, approveRevsharePeriod, payRevsharePeriod, revshareHistory, saveRevshareCost, reconcileRevshare } from './affiliate-revshare.js';
+import { previewRevshare, simulateRevshare, closeRevsharePeriod, approveRevsharePeriod, payRevsharePeriod, revshareHistory, saveRevshareCost, reconcileRevshare, affiliateEarnings } from './affiliate-revshare.js';
 import { gradePlayerMarket } from './playermarkets.js';
 import { VIP_TIERS, VIP_LEVELS, vipState, claimVip } from './vip.js';
 import { primarySource } from './betbyfeed.js';
@@ -2316,6 +2316,12 @@ export function createApp(db, {
     res.json(affiliateView(db, req.user.id, { baseUrl: siteUrl(req) }));
   });
   app.get('/api/affiliates/me/stats', requireUser, affGuard, (req, res) => res.json(affiliateStats(db, req.user.id)));
+  // An NGR affiliate's earnings (only for an enrolled one): this month so far, to receive, paid, months.
+  app.get('/api/affiliates/me/earnings', requireUser, affGuard, (req, res) => {
+    const p = db.prepare('SELECT enrolled_at, model FROM affiliate_profiles WHERE user_id = ?').get(req.user.id);
+    if (!p?.enrolled_at || p.model !== 'revshare') return res.json({ enrolled: false });
+    res.json({ enrolled: true, ...affiliateEarnings(db, req.user.id) });
+  });
   app.get('/api/affiliates/me/referrals', requireUser, affGuard, (req, res) => {
     res.json(affiliateReferrals(db, req.user.id, { page: req.query.page, size: req.query.size }));
   });
