@@ -876,6 +876,8 @@ function migrate(db) {
   // operator enrols it. enrolled_at NULL = latent profile (a player who opened the section) but not an
   // affiliate. Existing profiles become NULL on this migration, so the operator re-picks who takes part.
   if (!affProfileCols.has('enrolled_at')) db.exec('ALTER TABLE affiliate_profiles ADD COLUMN enrolled_at TEXT');
+  // An affiliate's withdrawals: held until the operator releases them (withdrawrules.js).
+  if (!affProfileCols.has('withdraw_ok')) db.exec('ALTER TABLE affiliate_profiles ADD COLUMN withdraw_ok INTEGER NOT NULL DEFAULT 0');
   if (!affProfileCols.has('enrolled_by')) db.exec('ALTER TABLE affiliate_profiles ADD COLUMN enrolled_by INTEGER');
 
   // Monthly affiliate Revenue Share: immutable financial snapshots by affiliate / month / mode.

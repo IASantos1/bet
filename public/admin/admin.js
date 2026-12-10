@@ -548,11 +548,13 @@ function adminAffiliates({ config: c, affiliates, revshareReconciliation: rr }, 
   const row = (a) => `<tr><td>${esc(a.name)}<br><small class="muted">${esc(a.email)}</small></td><td>${linkCell(a)}</td>
       <td><span class="pill ${a.status === 'active' ? 'won' : a.status === 'pending' ? 'pending' : 'lost'}">${AFF_STATUS[a.status] || a.status}</span>${a.adminReason ? `<br><small class="muted">${esc(a.adminReason)}</small>` : ''}</td>
       <td class="num">${a.clicks}</td><td class="num">${a.referrals}</td>
+      <td>${a.withdrawOk ? '<span class="pill won">Liberados</span>' : '<span class="pill lost">Bloqueados</span>'}<br>
+        <button class="ghost-btn btn-sm" data-action="aff-withdrawals" data-id="${a.userId}" data-allowed="${a.withdrawOk ? 0 : 1}">${a.withdrawOk ? 'Bloquear' : 'Liberar'}</button></td>
       <td><div class="form-actions">${a.model !== 'revshare' ? `<button class="primary-btn btn-sm" data-action="aff-to-ngr" data-id="${a.userId}">Passar para NGR</button>` : ''}
         ${a.adminStatus ? `<button class="ghost-btn btn-sm" data-action="aff-status" data-status="active" data-id="${a.userId}">Reativar</button>` : `<button class="ghost-btn btn-sm" data-action="aff-status" data-status="suspended" data-id="${a.userId}">Suspender</button>`}
         ${a.adminStatus !== 'blocked' ? `<button class="danger-btn btn-sm" data-action="aff-status" data-status="blocked" data-id="${a.userId}">Bloquear</button>` : ''}
         <button class="danger-btn btn-sm" data-action="aff-unenroll" data-id="${a.userId}">Remover</button></div></td></tr>`;
-  const head = '<thead><tr><th>Afiliado</th><th>Código e link</th><th>Estado</th><th class="num">Visitas</th><th class="num">Jogadores</th><th></th></tr></thead>';
+  const head = '<thead><tr><th>Afiliado</th><th>Código e link</th><th>Estado</th><th class="num">Visitas</th><th class="num">Jogadores</th><th>Levantamentos</th><th></th></tr></thead>';
   const affs = ngrAffs.length ? `<div class="table-wrap"><table>${head}<tbody>${ngrAffs.map(row).join('')}</tbody></table></div>` : '<p class="muted">Ainda não há afiliados NGR.</p>';
   const old = others.length ? `<p class="muted">Afiliados ainda no modelo antigo (1.º depósito): passe-os para o NGR.</p><div class="table-wrap"><table>${head}<tbody>${others.map(row).join('')}</tbody></table></div>` : '';
   const log = auditLog.length ? `<details><summary>Auditoria (${auditLog.length})</summary><div class="table-wrap"><table><thead><tr><th>Data</th><th>Admin</th><th>Ação</th><th>Entidade</th><th>Resultado</th><th>Detalhes</th></tr></thead><tbody>
@@ -838,6 +840,22 @@ function userDetailView(d) {
     : '<p class="muted">O jogador ainda não enviou documentos.</p>';
   const wd = d.withdraw;
   const canWithdraw = wd ? `<p class="${wd.eligible ? 'ok-text' : 'muted'}">Levantamentos: ${wd.eligible ? 'desbloqueados' : esc(wd.message)}</p>` : '';
+  const a = d.affiliate;
+  const e = a?.earnings;
+  const affPanel = a ? `<div class="panel"><h3>Afiliado ${a.model === 'revshare' ? '· NGR 20%' : '· modelo antigo'} <span class="pill ${a.status === 'active' ? 'won' : 'lost'}">${esc(AFF_STATUS[a.status] || a.status)}</span></h3>
+      <div class="aff-link"><code>${esc(a.link)}</code><button class="ghost-btn btn-sm" type="button" data-action="aff-copy" data-link="${esc(a.link)}">Copiar link</button></div>
+      <div class="user-sums">
+        <div><small>Visitas ao link</small><strong>${a.clicks}</strong></div>
+        <div><small>Pessoas registadas</small><strong>${a.referrals}</strong></div>
+        ${e ? `<div><small>Este mês (estimativa)</small><strong>${money(Number(e.current?.commission || 0))}</strong></div>
+        <div><small>A receber</small><strong>${money(Number(e.toReceive))}</strong></div>
+        <div><small>Já pago</small><strong>${money(Number(e.paid))}</strong></div>` : ''}
+      </div>
+      <p>Levantamentos do afiliado: ${a.withdrawOk ? '<span class="pill won">Liberados</span>' : '<span class="pill lost">Bloqueados</span>'}</p>
+      <div class="form-actions">${a.withdrawOk
+        ? `<button class="danger-btn btn-sm" data-action="aff-withdrawals" data-id="${u.id}" data-allowed="0">Bloquear levantamentos</button>`
+        : `<button class="primary-btn btn-sm" data-action="aff-withdrawals" data-id="${u.id}" data-allowed="1">Liberar levantamentos</button>`}</div>
+      <p class="muted">Um afiliado só pode levantar depois de liberar aqui (ou em Afiliados). As outras regras de levantamento continuam a aplicar-se.</p></div>` : '';
   return `<div class="form-actions"><button class="ghost-btn btn-sm" data-action="user-back">‹ Utilizadores</button></div>
     <div class="panel"><h3>${esc(u.name)} ${u.banned ? '<span class="pill lost">Banido</span>' : ''}</h3>
       <p>${esc(u.email)}${u.phone ? ` · ${esc(u.phone)}` : ''} · nascido em ${esc(u.birthdate || '—')} · registo ${esc(fmtDateTime(u.createdAt))}</p>
@@ -858,6 +876,7 @@ function userDetailView(d) {
     </div>
     ${userPromosPanel(d)}
     ${freeSpinsPanel(d.freeSpins)}
+    ${affPanel}
     <div class="panel"><h3>Verificação de identidade (KYC) <span class="pill ${u.kycStatus}">${KYC_LABEL[u.kycStatus] || u.kycStatus}</span></h3>${docs}${canWithdraw}</div>
     <div class="panel"><h3>Apostas <small class="muted">${d.bets.length}</small></h3>${d.bets.length ? d.bets.map((b) => betCard(b)).join('') : '<p class="muted">Sem apostas.</p>'}</div>
     <div class="panel"><h3>Depósitos <small class="muted">${deposits.length}</small></h3>${deposits.length ? `<div class="table-wrap"><table><tbody>${deposits.map((t) => `<tr><td>${esc(fmtDateTime(t.createdAt))}</td><td>${esc(t.description)}</td><td class="num">${money(t.amount)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Sem depósitos.</p>'}</div>
@@ -2596,6 +2615,17 @@ document.addEventListener('click', async (e) => {
       toast('Afiliado criado', r.link ? `Link copiado: ${r.link}` : `Jogador #${id} inscrito (${label}).`);
       loadTab();
     } catch (err) { toast('Erro', err.message, 'error'); actionEl.disabled = false; }
+    return;
+  }
+  if (action === 'aff-withdrawals') {
+    const allowed = actionEl.dataset.allowed === '1';
+    const reason = prompt(`${allowed ? 'Liberar' : 'Bloquear'} os levantamentos do afiliado #${actionEl.dataset.id}. Motivo (fica na auditoria):`);
+    if (!reason?.trim()) return;
+    try {
+      await api(`/api/admin/affiliates/${actionEl.dataset.id}/withdrawals`, { method: 'POST', body: { allowed, reason } });
+      toast('Feito', allowed ? 'Levantamentos do afiliado liberados.' : 'Levantamentos do afiliado bloqueados.');
+      loadTab();
+    } catch (err) { toast('Erro', err.message, 'error'); }
     return;
   }
   if (action === 'aff-copy') {

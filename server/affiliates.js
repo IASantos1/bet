@@ -524,6 +524,7 @@ export function adminAffiliates(db, { q = '', limit = 100 } = {}) {
       userId: r.user_id, name: r.name, email: r.email, code: r.referral_code, model: r.model === 'revshare' ? 'revshare' : 'first_deposit', status: r.admin_status === 'blocked' ? 'blocked' : r.admin_status === 'suspended' ? 'suspended' : 'active', adminStatus: r.admin_status, adminReason: r.admin_reason, enrolledAt: r.enrolled_at,
       activatedAt: r.first_qualifying_deposit_at, clicks: r.clicks, referrals: r.referrals, qualified: r.qualified,
       eligibleBalance: eur(eligibleBalance(db, { id: r.user_id, balance_cents: r.balance_cents })), paid: eur(r.paid_cents), open: eur(r.open_cents),
+      withdrawOk: !!r.withdraw_ok, balance: eur(r.balance_cents),
     }));
 }
 

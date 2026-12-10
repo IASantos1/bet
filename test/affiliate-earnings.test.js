@@ -26,3 +26,16 @@ test('an NGR affiliate sees their earnings (month so far, to receive, paid); a p
     assert.equal((await fetch(`${base}/api/affiliates/me/earnings`)).status, 401);
   } finally { server.close(); }
 });
+
+test('an affiliate cannot withdraw until the operator releases it', async () => {
+  const { withdrawEligibility } = await import('../server/withdrawrules.js');
+  const db = openDb(':memory:');
+  const ts = nowIso();
+  const id = Number(db.prepare("INSERT INTO users (email, name, birthdate, password_hash, balance_cents, created_at, kyc_status) VALUES ('w@x.pt', 'W', '1990-01-01', 'x', 5000, ?, 'approved')").run(ts).lastInsertRowid);
+  const user = () => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  assert.notEqual(withdrawEligibility(db, user()).code, 'AFFILIATE_HOLD'); // not an affiliate: the usual rules
+  enrollAffiliate(db, id, { actor: null, model: 'revshare', reason: 'teste' });
+  assert.equal(withdrawEligibility(db, user()).code, 'AFFILIATE_HOLD');
+  db.prepare('UPDATE affiliate_profiles SET withdraw_ok = 1 WHERE user_id = ?').run(id);
+  assert.notEqual(withdrawEligibility(db, user()).code, 'AFFILIATE_HOLD'); // released: back to the usual rules
+});

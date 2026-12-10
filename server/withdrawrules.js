@@ -17,6 +17,11 @@ export function withdrawEligibility(db, user) {
   if (open) {
     return { eligible: false, code: 'WITHDRAWAL_ALREADY_OPEN', message: 'Já tem um levantamento em análise. Aguarde a decisão antes de pedir outro.' };
   }
+  // An affiliate withdraws only once the operator has released it (admin → the player / Afiliados).
+  const aff = db.prepare('SELECT enrolled_at, withdraw_ok FROM affiliate_profiles WHERE user_id = ?').get(user.id);
+  if (aff?.enrolled_at && !aff.withdraw_ok) {
+    return { eligible: false, code: 'AFFILIATE_HOLD', message: 'Os levantamentos da sua conta de afiliado ainda não foram libertados pela BET62. Contacte o apoio ao cliente.' };
+  }
   // A match on a sanctions list (sanctions.js) waits for the operator's decision.
   if (user.sanctions_status === 'hit' || user.sanctions_status === 'confirmed') {
     return { eligible: false, code: 'ACCOUNT_REVIEW', message: 'A sua conta está em verificação. Contacte o apoio ao cliente.' };

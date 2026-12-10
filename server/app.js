@@ -3626,6 +3626,15 @@ export function createApp(db, {
     res.json({
       user: { ...userOut(u), bets: bets.length, promoBlocked: !!u.promo_blocked, inCasino }, bets, transactions: txs, withdrawals, documents, freeSpins,
       withdraw: withdrawEligibility(db, u),
+      affiliate: (() => {
+        // The player's affiliate side (only when the operator made them one).
+        const p = db.prepare('SELECT * FROM affiliate_profiles WHERE user_id = ?').get(u.id);
+        if (!p?.enrolled_at) return null;
+        const refs = db.prepare('SELECT COUNT(*) AS n FROM referral_attributions WHERE affiliate_user_id = ?').get(u.id).n;
+        let earn = null; try { earn = p.model === 'revshare' ? affiliateEarnings(db, u.id) : null; } catch { /* none */ }
+        return { code: p.referral_code, link: `${siteUrl(req)}/${p.referral_code}`, model: p.model, status: p.admin_status || 'active', reason: p.admin_reason,
+          enrolledAt: p.enrolled_at, clicks: p.clicks, referrals: refs, withdrawOk: !!p.withdraw_ok, earnings: earn };
+      })(),
       promotions: playerPromos(db, u.id), limits: limitsView(currentLimits(db, u)),
       totals: { deposits: sum('deposit'), withdrawals: -sum('withdrawal'), staked: -sum('bet'), payouts: sum('payout'),
         casinoOut: -sum('casino_out'), casinoIn: sum('casino_in') },
@@ -4667,6 +4676,18 @@ export function createApp(db, {
     // The new affiliate's link, ready to copy and send.
     const code = db.prepare('SELECT referral_code FROM affiliate_profiles WHERE user_id = ?').get(Number(req.params.userId))?.referral_code;
     res.json({ profile: r.profile, code: code || null, link: code ? `${siteUrl(req)}/${code}` : null });
+  });
+  // An affiliate's withdrawals: held until released here (and held again if taken back).
+  admin.post('/affiliates/:userId/withdrawals', (req, res) => {
+    const id = Number(req.params.userId);
+    const p = db.prepare('SELECT id, enrolled_at FROM affiliate_profiles WHERE user_id = ?').get(id);
+    if (!p?.enrolled_at) throw new HttpError(404, 'Este jogador não é afiliado.');
+    const allowed = req.body?.allowed === true;
+    const reason = str(req.body?.reason, 300).trim();
+    if (reason.length < 3) throw new HttpError(400, 'Indique o motivo.');
+    db.prepare('UPDATE affiliate_profiles SET withdraw_ok = ?, updated_at = ? WHERE id = ?').run(allowed ? 1 : 0, nowIso(), p.id);
+    affiliateAudit(db, { actor: req.user.id, action: allowed ? 'withdrawals.release' : 'withdrawals.hold', entityType: 'profile', entityId: id, result: 'ok', meta: { reason } });
+    res.json({ withdrawOk: allowed });
   });
   admin.post('/affiliates/:userId/unenroll', (req, res) => {
     res.json(unenrollAffiliate(db, Number(req.params.userId), { actor: req.user.id, reason: reasonOf(req) }));
