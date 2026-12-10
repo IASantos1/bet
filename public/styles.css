@@ -2561,7 +2561,9 @@ html.light .promo-card.off { opacity: .6; }
    hundred pixels (it scrolls away with the page); further down the page stays light. */
 html.light body { background: #eef1f5 linear-gradient(180deg, #23a240 0, #5cc56f 120px, #a8e2ad 260px, #dcf1dc 420px, #eef1f5 620px) no-repeat; }
 html.light .content { background: transparent; }
-html:is(.light, :not(.light)) .topbar { background: linear-gradient(90deg, #178a33, #23a240 55%, #2fb34a); border-bottom-color: transparent; }
+/* Top to bottom (not sideways): the top edge is one solid green, which iOS copies into the status bar as a strong,
+   solid colour (with a sideways gradient it fell back to a frosted tint). */
+html:is(.light, :not(.light)) .topbar { background: linear-gradient(180deg, #1fa33c 0%, #178a33 100%); border-bottom-color: transparent; }
 html:is(.light, :not(.light)) .topbar .brand-word { color: #fff; }
 html:is(.light, :not(.light)) .topbar .brand-word span { color: #b4ff2e; text-shadow: 0 1px 2px rgba(0, 60, 20, .45), 0 0 14px rgba(180, 255, 46, .45); }
 html:is(.light, :not(.light)) .topbar .topnav a { color: rgba(255, 255, 255, .82); }

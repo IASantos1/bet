@@ -8381,8 +8381,9 @@ function applyTheme() {
   const h = new Date().getHours();
   const light = h >= 7 && h < 21;
   document.documentElement.classList.toggle('light', light);
-  // The top bar is the green gradient in both themes, so the phone's status bar matches it (its start colour), never white.
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#178a33');
+  // The top bar is green in both themes and its top edge is one solid colour, so the phone's status bar takes
+  // that same strong green (a sideways gradient made iOS fall back to a frosted, washed-out tint).
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#1fa33c');
 }
 
 async function init() {
