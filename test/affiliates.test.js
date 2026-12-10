@@ -34,6 +34,12 @@ function addBet(db, userId, { stake, payout, status = 'lost', realStake = stake,
       userId, stake, payout, status, payout, at, at, realStake, bonus, free, realPayout);
 }
 
+// A deposit by a referred player: the commission is 20% of the deposited money they lose.
+function addDeposit(db, userId, cents, at = '2026-01-10T12:00:00.000Z') {
+  db.prepare(`INSERT INTO transactions (user_id, type, amount_cents, balance_after_cents, description, ref, created_at)
+    VALUES (?, 'deposit', ?, ?, 'Depósito', ?, ?)`).run(userId, cents, cents, `dep:${userId}:${at}:${cents}`, at);
+}
+
 function attributeForHistoricalRevshareTest(db, referredUserId, code) {
   const result = attribute(db, { referredUserId, code });
   db.prepare("UPDATE referral_attributions SET effective_from = '2026-01-01T00:00:00.000Z' WHERE referred_user_id = ?").run(referredUserId);
@@ -90,6 +96,7 @@ test('simulação calcula GGR/NGR a 20%, exclui bónus, Free Spins e não credit
   const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
+  addDeposit(s.db, referred, 100000);
   addBet(s.db, referred, { stake: 10000, payout: 3000, status: 'won' });
   addBet(s.db, referred, { stake: 5000, payout: 2000, realStake: 3000, realPayout: 1200, bonus: 2000, status: 'won' });
   addBet(s.db, referred, { stake: 9000, payout: 9000, status: 'void' });
@@ -127,6 +134,7 @@ test('por omissão a comissão é só do desporto — o casino não entra no NGR
   const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
+  addDeposit(s.db, referred, 100000);
   // Sports: €30 stake − €18 payout = €12 GGR. Casino: a big loss that must be ignored.
   addBet(s.db, referred, { stake: 2000, payout: 0, status: 'lost' });
   addBet(s.db, referred, { stake: 1000, payout: 1800, status: 'won' });
@@ -145,15 +153,17 @@ test('carryover negativo reduz a comissão do mês seguinte e a simulação é i
   const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
+  addDeposit(s.db, referred, 100000);
   addBet(s.db, referred, { stake: 1000, payout: 6000, status: 'won', at: '2026-01-15T12:00:00.000Z' });
   const jan = simulateRevshare(s.db, { period: '2026-01', actor: s.admin });
-  assert.equal(jan.rows.find((x) => x.affiliateUserId === affiliate).closingCarry, -5000);
+  // The player is €50 up: nothing of their deposit is lost, so no commission and nothing to carry yet.
+  assert.equal(jan.rows.find((x) => x.affiliateUserId === affiliate).commission, 0);
   addBet(s.db, referred, { stake: 10000, payout: 0, status: 'lost', at: '2026-02-15T12:00:00.000Z' });
   const feb = simulateRevshare(s.db, { period: '2026-02', actor: s.admin });
   const row = feb.rows.find((x) => x.affiliateUserId === affiliate);
-  assert.equal(row.openingCarry, -5000);
-  assert.equal(row.ngr, 10000);
-  assert.equal(row.commission, 1000); // (€100 - €50 carryover) × 20%
+  // They lose €100 in February, but €50 of it was January's winnings: only €50 of deposit is lost.
+  assert.equal(row.ngr, 5000);
+  assert.equal(row.commission, 1000); // €50 × 20%
   simulateRevshare(s.db, { period: '2026-02', actor: s.admin });
   assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM affiliate_revshare_periods WHERE affiliate_user_id=? AND period='2026-02' AND mode='test'").get(affiliate).n, 1);
 });
@@ -182,6 +192,7 @@ test('ajustes de custos são auditados e deduzidos do NGR antes dos 20%', () => 
   const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
+  addDeposit(s.db, referred, 100000);
   addBet(s.db, referred, { stake: 10000, payout: 0, status: 'lost' });
   saveRevshareCost(s.db, { affiliateUserId: affiliate, period: '2026-03', costCents: 2500, reason: 'custo contratual do fornecedor', actor: s.admin });
   const report = simulateRevshare(s.db, { period: '2026-03', actor: s.admin });
@@ -230,6 +241,7 @@ test('Revenue Share usa o mês civil de Portugal e inclui rondas fechadas após 
   const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
+  addDeposit(s.db, referred, 100000);
   s.db.prepare(`INSERT INTO casino_moves
     (transaction_id,user_id,spins_id,amount_cents,balance_after_cents,round_id,type,round_end,game,created_at)
     VALUES ('lisbon-boundary-bet',?,NULL,-4000,0,'lisbon-boundary','bet',0,'Demo Slot','2026-03-31T23:30:00.000Z')`).run(referred);
@@ -247,6 +259,7 @@ test('período real exige aprovação manual e o pagamento é idempotente', () =
   const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
   const referred = s.user('Convidado');
   attributeForHistoricalRevshareTest(s.db, referred, code);
+  addDeposit(s.db, referred, 100000);
   addBet(s.db, referred, { stake: 10000, payout: 0, status: 'lost', at: '2026-03-15T12:00:00.000Z' });
   setSetting(s.db, 'affiliate.config', { ...affiliateConfig(s.db), revshareMode: 'live' });
   const closed = closeRevsharePeriod(s.db, { period: '2026-03', actor: s.admin });
@@ -310,6 +323,7 @@ test('opt-in RevShare: afiliado não inscrito fica fora da simulação de NGR', 
   s.db.prepare(`INSERT INTO referral_attributions (affiliate_user_id, referred_user_id, referral_code, source, status, attributed_at, effective_from)
     VALUES (?, ?, ?, 'admin', 'pending', ?, '2026-01-01T00:00:00.000Z')`).run(affiliate, referred, code, '2026-03-01T00:00:00.000Z');
   addBet(s.db, referred, { stake: 10000, payout: 0, status: 'lost' });
+  addDeposit(s.db, referred, 10000);
   const before = previewRevshare(s.db, { period: '2026-03', mode: 'test' });
   assert.equal(before.rows.find((x) => x.affiliateUserId === affiliate), undefined); // excluded
   s.enroll(affiliate, 'revshare');
@@ -341,4 +355,33 @@ test('atribuição manual RevShare respeita a data efetiva e exclui atividade an
   assert.equal(row.casinoStake, 700);
   assert.equal(row.casinoPayout, 0);
   assert.equal(row.referredPlayers, 1);
+});
+
+test('a comissão é 20% do depósito perdido, não do valor apostado', () => {
+  const s = setup();
+  const { id: affiliate, code } = s.affiliate('Afiliado', 'revshare');
+  const ana = s.user('Ana');
+  attributeForHistoricalRevshareTest(s.db, ana, code);
+  // Deposits €20, bets €20, loses it: the affiliate earns 20% of €20 = €4.
+  addDeposit(s.db, ana, 2000, '2026-03-01T10:00:00.000Z');
+  addBet(s.db, ana, { stake: 2000, payout: 0, status: 'lost' });
+  // Bruno deposits €20 and plays it round many times (€200 of bets) before losing it all: still €4, not 20% of €200.
+  const bruno = s.user('Bruno');
+  attributeForHistoricalRevshareTest(s.db, bruno, code);
+  addDeposit(s.db, bruno, 2000, '2026-03-01T10:00:00.000Z');
+  for (let i = 0; i < 9; i += 1) addBet(s.db, bruno, { stake: 2000, payout: 2000, status: 'won' });
+  addBet(s.db, bruno, { stake: 2000, payout: 0, status: 'lost' });
+  // Carla got €50 without depositing (credit) and lost it: nothing.
+  const carla = s.user('Carla');
+  attributeForHistoricalRevshareTest(s.db, carla, code);
+  addBet(s.db, carla, { stake: 5000, payout: 0, status: 'lost' });
+  // Duarte deposits €100 and loses only €30: €30 counts, the €70 still in the account does not.
+  const duarte = s.user('Duarte');
+  attributeForHistoricalRevshareTest(s.db, duarte, code);
+  addDeposit(s.db, duarte, 10000, '2026-03-01T10:00:00.000Z');
+  addBet(s.db, duarte, { stake: 3000, payout: 0, status: 'lost' });
+  const row = previewRevshare(s.db, { period: '2026-03', mode: 'test' }).rows.find((x) => x.affiliateUserId === affiliate);
+  assert.equal(row.deposits, 14000);
+  assert.equal(row.ggr, 2000 + 2000 + 0 + 3000);
+  assert.equal(row.commission, 1400); // 20% of €70
 });

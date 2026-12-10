@@ -479,7 +479,7 @@ function fsPromosPanel(list) {
 const AFF_STATUS = { pending: 'Pendente', active: 'Ativo', suspended: 'Suspenso', blocked: 'Bloqueado' };
 const COMM_STATUS = { pending: 'Em análise', approved: 'Aprovada', paid: 'Paga', reversed: 'Revertida', rejected: 'Rejeitada' };
 const COMM_PILL = { pending: 'pending', approved: 'open', paid: 'won', reversed: 'lost', rejected: 'void' };
-const AFF_MODEL_LABEL = { first_deposit: '1.º depósito · 10%', revshare: 'RevShare · 20% NGR' };
+const AFF_MODEL_LABEL = { first_deposit: '1.º depósito · 10%', revshare: 'RevShare · 20% do depósito perdido' };
 
 // The affiliates tab works with one model only: Revenue Share — 20% of the NGR of the players each
 // affiliate brought. (The first-deposit model's data stays in the database, out of this tab.)
@@ -505,24 +505,24 @@ function adminAffiliates({ config: c, affiliates, revshareReconciliation: rr }, 
     <div class="adm-card blue"><small>Afiliados NGR</small><strong>${ngrAffs.length}</strong><em>${ngrAffs.reduce((t, a) => t + (a.referrals || 0), 0)} jogadores trazidos</em></div>
     <div class="adm-card"><small>Pago em comissões NGR</small><strong>${rr ? money(rr.paid) : '—'}</strong><em>${rr ? `${rr.paidCount} pagamentos` : 'sem dados'}</em></div>
     <div class="adm-card"><small>Reconciliação</small><strong>${rr?.ok ? '✔ Certa' : '⚠ A verificar'}</strong><em>${rr ? `${money(rr.paid)} pagos / ${money(rr.ledger)} na carteira` : ''}</em></div></div>`;
-  const cfg = `<form class="panel" data-form="aff-config"><h3>Revenue Share · 20% do NGR</h3>
-    <p class="muted">Cada afiliado ganha <b>20% do NGR mensal</b> dos jogadores que trouxe. Ninguém é afiliado automaticamente: inscreva-o abaixo. O pagamento é sempre manual, depois de aprovar o mês.</p>
+  const cfg = `<form class="panel" data-form="aff-config"><h3>Revenue Share · 20% do depósito perdido</h3>
+    <p class="muted">Cada afiliado ganha <b>20% do dinheiro depositado que os jogadores que trouxe perderem</b> — não do valor apostado (deposita 20 €, perde 20 € → 4 €). Ninguém é afiliado automaticamente: inscreva-o abaixo. O pagamento é sempre manual, depois de aprovar o mês.</p>
     <label class="field">Modo<select name="revshareMode">
       <option value="off"${mode === 'off' ? ' selected' : ''}>Desligado</option>
       <option value="test"${mode === 'test' ? ' selected' : ''}>Teste (calcula, sem pagamentos)</option>
       <option value="live"${mode === 'live' ? ' selected' : ''}>Produção (paga depois de aprovar)</option>
     </select></label>
-    <label class="adm-switch"><input type="checkbox" name="revshareCasino"${c.revshareCasino ? ' checked' : ''}> Incluir o casino no NGR (desligado: só as perdas no desporto contam)</label>
+    <label class="adm-switch"><input type="checkbox" name="revshareCasino"${c.revshareCasino ? ' checked' : ''}> Incluir o casino (desligado: só o depósito perdido no desporto conta)</label>
     <label class="field wide">Justificação da alteração (obrigatória, fica na auditoria)<input name="reason" required minlength="5" placeholder="ex.: aprovação jurídica de 09/10"></label>
     <div class="form-actions"><button class="primary-btn">Guardar</button></div></form>`;
   const periodNow = new Date().toISOString().slice(0, 7);
   const historyRows = (history.items || []).map((h) => `<tr><td>${esc(h.period)}</td><td>${esc(h.name)}</td><td>${money(h.ggr)}</td><td>${money(h.costs)}</td><td>${money(h.ngr)}</td><td>${money(h.closingCarry)}</td><td>${money(h.commission)}</td><td>${esc(h.status)}</td><td>${h.mode === 'live' && h.status === 'pending_approval' ? `<button class="primary-btn btn-sm" data-action="aff-revshare-approve" data-id="${h.id}">Aprovar</button>` : h.mode === 'live' && h.status === 'approved' ? `<button class="primary-btn btn-sm" data-action="aff-revshare-pay" data-id="${h.id}">Pagar</button>` : ''}</td></tr>`).join('');
   const revshare = `<div class="panel"><h3>Comissões do mês</h3>
-    <p class="muted">Calcula o NGR de cada afiliado no mês: apostas desportivas liquidadas${c.revshareCasino ? ' e casino com dinheiro real' : ''}, menos prémios e custos registados (free spins não contam). Um mês negativo passa para o seguinte (carryover).</p>
+    <p class="muted">Calcula, por jogador, quanto do dinheiro depositado perdeu no mês (apostas desportivas liquidadas${c.revshareCasino ? ' e casino' : ''} com dinheiro real, nunca mais do que depositou), menos custos registados. Bónus, créditos e free spins não contam. Um mês negativo (jogador recupera) passa para o seguinte.</p>
     <div class="form-actions"><label class="field">Mês<input id="affRevPeriod" type="month" value="${periodNow}"></label>
       <button class="primary-btn" type="button" data-action="aff-revshare-simulate">Calcular (sem pagar)</button>${mode === 'live' ? '<button class="danger-btn" type="button" data-action="aff-revshare-close">Fechar o mês</button>' : ''}</div>
     <div id="affRevshareResult"></div>
-    ${historyRows ? `<div class="table-wrap"><table><thead><tr><th>Mês</th><th>Afiliado</th><th>GGR</th><th>Custos</th><th>NGR</th><th>Carryover</th><th>Comissão</th><th>Estado</th><th>Ação</th></tr></thead><tbody>${historyRows}</tbody></table></div>` : '<p class="muted">Ainda não há meses calculados.</p>'}
+    ${historyRows ? `<div class="table-wrap"><table><thead><tr><th>Mês</th><th>Afiliado</th><th>Depósito perdido</th><th>Custos</th><th>Base</th><th>Carryover</th><th>Comissão</th><th>Estado</th><th>Ação</th></tr></thead><tbody>${historyRows}</tbody></table></div>` : '<p class="muted">Ainda não há meses calculados.</p>'}
     </div>`;
   const enroll = `<div class="panel"><h3>Inscrever afiliado</h3>
     <p class="muted">Procure o jogador por nome, email ou ID e inscreva-o no Revenue Share (20% do NGR).</p>

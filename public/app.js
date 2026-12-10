@@ -1086,7 +1086,7 @@ function affSideHtml() {
   if (!a?.enabled || !a.referralUrl || a.uid !== state.user?.id) return '';
   const url = esc(a.referralUrl);
   const pitch = a.model === 'revshare'
-    ? `Convide amigos e receba ${a.commission.rate}% do NGR mensal`
+    ? `Convide amigos e receba ${a.commission.rate}% do que eles perderem do depósito`
     : `Convide amigos e receba ${a.commission.rate}% do 1.º depósito deles`;
   return `<section class="aff-side">
     <div class="aff-side-top"><span class="aff-side-badge"><b>${a.commission.rate}%</b></span>
@@ -3206,7 +3206,7 @@ const PROFILE_SECTIONS = [
   { id: 'carteira', label: 'Carteira', title: 'Carteira', text: 'Depósitos por MB WAY, Multibanco ou cartão, levantamentos por IBAN e todos os movimentos da conta.' },
   { id: 'apostas', label: 'As minhas apostas', title: 'As Minhas Apostas', text: 'Todas as suas apostas, em aberto e resolvidas.' },
   { id: 'promocoes', label: 'Promoções e bónus', title: 'Promoções Ativas', text: 'Saldo de bónus, progresso do rollover (calculado pelo servidor) e free bets.' },
-  { id: 'afiliados', label: 'Programa de Afiliados', title: 'Programa de Afiliados', text: 'Convide amigos com o seu link: recebe 20% do NGR mensal gerado pelos jogadores referenciados.' },
+  { id: 'afiliados', label: 'Programa de Afiliados', title: 'Programa de Afiliados', text: 'Convide amigos com o seu link: recebe 20% do dinheiro depositado que os jogadores referenciados perderem.' },
   { id: 'verificacao', label: 'Verificação de identidade', title: 'Verificação de Identidade (KYC)', text: 'Complete a verificação para desbloquear levantamentos. A verificação demora normalmente entre 24 e 72 horas.' },
   { id: 'seguranca', label: 'Definições de segurança', title: 'Definições de Segurança', text: 'Proteção da conta: palavra-passe e controlo dos acessos.' },
   { id: 'preferencias', label: 'Preferências de conta', title: 'Preferências de Conta', text: 'Definições gerais da conta.' },
@@ -3593,7 +3593,7 @@ async function loadAffiliates() {
     const msg = me.enrolled === false
       ? 'O programa de afiliados é por convite. Se quiser participar, fale connosco pelo suporte.'
       : isRev
-        ? 'O programa de Revenue Share ainda não está ativo. O modelo prevê 20% do NGR mensal dos convidados.'
+        ? 'O programa de Revenue Share ainda não está ativo. O modelo prevê 20% do depósito perdido pelos convidados.'
         : 'O programa de convites ainda não está ativo. O modelo prevê 10% do 1.º depósito de cada convidado.';
     box.innerHTML = `<div class="notice">${msg}</div>`;
     return;
@@ -3603,10 +3603,10 @@ async function loadAffiliates() {
     ['Visitas ao link', stats.clicks], ['Convidados', stats.referrals], ['Taxa', `${me.commission.rate}%`],
   ].map(([name, value]) => `<div class="aff-sum"><small>${name}</small><b>${value}</b></div>`).join('');
   const summaryLine = isRev
-    ? 'A comissão é apurada mensalmente sobre o NGR real dos convidados. Não existe requisito de depósito próprio nem de saldo mínimo do afiliado.'
+    ? 'A comissão é apurada mensalmente sobre o dinheiro depositado que os convidados perderam. Não existe requisito de depósito próprio nem de saldo mínimo do afiliado.'
     : `Recebe ${me.commission.rate}% do primeiro depósito elegível de cada convidado, creditado na sua carteira após aprovação.`;
   const rules = isRev ? `<ul>
-      <li>Recebe ${me.commission.rate}% do <b>NGR mensal positivo</b> gerado pelos jogadores que se registaram através do seu link.</li>
+      <li>Recebe ${me.commission.rate}% do <b>dinheiro depositado que perderem</b> os jogadores que se registaram através do seu link (não do valor apostado).</li>
       <li>O cálculo considera apenas dinheiro real no sportsbook e casino; bónus, apostas anuladas e Free Spins são excluídos.</li>
       <li>Custos elegíveis são deduzidos ao GGR. Resultados negativos transitam para os períodos seguintes antes de voltar a gerar comissão.</li>
       <li>O apuramento é mensal e as comissões ficam sujeitas a revisão e aprovação manual.</li>
@@ -3663,19 +3663,21 @@ function ngrAffiliatePanel(me, stats, refs, earn) {
     <h4 class="aff-h">Este mês${cur ? ` · ${esc(monthName(cur.period))}` : ''}</h4>
     ${cur ? `<div class="aff-sums">
       ${tile('Jogadores seus', cur.players)}
-      ${tile('NGR até agora', eur(cur.ngr))}
-      ${tile('Comissão estimada', eur(cur.commission), '20% do NGR positivo')}
+      ${tile('Depositado', eur(cur.deposits))}
+      ${tile('Depósito perdido', eur(cur.lost))}
+      ${tile('Comissão estimada', eur(cur.commission), '20% do depósito perdido')}
     </div>${Number(cur.carry) < 0 ? `<p class="muted small">Saldo negativo de meses anteriores (${eur(cur.carry)}) é descontado antes de haver comissão.</p>` : ''}
     <p class="muted small">Estimativa: o valor final é apurado no fecho do mês e aprovado pela BET62 antes de ser pago na sua carteira.</p>` : '<p class="muted small">Sem dados deste mês ainda.</p>'}
-    ${earn.months.length ? `<h4 class="aff-h">Meses anteriores</h4><div class="pf-list">${earn.months.map((m) => `<div class="pf-row"><div><b>${esc(monthName(m.period))}</b><small>NGR ${eur(m.ngr)}</small></div>
+    ${earn.months.length ? `<h4 class="aff-h">Meses anteriores</h4><div class="pf-list">${earn.months.map((m) => `<div class="pf-row"><div><b>${esc(monthName(m.period))}</b><small>Depósito perdido ${eur(m.ngr)}</small></div>
       <div class="aff-month"><b>${eur(m.commission)}</b><span class="pf-badge ${m.status === 'paid' ? 'verified' : ''}">${NGR_MONTH_STATUS[m.status] || esc(m.status)}</span></div></div>`).join('')}</div>` : ''}
     <h4 class="aff-h">Pessoas que se registaram pelo seu link</h4>
     ${refs.items.length ? `<div class="pf-list">${refs.items.map((r) => `<div class="pf-row"><div><b>${esc(r.name)}</b><small>${esc(fmtDateTime(r.registeredAt))}</small></div>
       <span class="pf-badge">${REFERRAL_LABEL[r.status] || 'Registado'}</span></div>`).join('')}</div>
       ${refs.total > refs.items.length ? `<p class="muted small">A mostrar ${refs.items.length} de ${refs.total}.</p>` : ''}` : '<p class="muted small">Ainda ninguém se registou pelo seu link. Partilhe-o!</p>'}
     <details class="aff-rules"><summary>Como funciona</summary><ul>
-      <li>Recebe <b>20% do NGR mensal positivo</b> gerado pelos jogadores que se registaram pelo seu link.</li>
-      <li>NGR = o que esses jogadores apostaram com dinheiro real menos o que ganharam${'' /* casino per the operator's setting */}, menos custos (bónus e free spins não contam).</li>
+      <li>Recebe <b>20% do dinheiro depositado que perderem</b> os jogadores que se registaram pelo seu link — não do valor apostado.</li>
+      <li>Exemplo: um jogador deposita 20 €, aposta os 20 € e perde → recebe 20% de 20 € = <b>4 €</b>. Mesmo que ele vá apostando e ganhando várias vezes antes de perder, conta só o que perdeu do depósito.</li>
+      <li>Dinheiro que fica na conta dele não conta; bónus, créditos e free spins perdidos também não.</li>
       <li>Um mês negativo passa para o seguinte e é descontado antes de voltar a haver comissão.</li>
       <li>No fim de cada mês a comissão é apurada, aprovada pela BET62 e paga na sua carteira.</li>
       <li>Não é permitido registar-se pelo próprio link nem criar contas duplicadas.</li>

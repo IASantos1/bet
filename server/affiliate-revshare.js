@@ -25,13 +25,18 @@ function priorCarry(db, affiliateId, period, mode) {
   return row?.closing_carry_cents || 0;
 }
 
-function affiliatePeriod(db, affiliate, period, mode, includeCasino = false) {
-  const { start, end } = periodBounds(period);
-  const attributions = db.prepare(`SELECT referred_user_id, COALESCE(effective_from, attributed_at) AS effective_from
-    FROM referral_attributions WHERE affiliate_user_id = ? AND status <> 'rejected'`).all(affiliate.user_id);
-  if (!attributions.length) return { referredPlayers: 0, sportsStake: 0, sportsPayout: 0, casinoStake: 0, casinoPayout: 0, costs: 0, ggr: 0, ngr: 0, openingCarry: priorCarry(db, affiliate.user_id, period, mode), closingCarry: priorCarry(db, affiliate.user_id, period, mode), commission: 0 };
-
-  const sports = db.prepare(`SELECT
+/**
+ * Everything a referred player has done since they joined through the affiliate, up to `until`: real-money
+ * sports stakes/payouts of settled bets, casino stakes/payouts of closed rounds (Free Spins and bonus money
+ * excluded) and the money they deposited (minus chargebacks). Map user → totals in cents.
+ */
+function playerTotals(db, affiliateId, until) {
+  const out = new Map();
+  const at = (uid) => {
+    if (!out.has(uid)) out.set(uid, { sportsStake: 0, sportsPayout: 0, casinoStake: 0, casinoPayout: 0, deposits: 0 });
+    return out.get(uid);
+  };
+  for (const r of db.prepare(`SELECT b.user_id AS uid,
       COALESCE(SUM(CASE WHEN COALESCE(b.real_stake_cents, 0) > 0 THEN b.real_stake_cents
         WHEN b.real_stake_cents IS NULL AND COALESCE(b.bonus_stake_cents,0)=0 AND COALESCE(b.freebet_stake_cents,0)=0 THEN b.stake_cents ELSE 0 END),0) AS stakes,
       COALESCE(SUM(CASE WHEN b.real_payout_cents IS NOT NULL THEN b.real_payout_cents
@@ -39,9 +44,11 @@ function affiliatePeriod(db, affiliate, period, mode, includeCasino = false) {
     FROM bets b JOIN referral_attributions ra ON ra.referred_user_id = b.user_id
     WHERE ra.affiliate_user_id = ? AND ra.status <> 'rejected' AND b.status IN ('won','lost','cashout')
       AND b.created_at >= COALESCE(ra.effective_from, ra.attributed_at)
-      AND b.settled_at >= CASE WHEN COALESCE(ra.effective_from, ra.attributed_at) > ? THEN COALESCE(ra.effective_from, ra.attributed_at) ELSE ? END
-      AND b.settled_at < ?`).get(affiliate.user_id, start, start, end);
-  const casino = db.prepare(`WITH attributed_players AS (
+      AND b.settled_at >= COALESCE(ra.effective_from, ra.attributed_at) AND b.settled_at < ?
+    GROUP BY b.user_id`).all(affiliateId, until)) {
+    Object.assign(at(r.uid), { sportsStake: r.stakes || 0, sportsPayout: r.payouts || 0 });
+  }
+  for (const r of db.prepare(`WITH attributed_players AS (
       SELECT referred_user_id AS user_id, COALESCE(effective_from, attributed_at) AS effective_from
       FROM referral_attributions WHERE affiliate_user_id = ? AND status <> 'rejected'
     ), closed_rounds AS (
@@ -49,33 +56,70 @@ function affiliatePeriod(db, affiliate, period, mode, includeCasino = false) {
       FROM casino_moves cm JOIN attributed_players ap ON ap.user_id = cm.user_id
       WHERE cm.spins_id IS NULL AND cm.round_id IS NOT NULL AND cm.round_end = 1
       GROUP BY cm.user_id, COALESCE(cm.provider,''), cm.round_id, ap.effective_from
-      HAVING closed_at >= CASE WHEN ap.effective_from > ? THEN ap.effective_from ELSE ? END AND closed_at < ?
+      HAVING closed_at >= ap.effective_from AND closed_at < ?
     ), settled_moves AS (
-      SELECT cm.amount_cents FROM casino_moves cm
+      SELECT cm.user_id, cm.amount_cents FROM casino_moves cm
       JOIN closed_rounds cr ON cr.user_id = cm.user_id AND cr.round_id = cm.round_id AND cr.provider_key = COALESCE(cm.provider,'')
       WHERE cm.spins_id IS NULL AND cm.created_at >= cr.effective_from
       UNION ALL
-      SELECT cm.amount_cents FROM casino_moves cm JOIN attributed_players ap ON ap.user_id = cm.user_id
+      SELECT cm.user_id, cm.amount_cents FROM casino_moves cm JOIN attributed_players ap ON ap.user_id = cm.user_id
       WHERE cm.spins_id IS NULL AND cm.round_id IS NULL AND cm.round_end = 1
-        AND cm.created_at >= CASE WHEN ap.effective_from > ? THEN ap.effective_from ELSE ? END AND cm.created_at < ?
+        AND cm.created_at >= ap.effective_from AND cm.created_at < ?
     )
-    SELECT
+    SELECT user_id AS uid,
       COALESCE(SUM(CASE WHEN amount_cents < 0 THEN -amount_cents ELSE 0 END),0) AS stakes,
       COALESCE(SUM(CASE WHEN amount_cents > 0 THEN amount_cents ELSE 0 END),0) AS payouts
-    FROM settled_moves`).get(affiliate.user_id, start, start, end, start, start, end);
-  const cost = db.prepare('SELECT COALESCE(SUM(cost_cents),0) AS cents FROM affiliate_revshare_costs WHERE affiliate_user_id = ? AND period = ?').get(affiliate.user_id, period).cents;
-  const sportsStake = sports.stakes || 0;
-  const sportsPayout = sports.payouts || 0;
-  const casinoStake = casino.stakes || 0;
-  const casinoPayout = casino.payouts || 0;
-  // Affiliate commission is on sports (football) losses; casino only counts when the operator enables it.
-  const ggr = (sportsStake - sportsPayout) + (includeCasino ? casinoStake - casinoPayout : 0);
-  const ngr = ggr - cost;
+    FROM settled_moves GROUP BY user_id`).all(affiliateId, until, until)) {
+    Object.assign(at(r.uid), { casinoStake: r.stakes || 0, casinoPayout: r.payouts || 0 });
+  }
+  for (const r of db.prepare(`SELECT t.user_id AS uid, COALESCE(SUM(t.amount_cents), 0) AS cents
+    FROM transactions t JOIN referral_attributions ra ON ra.referred_user_id = t.user_id
+    WHERE ra.affiliate_user_id = ? AND ra.status <> 'rejected' AND t.type IN ('deposit', 'chargeback')
+      AND t.created_at >= COALESCE(ra.effective_from, ra.attributed_at) AND t.created_at < ?
+    GROUP BY t.user_id`).all(affiliateId, until)) {
+    at(r.uid).deposits = Math.max(0, r.cents || 0);
+  }
+  return out;
+}
+
+/**
+ * The commission base is the DEPOSITED money the referred players lost — not the amount they bet. A player
+ * who deposits €20, bets it and loses it gives a base of €20 (20% → €4), however many times the money went
+ * round in bets. Per player: lost deposit = what they lost overall (stakes − payouts, real money), never
+ * more than what they deposited and never below zero; the month counts how much that grew. Money a player
+ * got without depositing (bonuses, Free Spins, credits) and then lost gives nothing.
+ */
+function lostDeposit(t, includeCasino) {
+  const lost = (t.sportsStake - t.sportsPayout) + (includeCasino ? t.casinoStake - t.casinoPayout : 0);
+  return Math.max(0, Math.min(lost, t.deposits));
+}
+
+function affiliatePeriod(db, affiliate, period, mode, includeCasino = false) {
+  const { start, end } = periodBounds(period);
+  const players = db.prepare(`SELECT COUNT(*) AS n FROM referral_attributions WHERE affiliate_user_id = ? AND status <> 'rejected'`).get(affiliate.user_id).n;
   const openingCarry = priorCarry(db, affiliate.user_id, period, mode);
+  const zero = { sportsStake: 0, sportsPayout: 0, casinoStake: 0, casinoPayout: 0, deposits: 0 };
+  let sportsStake = 0, sportsPayout = 0, casinoStake = 0, casinoPayout = 0, deposits = 0, ggr = 0;
+  if (players) {
+    const before = playerTotals(db, affiliate.user_id, start);
+    const after = playerTotals(db, affiliate.user_id, end);
+    for (const [uid, b] of after) {
+      const a = before.get(uid) || zero;
+      sportsStake += b.sportsStake - a.sportsStake;
+      sportsPayout += b.sportsPayout - a.sportsPayout;
+      casinoStake += b.casinoStake - a.casinoStake;
+      casinoPayout += b.casinoPayout - a.casinoPayout;
+      deposits += b.deposits - a.deposits;
+      ggr += lostDeposit(b, includeCasino) - lostDeposit(a, includeCasino);
+    }
+  }
+  const cost = db.prepare('SELECT COALESCE(SUM(cost_cents),0) AS cents FROM affiliate_revshare_costs WHERE affiliate_user_id = ? AND period = ?').get(affiliate.user_id, period).cents;
+  // ggr = deposited money lost this month; ngr = that minus the operator's registered costs.
+  const ngr = ggr - cost;
   const netAfterCarry = ngr + openingCarry;
   const closingCarry = Math.min(0, netAfterCarry);
   const commission = Math.floor(Math.max(0, netAfterCarry) * RATE_BPS / 10000);
-  return { referredPlayers: attributions.length, sportsStake, sportsPayout, casinoStake, casinoPayout, costs: cost, ggr, ngr, openingCarry, closingCarry, commission };
+  return { referredPlayers: players, sportsStake, sportsPayout, casinoStake, casinoPayout, deposits, costs: cost, ggr, ngr, openingCarry, closingCarry, commission };
 }
 
 export function previewRevshare(db, { period, mode = 'test' } = {}) {
@@ -91,14 +135,14 @@ export function previewRevshare(db, { period, mode = 'test' } = {}) {
     return { affiliateUserId: a.user_id, name: a.name, email: a.email, code: a.referral_code, blocked,
       ...calc, commission: blocked ? 0 : calc.commission,
       amounts: { sportsStake: money(calc.sportsStake), sportsPayout: money(calc.sportsPayout), casinoStake: money(calc.casinoStake),
-        casinoPayout: money(calc.casinoPayout), costs: money(calc.costs), ggr: money(calc.ggr), ngr: money(calc.ngr),
+        casinoPayout: money(calc.casinoPayout), deposits: money(calc.deposits), costs: money(calc.costs), ggr: money(calc.ggr), ngr: money(calc.ngr),
         openingCarry: money(calc.openingCarry), closingCarry: money(calc.closingCarry), commission: money(blocked ? 0 : calc.commission) } };
   });
   const totals = rows.reduce((t, r) => {
     for (const k of ['sportsStake','sportsPayout','casinoStake','casinoPayout','costs','ggr','ngr','commission']) t[k] += r[k];
     return t;
   }, { sportsStake:0, sportsPayout:0, casinoStake:0, casinoPayout:0, costs:0, ggr:0, ngr:0, commission:0 });
-  return { period, mode, rateBps: RATE_BPS, base: includeCasino ? 'sports_casino' : 'sports', costsSource: 'manual', costsWarning: 'Só são deduzidos custos registados em Ajustes de NGR. Custos de fornecedores ainda não integrados não são estimados.', totals: Object.fromEntries(Object.entries(totals).map(([k,v]) => [k, money(v)])), rows };
+  return { period, mode, rateBps: RATE_BPS, base: includeCasino ? 'sports_casino' : 'sports', basis: 'lost_deposit', costsSource: 'manual', costsWarning: 'Só são deduzidos custos registados em Ajustes de NGR. Custos de fornecedores ainda não integrados não são estimados.', totals: Object.fromEntries(Object.entries(totals).map(([k,v]) => [k, money(v)])), rows };
 }
 
 export function simulateRevshare(db, { period, actor }) {
@@ -238,7 +282,7 @@ export function affiliateEarnings(db, userId, { now = new Date() } = {}) {
   let current = null;
   try {
     const row = previewRevshare(db, { period, mode: 'test' }).rows.find((r) => r.affiliateUserId === Number(userId));
-    if (row) current = { period, players: row.referredPlayers, ggr: row.amounts.ggr, ngr: row.amounts.ngr, carry: row.amounts.openingCarry, commission: row.amounts.commission };
+    if (row) current = { period, players: row.referredPlayers, deposits: row.amounts.deposits, lost: row.amounts.ggr, ggr: row.amounts.ggr, ngr: row.amounts.ngr, carry: row.amounts.openingCarry, commission: row.amounts.commission };
   } catch { /* no estimate */ }
   const months = db.prepare(`SELECT period, status, ngr_cents, commission_cents, closing_carry_cents FROM affiliate_revshare_periods
     WHERE affiliate_user_id = ? AND mode = 'live' ORDER BY period DESC LIMIT 12`).all(Number(userId));
