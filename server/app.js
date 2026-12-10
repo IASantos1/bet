@@ -4551,7 +4551,10 @@ export function createApp(db, {
 
   const reasonOf = (req) => str(req.body?.reason, 300);
   admin.get('/affiliates', (req, res) => {
-    res.json({ config: affiliateConfig(db), affiliates: adminAffiliates(db, { q: str(req.query.q, 80) }), reconciliation: reconcile(db), revshareReconciliation: reconcileRevshare(db) });
+    // Each affiliate's link to share (bet62.plus/CODE: the code is kept for the registration).
+    const base = siteUrl(req);
+    const affiliates = adminAffiliates(db, { q: str(req.query.q, 80) }).map((a) => ({ ...a, link: a.code ? `${base}/${a.code}` : null }));
+    res.json({ config: affiliateConfig(db), affiliates, reconciliation: reconcile(db), revshareReconciliation: reconcileRevshare(db) });
   });
   admin.get('/affiliates/manual-users', (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 100);
@@ -4655,7 +4658,9 @@ export function createApp(db, {
   admin.post('/affiliates/:userId/enroll', (req, res) => {
     // The programme works with the Revenue Share only (20% of the NGR): every new affiliate is one.
     const r = enrollAffiliate(db, Number(req.params.userId), { actor: req.user.id, model: 'revshare', reason: reasonOf(req) });
-    res.json({ profile: r.profile });
+    // The new affiliate's link, ready to copy and send.
+    const code = db.prepare('SELECT referral_code FROM affiliate_profiles WHERE user_id = ?').get(Number(req.params.userId))?.referral_code;
+    res.json({ profile: r.profile, code: code || null, link: code ? `${siteUrl(req)}/${code}` : null });
   });
   admin.post('/affiliates/:userId/unenroll', (req, res) => {
     res.json(unenrollAffiliate(db, Number(req.params.userId), { actor: req.user.id, reason: reasonOf(req) }));

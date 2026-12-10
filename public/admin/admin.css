@@ -954,3 +954,10 @@
 .vs-bar { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; height: 100%; }
 .vs-bar i { display: block; width: 100%; max-width: 46px; min-height: 2px; border-radius: 8px 8px 3px 3px; background: linear-gradient(180deg, #3ddc84, #1f8f52); }
 .vs-bar small { font-size: 11px; color: #9fb0c4; }
+
+/* Afiliados: the link to share */
+.aff-link { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.aff-link code { font-size: 12px; padding: 4px 8px; border-radius: 6px; background: rgba(255, 255, 255, .06); word-break: break-all; }
+.aff-link.big code { font-size: 15px; padding: 8px 12px; }
+.aff-new { border: 1px solid rgba(61, 220, 132, .45); }
+.copy-buffer { position: fixed; left: -9999px; top: 0; opacity: 0; }

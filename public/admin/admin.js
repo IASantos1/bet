@@ -483,6 +483,19 @@ const AFF_MODEL_LABEL = { first_deposit: '1.º depósito · 10%', revshare: 'Rev
 
 // The affiliates tab works with one model only: Revenue Share — 20% of the NGR of the players each
 // affiliate brought. (The first-deposit model's data stays in the database, out of this tab.)
+/** Copies text to the clipboard (with the old way as a fallback); true when it worked. */
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* below */ }
+  try {
+    const t = document.createElement('textarea');
+    t.value = text; t.setAttribute('readonly', ''); t.className = 'copy-buffer';
+    document.body.appendChild(t); t.select();
+    const ok = document.execCommand('copy');
+    t.remove();
+    return ok;
+  } catch { return false; }
+}
+
 function adminAffiliates({ config: c, affiliates, revshareReconciliation: rr }, _commissions, { items: auditLog }, history = { items: [] }) {
   const ngrAffs = affiliates.filter((a) => a.model === 'revshare');
   const others = affiliates.filter((a) => a.model !== 'revshare');
@@ -530,21 +543,27 @@ function adminAffiliates({ config: c, affiliates, revshareReconciliation: rr }, 
     <div id="affManualPlayers"></div>
     <div class="form-actions"><button class="primary-btn" type="button" data-action="aff-manual-assign">Associar os selecionados</button></div>
   </div>`;
-  const row = (a) => `<tr><td>${esc(a.name)}<br><small class="muted">${esc(a.email)}</small></td><td><b>${esc(a.code)}</b></td>
+  const linkCell = (a) => (a.link ? `<b>${esc(a.code)}</b><br><span class="aff-link"><code>${esc(a.link)}</code>
+      <button class="ghost-btn btn-sm" type="button" data-action="aff-copy" data-link="${esc(a.link)}">Copiar link</button></span>` : `<b>${esc(a.code || '—')}</b>`);
+  const row = (a) => `<tr><td>${esc(a.name)}<br><small class="muted">${esc(a.email)}</small></td><td>${linkCell(a)}</td>
       <td><span class="pill ${a.status === 'active' ? 'won' : a.status === 'pending' ? 'pending' : 'lost'}">${AFF_STATUS[a.status] || a.status}</span>${a.adminReason ? `<br><small class="muted">${esc(a.adminReason)}</small>` : ''}</td>
       <td class="num">${a.clicks}</td><td class="num">${a.referrals}</td>
       <td><div class="form-actions">${a.model !== 'revshare' ? `<button class="primary-btn btn-sm" data-action="aff-to-ngr" data-id="${a.userId}">Passar para NGR</button>` : ''}
         ${a.adminStatus ? `<button class="ghost-btn btn-sm" data-action="aff-status" data-status="active" data-id="${a.userId}">Reativar</button>` : `<button class="ghost-btn btn-sm" data-action="aff-status" data-status="suspended" data-id="${a.userId}">Suspender</button>`}
         ${a.adminStatus !== 'blocked' ? `<button class="danger-btn btn-sm" data-action="aff-status" data-status="blocked" data-id="${a.userId}">Bloquear</button>` : ''}
         <button class="danger-btn btn-sm" data-action="aff-unenroll" data-id="${a.userId}">Remover</button></div></td></tr>`;
-  const head = '<thead><tr><th>Afiliado</th><th>Código</th><th>Estado</th><th class="num">Visitas</th><th class="num">Jogadores</th><th></th></tr></thead>';
+  const head = '<thead><tr><th>Afiliado</th><th>Código e link</th><th>Estado</th><th class="num">Visitas</th><th class="num">Jogadores</th><th></th></tr></thead>';
   const affs = ngrAffs.length ? `<div class="table-wrap"><table>${head}<tbody>${ngrAffs.map(row).join('')}</tbody></table></div>` : '<p class="muted">Ainda não há afiliados NGR.</p>';
   const old = others.length ? `<p class="muted">Afiliados ainda no modelo antigo (1.º depósito): passe-os para o NGR.</p><div class="table-wrap"><table>${head}<tbody>${others.map(row).join('')}</tbody></table></div>` : '';
   const log = auditLog.length ? `<details><summary>Auditoria (${auditLog.length})</summary><div class="table-wrap"><table><thead><tr><th>Data</th><th>Admin</th><th>Ação</th><th>Entidade</th><th>Resultado</th><th>Detalhes</th></tr></thead><tbody>
     ${auditLog.map((l) => `<tr><td>${esc(fmtDateTime(l.created_at))}</td><td>${l.actor_user_id ?? '—'}</td><td>${esc(l.action)}</td><td>${esc(l.entity_type)} ${esc(l.entity_id ?? '')}</td><td>${esc(l.result)}</td>
       <td><small class="muted">${esc(l.metadata ? JSON.stringify(l.metadata) : '')}</small></td></tr>`).join('')}
     </tbody></table></div></details>` : '';
-  return `${rec}
+  // Just enrolled: the link to send, at the top.
+  const fresh = state.affNewLink ? `<div class="panel aff-new"><h3>Afiliado criado · ${esc(state.affNewLink.name || '')}</h3>
+    <p class="muted">Envie este link ao afiliado. Quem se registar por ele fica associado a ele.</p>
+    <div class="aff-link big"><code>${esc(state.affNewLink.link)}</code><button class="primary-btn" type="button" data-action="aff-copy" data-link="${esc(state.affNewLink.link)}">Copiar link</button></div></div>` : '';
+  return `${rec}${fresh}
     <div class="panel"><h3>Afiliados NGR</h3><form class="form-actions" data-form="aff-search"><input name="q" value="${esc(state.affQ || '')}" placeholder="Código, nome ou email"><button class="ghost-btn">Procurar</button></form>${affs}${old}</div>
     ${revshare}${enroll}${manualAssign}${cfg}
     ${log ? `<div class="panel">${log}</div>` : ''}`;
@@ -1121,6 +1140,7 @@ async function loadTab() {
   refreshBadge(); // the withdrawals badge updates on its own, never blocking this tab
   try {
     const tab = state.tab;
+    if (tab !== 'afiliados') state.affNewLink = null; // the "just created" link shows until another tab
     if (tab === 'painel') {
       const [s, settle, backups, totp, visits] = await Promise.all([
         api('/api/admin/stats'), api('/api/admin/settlement').catch(() => null),
@@ -2570,10 +2590,17 @@ document.addEventListener('click', async (e) => {
     if (reason == null) return;
     actionEl.disabled = true;
     try {
-      await api(`/api/admin/affiliates/${id}/enroll`, { method: 'POST', body: { model, reason } });
-      toast('Feito', `Jogador #${id} inscrito como afiliado (${label}).`);
+      const r = await api(`/api/admin/affiliates/${id}/enroll`, { method: 'POST', body: { model, reason } });
+      state.affNewLink = r.link ? { link: r.link, name: actionEl.closest('tr')?.querySelector('td')?.firstChild?.textContent?.trim() || `#${id}` } : null;
+      if (r.link) await copyText(r.link);
+      toast('Afiliado criado', r.link ? `Link copiado: ${r.link}` : `Jogador #${id} inscrito (${label}).`);
       loadTab();
     } catch (err) { toast('Erro', err.message, 'error'); actionEl.disabled = false; }
+    return;
+  }
+  if (action === 'aff-copy') {
+    const ok = await copyText(actionEl.dataset.link);
+    toast(ok ? 'Link copiado' : 'Copie o link', actionEl.dataset.link);
     return;
   }
   if (action === 'aff-to-ngr') {
