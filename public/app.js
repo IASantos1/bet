@@ -8381,9 +8381,9 @@ function applyTheme() {
   const h = new Date().getHours();
   const light = h >= 7 && h < 21;
   document.documentElement.classList.toggle('light', light);
-  // The top bar is green in both themes and its top edge is one solid colour, so the phone's status bar takes
-  // that same strong green (a sideways gradient made iOS fall back to a frosted, washed-out tint).
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#1fa33c');
+  // As on the BETBY site: theme-color is the page colour; iOS paints the status bar from the solid top edge of
+  // the green menu bar under it (a sideways gradient there made it fall back to a frosted, darker tint).
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#eceff3' : '#0a0e17');
 }
 
 async function init() {
