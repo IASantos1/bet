@@ -846,19 +846,31 @@ const PHOTO_VARIANTS = { lyon: 2, sevilla: 3 };
 const teamKey = (n) => String(n || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ')
   .split(/\s+/).filter((w) => w && !/^(fc|cf|ac|afc|ssc|sc|as|bc|calcio)$/.test(w)).join(' ');
 const PHOTO_BY_NAME = new Map(Object.entries(TEAM_PHOTO).flatMap(([slug, names]) => names.map((n) => [n, slug])));
-const homePhoto = (e) => {
+const teamPhoto = (e, side) => {
   const raw = (n) => String(n || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (PHOTO_NOT.has(raw(e.home)) || PHOTO_NOT.has(raw(e.homeShort))) return null;
-  const slug = PHOTO_BY_NAME.get(teamKey(e.home)) || PHOTO_BY_NAME.get(teamKey(e.homeShort));
+  const name = e[side], short = e[`${side}Short`];
+  if (PHOTO_NOT.has(raw(name)) || PHOTO_NOT.has(raw(short))) return null;
+  const slug = PHOTO_BY_NAME.get(teamKey(name)) || PHOTO_BY_NAME.get(teamKey(short));
   if (!slug) return null;
   const n = PHOTO_VARIANTS[slug] || 1;
   const i = n > 1 ? [...String(e.id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 0) % n : 0;
   return i ? `${slug}-${i + 1}` : slug;
 };
+// The banner shows the stronger side's photo: the home team's, unless the away team is the favourite (lower
+// 1X2 price) or only the away team has one — Gil Vicente x Sporting CP shows Sporting.
+const bannerPhoto = (e) => {
+  const home = teamPhoto(e, 'home');
+  const away = teamPhoto(e, 'away');
+  if (!away) return home;
+  if (!home) return away;
+  const price = (code) => (e.selections || []).find((x) => x.code === code)?.odds || 0;
+  const p1 = price('1'), p2 = price('2');
+  return p1 > 1 && p2 > 1 && p2 < p1 ? away : home;
+};
 function matchBanner(e) {
   if (e.outright) return '';
   const sels = e.selections || [];
-  const photo = homePhoto(e);
+  const photo = bannerPhoto(e);
   const country = compCountry(e);
   // Each outcome's chance from the prices (the margin taken out), as a bar under its button.
   const inv = sels.map((x) => (x.odds > 1 ? 1 / x.odds : 0));
