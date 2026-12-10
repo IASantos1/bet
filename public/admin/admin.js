@@ -481,94 +481,73 @@ const COMM_STATUS = { pending: 'Em análise', approved: 'Aprovada', paid: 'Paga'
 const COMM_PILL = { pending: 'pending', approved: 'open', paid: 'won', reversed: 'lost', rejected: 'void' };
 const AFF_MODEL_LABEL = { first_deposit: '1.º depósito · 10%', revshare: 'RevShare · 20% NGR' };
 
-function adminAffiliates({ config: c, affiliates, reconciliation: r, revshareReconciliation: rr }, { items: commissions }, { items: auditLog }, history = { items: [] }) {
+// The affiliates tab works with one model only: Revenue Share — 20% of the NGR of the players each
+// affiliate brought. (The first-deposit model's data stays in the database, out of this tab.)
+function adminAffiliates({ config: c, affiliates, revshareReconciliation: rr }, _commissions, { items: auditLog }, history = { items: [] }) {
+  const ngrAffs = affiliates.filter((a) => a.model === 'revshare');
+  const others = affiliates.filter((a) => a.model !== 'revshare');
+  const mode = c.revshareMode || 'off';
   const rec = `<div class="adm-cards">
-    <div class="adm-card"><small>Comissões pagas</small><strong>${money(r.commissionsPaid)}</strong><em>${r.paidCount} pagamentos</em></div>
-    <div class="adm-card"><small>Créditos na carteira</small><strong>${money(r.ledgerCredits)}</strong><em>${r.ledgerCount} movimentos</em></div>
-    <div class="adm-card"><small>Revertido</small><strong>${money(r.reversed)}</strong><em>movimentos: ${money(r.ledgerReversals)}</em></div>
-    <div class="adm-card"><small>Reconciliação histórica</small><strong>${r.ok ? '✔ Certa' : '⚠ Diferença'}</strong><em><button class="ghost-btn btn-sm" data-action="aff-recover">Recuperar comissões antigas</button></em></div>
-    <div class="adm-card"><small>Reconciliação RevShare</small><strong>${rr?.ok ? '✔ Certa' : '⚠ A verificar'}</strong><em>${rr ? `${rr.paidCount} pagamentos · ${money(rr.paid)} pagos / ${money(rr.ledger)} no ledger` : 'Sem dados'}</em></div></div>`;
-  const cfg = `<form class="panel" data-form="aff-config"><h3>Programa de afiliados · dois modelos</h3>
-    <p class="muted"><b>Ninguém é afiliado automaticamente.</b> Use o painel <b>"Tornar jogador em afiliado"</b> acima para inscrever, um a um, quem você escolher — e aí decide se entra em <b>Primeiro depósito</b> (10% do 1.º depósito do convidado) ou <b>Revenue Share</b> (20% do NGR mensal). Os interruptores abaixo são só os <b>interruptores-mestres</b> do programa: ligam/pagam, mas não inscrevem ninguém. Os dois modelos nunca se acumulam para o mesmo afiliado.</p>
-    <label class="adm-switch"><input type="checkbox" name="enabled"${c.enabled ? ' checked' : ''}> Ativar o modelo de primeiro depósito (10%) — só os afiliados inscritos neste modelo ganham</label>
-    <label class="field">Modo do Revenue Share<select name="revshareMode">
-      <option value="off"${(c.revshareMode || 'off') === 'off' ? ' selected' : ''}>Desativado</option>
-      <option value="test"${c.revshareMode === 'test' ? ' selected' : ''}>Modo de teste (sem pagamentos)</option>
-      <option value="live"${c.revshareMode === 'live' ? ' selected' : ''}>Produção (paga após aprovação manual)</option>
+    <div class="adm-card ${mode === 'live' ? 'green' : mode === 'test' ? 'gold' : 'red'}"><small>Revenue Share</small><strong>${mode === 'live' ? 'Produção' : mode === 'test' ? 'Teste' : 'Desligado'}</strong><em>20% do NGR · ${c.revshareCasino ? 'desporto + casino' : 'só desporto'}</em></div>
+    <div class="adm-card blue"><small>Afiliados NGR</small><strong>${ngrAffs.length}</strong><em>${ngrAffs.reduce((t, a) => t + (a.referrals || 0), 0)} jogadores trazidos</em></div>
+    <div class="adm-card"><small>Pago em comissões NGR</small><strong>${rr ? money(rr.paid) : '—'}</strong><em>${rr ? `${rr.paidCount} pagamentos` : 'sem dados'}</em></div>
+    <div class="adm-card"><small>Reconciliação</small><strong>${rr?.ok ? '✔ Certa' : '⚠ A verificar'}</strong><em>${rr ? `${money(rr.paid)} pagos / ${money(rr.ledger)} na carteira` : ''}</em></div></div>`;
+  const cfg = `<form class="panel" data-form="aff-config"><h3>Revenue Share · 20% do NGR</h3>
+    <p class="muted">Cada afiliado ganha <b>20% do NGR mensal</b> dos jogadores que trouxe. Ninguém é afiliado automaticamente: inscreva-o abaixo. O pagamento é sempre manual, depois de aprovar o mês.</p>
+    <label class="field">Modo<select name="revshareMode">
+      <option value="off"${mode === 'off' ? ' selected' : ''}>Desligado</option>
+      <option value="test"${mode === 'test' ? ' selected' : ''}>Teste (calcula, sem pagamentos)</option>
+      <option value="live"${mode === 'live' ? ' selected' : ''}>Produção (paga depois de aprovar)</option>
     </select></label>
-    <label class="field">Modelo sugerido ao inscrever (pode mudar em cada jogador)<select name="model">
-      <option value="first_deposit"${c.model !== 'revshare' ? ' selected' : ''}>Primeiro depósito · 10%</option>
-      <option value="revshare"${c.model === 'revshare' ? ' selected' : ''}>Revenue Share · 20% do NGR</option>
-    </select></label>
-    <label class="adm-switch"><input type="checkbox" name="revshareCasino"${c.revshareCasino ? ' checked' : ''}> Incluir o casino no NGR do afiliado</label>
-    <p class="muted">Por omissão, a comissão do Revenue Share é só sobre a <b>perda no desporto (futebol/apostas)</b>; o casino <b>não entra</b>. Ligue esta opção apenas se quiser que as perdas no casino também contem para a comissão.</p>
-    <p class="muted">⚖️ A produção (Revenue Share) exige validação jurídica e reconciliação financeira dos dados de sportsbook e casino. O pagamento é sempre manual, após aprovação.</p>
-    <p class="muted">Taxas fixas: <b>20% (2000 pontos base)</b> no Revenue Share e <b>10% (1000 pontos base)</b> no primeiro depósito. Pagamentos automáticos desativados.</p>
+    <label class="adm-switch"><input type="checkbox" name="revshareCasino"${c.revshareCasino ? ' checked' : ''}> Incluir o casino no NGR (desligado: só as perdas no desporto contam)</label>
     <label class="field wide">Justificação da alteração (obrigatória, fica na auditoria)<input name="reason" required minlength="5" placeholder="ex.: aprovação jurídica de 09/10"></label>
-    <div class="form-actions"><button class="primary-btn">Guardar configuração</button></div></form>`;
+    <div class="form-actions"><button class="primary-btn">Guardar</button></div></form>`;
   const periodNow = new Date().toISOString().slice(0, 7);
   const historyRows = (history.items || []).map((h) => `<tr><td>${esc(h.period)}</td><td>${esc(h.name)}</td><td>${money(h.ggr)}</td><td>${money(h.costs)}</td><td>${money(h.ngr)}</td><td>${money(h.closingCarry)}</td><td>${money(h.commission)}</td><td>${esc(h.status)}</td><td>${h.mode === 'live' && h.status === 'pending_approval' ? `<button class="primary-btn btn-sm" data-action="aff-revshare-approve" data-id="${h.id}">Aprovar</button>` : h.mode === 'live' && h.status === 'approved' ? `<button class="primary-btn btn-sm" data-action="aff-revshare-pay" data-id="${h.id}">Pagar</button>` : ''}</td></tr>`).join('');
-  const revshare = `<div class="panel"><h3>Simulação mensal · Revenue Share 20%</h3>
-    <p class="muted">O cálculo usa apostas desportivas liquidadas e movimentos de dinheiro real do casino. Free Spins são excluídas. Custos só são deduzidos quando registados; custos externos ainda não integrados aparecem como zero e têm de ser conferidos antes de qualquer produção.</p>
-    <div class="form-actions"><label class="field">Período (AAAA-MM)<input id="affRevPeriod" type="month" value="${periodNow}"></label>
-      <button class="primary-btn" type="button" data-action="aff-revshare-simulate">Executar simulação (sem pagamentos)</button>${c.revshareMode === 'live' ? '<button class="danger-btn" type="button" data-action="aff-revshare-close">Fechar período real</button>' : ''}</div>
+  const revshare = `<div class="panel"><h3>Comissões do mês</h3>
+    <p class="muted">Calcula o NGR de cada afiliado no mês: apostas desportivas liquidadas${c.revshareCasino ? ' e casino com dinheiro real' : ''}, menos prémios e custos registados (free spins não contam). Um mês negativo passa para o seguinte (carryover).</p>
+    <div class="form-actions"><label class="field">Mês<input id="affRevPeriod" type="month" value="${periodNow}"></label>
+      <button class="primary-btn" type="button" data-action="aff-revshare-simulate">Calcular (sem pagar)</button>${mode === 'live' ? '<button class="danger-btn" type="button" data-action="aff-revshare-close">Fechar o mês</button>' : ''}</div>
     <div id="affRevshareResult"></div>
-    ${historyRows ? `<h4>Simulações guardadas</h4><div class="table-wrap"><table><thead><tr><th>Período</th><th>Afiliado</th><th>GGR</th><th>Custos</th><th>NGR</th><th>Carryover</th><th>Comissão</th><th>Estado</th><th>Ação</th></tr></thead><tbody>${historyRows}</tbody></table></div>` : '<p class="muted">Ainda não existem simulações guardadas.</p>'}
+    ${historyRows ? `<div class="table-wrap"><table><thead><tr><th>Mês</th><th>Afiliado</th><th>GGR</th><th>Custos</th><th>NGR</th><th>Carryover</th><th>Comissão</th><th>Estado</th><th>Ação</th></tr></thead><tbody>${historyRows}</tbody></table></div>` : '<p class="muted">Ainda não há meses calculados.</p>'}
     </div>`;
-  const enroll = `<div class="panel"><h3>Tornar jogador em afiliado</h3>
-    <p class="muted"><b>Ninguém é afiliado automaticamente.</b> Procure o jogador por nome, email ou ID e escolha com que modelo entra: <b>1.º depósito · 10%</b> ou <b>RevShare · 20% do NGR</b>. Só os jogadores que inscrever aqui aparecem na lista de afiliados, ganham comissão e podem convidar. Tudo fica na auditoria.</p>
-    <div class="form-actions"><label class="field">Procurar jogador (nome, email ou ID)<input id="affEnrollQ" placeholder="Nome, email ou ID"></label>
+  const enroll = `<div class="panel"><h3>Inscrever afiliado</h3>
+    <p class="muted">Procure o jogador por nome, email ou ID e inscreva-o no Revenue Share (20% do NGR).</p>
+    <div class="form-actions"><label class="field">Jogador (nome, email ou ID)<input id="affEnrollQ" placeholder="Nome, email ou ID"></label>
       <button class="ghost-btn" type="button" data-action="aff-enroll-search">Procurar</button></div>
-    <div id="affEnrollResults"><p class="muted">Procure o jogador que pretende tornar afiliado.</p></div>
+    <div id="affEnrollResults"></div>
   </div>`;
-  const manualAssign = `<div class="panel"><h3>Associar jogadores manualmente</h3>
-    <p class="muted">Escolha o afiliado, procure os jogadores e selecione vários de uma vez. A associação fica registada na auditoria e não substitui atribuições existentes.</p>
+  const manualAssign = `<div class="panel"><h3>Associar jogadores a um afiliado</h3>
+    <p class="muted">Para quem se registou sem o link do afiliado: escolha o afiliado e os jogadores. Não substitui associações que já existam; fica na auditoria.</p>
     <div class="adm-grid">
-      <label class="field">Procurar afiliado (nome, email ou ID)<input id="affManualAffiliateQ" placeholder="Nome ou email"></label>
+      <label class="field">Afiliado (nome, email ou ID)<input id="affManualAffiliateQ" placeholder="Nome ou email"></label>
       <div class="form-actions"><button class="ghost-btn" type="button" data-action="aff-manual-affiliate-search">Procurar afiliado</button></div>
       <label class="field wide">Afiliado selecionado<select id="affManualAffiliate"><option value="">Procure e selecione um afiliado</option></select></label>
-      <label class="field">Procurar jogadores (nome, email ou ID)<input id="affManualPlayerQ" placeholder="Nome ou email"></label>
+      <label class="field">Jogadores (nome, email ou ID)<input id="affManualPlayerQ" placeholder="Nome ou email"></label>
       <div class="form-actions"><button class="ghost-btn" type="button" data-action="aff-manual-player-search">Procurar jogadores</button></div>
-      <label class="field">Aplicar desde<input id="affManualFrom" type="date" value="2026-11-01"></label>
+      <label class="field">Conta desde<input id="affManualFrom" type="date" value="2026-11-01"></label>
     </div>
-    <div id="affManualPlayers"><p class="muted">Procure os jogadores que pretende associar.</p></div>
-    <div class="form-actions"><button class="primary-btn" type="button" data-action="aff-manual-assign">Associar jogadores selecionados</button></div>
-    <p class="muted">A data inicial predefinida é 01/11/2026. Jogadores já associados a outro afiliado não são alterados; o sistema apresenta conflito para evitar substituições acidentais.</p>
+    <div id="affManualPlayers"></div>
+    <div class="form-actions"><button class="primary-btn" type="button" data-action="aff-manual-assign">Associar os selecionados</button></div>
   </div>`;
-  const affs = affiliates.length ? `<div class="table-wrap"><table><thead><tr><th>Afiliado</th><th>Código</th><th>Modelo</th><th>Estado</th><th class="num">Visitas</th><th class="num">Registos</th><th></th></tr></thead><tbody>
-    ${affiliates.map((a) => `<tr><td>${esc(a.name)}<br><small class="muted">${esc(a.email)}</small></td><td><b>${esc(a.code)}</b></td>
-      <td><select class="aff-model" data-action="aff-model" data-id="${a.userId}">
-        <option value="first_deposit"${a.model !== 'revshare' ? ' selected' : ''}>${AFF_MODEL_LABEL.first_deposit}</option>
-        <option value="revshare"${a.model === 'revshare' ? ' selected' : ''}>${AFF_MODEL_LABEL.revshare}</option>
-      </select></td>
+  const row = (a) => `<tr><td>${esc(a.name)}<br><small class="muted">${esc(a.email)}</small></td><td><b>${esc(a.code)}</b></td>
       <td><span class="pill ${a.status === 'active' ? 'won' : a.status === 'pending' ? 'pending' : 'lost'}">${AFF_STATUS[a.status] || a.status}</span>${a.adminReason ? `<br><small class="muted">${esc(a.adminReason)}</small>` : ''}</td>
       <td class="num">${a.clicks}</td><td class="num">${a.referrals}</td>
-      <td><div class="form-actions">${a.adminStatus ? `<button class="ghost-btn btn-sm" data-action="aff-status" data-status="active" data-id="${a.userId}">Reativar</button>` : `<button class="ghost-btn btn-sm" data-action="aff-status" data-status="suspended" data-id="${a.userId}">Suspender</button>`}
+      <td><div class="form-actions">${a.model !== 'revshare' ? `<button class="primary-btn btn-sm" data-action="aff-to-ngr" data-id="${a.userId}">Passar para NGR</button>` : ''}
+        ${a.adminStatus ? `<button class="ghost-btn btn-sm" data-action="aff-status" data-status="active" data-id="${a.userId}">Reativar</button>` : `<button class="ghost-btn btn-sm" data-action="aff-status" data-status="suspended" data-id="${a.userId}">Suspender</button>`}
         ${a.adminStatus !== 'blocked' ? `<button class="danger-btn btn-sm" data-action="aff-status" data-status="blocked" data-id="${a.userId}">Bloquear</button>` : ''}
-        <button class="danger-btn btn-sm" data-action="aff-unenroll" data-id="${a.userId}">Remover do programa</button></div></td></tr>`).join('')}
-    </tbody></table></div>` : '<p class="muted">Ainda não há afiliados (o código é criado quando o jogador abre a secção no perfil).</p>';
-  const actions = (x) => [
-    x.status === 'pending' ? `<button class="primary-btn btn-sm" data-action="aff-review" data-decision="approve" data-id="${x.id}">Aprovar</button>` : '',
-    x.status === 'approved' ? `<button class="primary-btn btn-sm" data-action="aff-pay" data-id="${x.id}">Pagar</button>` : '',
-    ['pending', 'approved'].includes(x.status) ? `<button class="danger-btn btn-sm" data-action="aff-review" data-decision="reject" data-id="${x.id}">Rejeitar</button>` : '',
-    x.status === 'approved' ? `<button class="ghost-btn btn-sm" data-action="aff-review" data-decision="review" data-id="${x.id}">Rever</button>` : '',
-    x.status === 'paid' ? `<button class="danger-btn btn-sm" data-action="aff-reverse" data-id="${x.id}">Reverter</button>` : '',
-  ].join('');
-  const comms = commissions.length ? `<div class="table-wrap"><table><thead><tr><th>#</th><th>Data</th><th>Afiliado</th><th>Convidado</th><th class="num">Depósito</th><th class="num">Comissão</th><th>Estado</th><th></th></tr></thead><tbody>
-    ${commissions.map((x) => `<tr><td>${x.id}</td><td>${esc(fmtDateTime(x.createdAt))}</td><td>${esc(x.affiliate.name)}<br><small class="muted">${esc(x.affiliate.email)}</small></td>
-      <td>${esc(x.referred.name)}<br><small class="muted">${esc(x.referred.email)}</small></td><td class="num">${money(x.deposit)}<br><small class="muted">${esc(x.depositPayment || x.depositRef)}</small></td>
-      <td class="num">${money(x.amount)}<br><small class="muted">${x.rate}%</small></td>
-      <td><span class="pill ${COMM_PILL[x.status]}">${COMM_STATUS[x.status]}</span>${x.reason ? `<br><small class="muted">${esc(x.reason)}</small>` : ''}</td>
-      <td><div class="form-actions">${actions(x)}</div></td></tr>`).join('')}
-    </tbody></table></div>` : '<p class="muted">Sem comissões.</p>';
-  const log = auditLog.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Admin</th><th>Ação</th><th>Entidade</th><th>Resultado</th><th>Detalhes</th></tr></thead><tbody>
+        <button class="danger-btn btn-sm" data-action="aff-unenroll" data-id="${a.userId}">Remover</button></div></td></tr>`;
+  const head = '<thead><tr><th>Afiliado</th><th>Código</th><th>Estado</th><th class="num">Visitas</th><th class="num">Jogadores</th><th></th></tr></thead>';
+  const affs = ngrAffs.length ? `<div class="table-wrap"><table>${head}<tbody>${ngrAffs.map(row).join('')}</tbody></table></div>` : '<p class="muted">Ainda não há afiliados NGR.</p>';
+  const old = others.length ? `<p class="muted">Afiliados ainda no modelo antigo (1.º depósito): passe-os para o NGR.</p><div class="table-wrap"><table>${head}<tbody>${others.map(row).join('')}</tbody></table></div>` : '';
+  const log = auditLog.length ? `<details><summary>Auditoria (${auditLog.length})</summary><div class="table-wrap"><table><thead><tr><th>Data</th><th>Admin</th><th>Ação</th><th>Entidade</th><th>Resultado</th><th>Detalhes</th></tr></thead><tbody>
     ${auditLog.map((l) => `<tr><td>${esc(fmtDateTime(l.created_at))}</td><td>${l.actor_user_id ?? '—'}</td><td>${esc(l.action)}</td><td>${esc(l.entity_type)} ${esc(l.entity_id ?? '')}</td><td>${esc(l.result)}</td>
       <td><small class="muted">${esc(l.metadata ? JSON.stringify(l.metadata) : '')}</small></td></tr>`).join('')}
-    </tbody></table></div>` : '<p class="muted">Sem registos.</p>';
-  return `${rec}${cfg}${enroll}${revshare}${manualAssign}
-    <div class="panel"><h3>Afiliados inscritos</h3><p class="muted">Apenas os jogadores que inscreveu acima. Mude o modelo no seletor ou remova do programa.</p><form class="form-actions" data-form="aff-search"><input name="q" value="${esc(state.affQ || '')}" placeholder="Código, nome ou email"><button class="ghost-btn">Procurar</button></form>${affs}</div>
-    <div class="panel"><h3>Comissões históricas de primeiro depósito</h3>${comms}</div>
-    <div class="panel"><h3>Auditoria (só de leitura)</h3>${log}</div>`;
+    </tbody></table></div></details>` : '';
+  return `${rec}
+    <div class="panel"><h3>Afiliados NGR</h3><form class="form-actions" data-form="aff-search"><input name="q" value="${esc(state.affQ || '')}" placeholder="Código, nome ou email"><button class="ghost-btn">Procurar</button></form>${affs}${old}</div>
+    ${revshare}${enroll}${manualAssign}${cfg}
+    ${log ? `<div class="panel">${log}</div>` : ''}`;
 }
 
 /** Cash out: its rules (saved on the server) and what has been paid. */
@@ -2297,7 +2276,8 @@ const handlers = {
   },
   async 'aff-config'(form) {
     const d = formData(form);
-    const config = { enabled: form.enabled.checked, revshareMode: d.revshareMode, model: d.model, revshareCasino: form.revshareCasino.checked, autoPayout: false, countDemoDeposits: false, rateBps: 2000 };
+    // Revenue Share only: the first-deposit model stays off, new affiliates are NGR ones.
+    const config = { enabled: false, revshareMode: d.revshareMode, model: 'revshare', revshareCasino: form.revshareCasino.checked, autoPayout: false, countDemoDeposits: false, rateBps: 2000 };
     await api('/api/admin/affiliates/config', { method: 'PUT', body: { config, reason: d.reason } });
     toast('Feito', 'Configuração de afiliados guardada na auditoria.');
     loadTab();
@@ -2573,11 +2553,10 @@ document.addEventListener('click', async (e) => {
       const box = $('#affEnrollResults');
       box.innerHTML = r.users.length ? `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Estado</th><th>Ação</th></tr></thead><tbody>${r.users.map((u) =>
         `<tr><td>${esc(u.name)}<br><small class="muted">${esc(u.email)} · #${u.id}</small></td>
-        <td>${u.enrolled ? `<span class="pill won">Afiliado · ${u.model === 'revshare' ? '20% NGR' : '10%'}</span>` : '<span class="muted">Não afiliado</span>'}</td>
+        <td>${u.enrolled ? `<span class="pill won">Afiliado${u.model === 'revshare' ? ' NGR' : ' · modelo antigo'}</span>` : '<span class="muted">Não afiliado</span>'}</td>
         <td><div class="form-actions">${u.enrolled
-          ? `<button class="danger-btn btn-sm" data-action="aff-unenroll" data-id="${u.id}">Remover do programa</button>`
-          : `<button class="ghost-btn btn-sm" data-action="aff-enroll" data-id="${u.id}" data-model="first_deposit">Tornar afiliado · 10%</button>
-             <button class="primary-btn btn-sm" data-action="aff-enroll" data-id="${u.id}" data-model="revshare">Tornar afiliado · 20% NGR</button>`}</div></td></tr>`).join('')}</tbody></table></div>`
+          ? `${u.model !== 'revshare' ? `<button class="primary-btn btn-sm" data-action="aff-to-ngr" data-id="${u.id}">Passar para NGR</button>` : ''}<button class="danger-btn btn-sm" data-action="aff-unenroll" data-id="${u.id}">Remover</button>`
+          : `<button class="primary-btn btn-sm" data-action="aff-enroll" data-id="${u.id}" data-model="revshare">Inscrever · 20% NGR</button>`}</div></td></tr>`).join('')}</tbody></table></div>`
         : '<p class="muted">Nenhum jogador encontrado.</p>';
     } catch (err) { toast('Erro', err.message, 'error'); }
     actionEl.disabled = false;
@@ -2585,8 +2564,8 @@ document.addEventListener('click', async (e) => {
   }
   if (action === 'aff-enroll') {
     const id = actionEl.dataset.id;
-    const model = actionEl.dataset.model === 'revshare' ? 'revshare' : 'first_deposit';
-    const label = model === 'revshare' ? 'RevShare · 20% do NGR' : '1.º depósito · 10%';
+    const model = 'revshare';
+    const label = 'Revenue Share · 20% do NGR';
     const reason = prompt(`Motivo para tornar o jogador #${id} afiliado (${label}) — fica na auditoria:`);
     if (reason == null) return;
     actionEl.disabled = true;
@@ -2595,6 +2574,16 @@ document.addEventListener('click', async (e) => {
       toast('Feito', `Jogador #${id} inscrito como afiliado (${label}).`);
       loadTab();
     } catch (err) { toast('Erro', err.message, 'error'); actionEl.disabled = false; }
+    return;
+  }
+  if (action === 'aff-to-ngr') {
+    const reason = prompt(`Motivo para passar o afiliado #${actionEl.dataset.id} para o Revenue Share (20% do NGR) — fica na auditoria:`);
+    if (!reason?.trim()) return;
+    try {
+      await api(`/api/admin/affiliates/${actionEl.dataset.id}/model`, { method: 'POST', body: { model: 'revshare', reason } });
+      toast('Feito', 'Afiliado passou para o NGR.');
+      loadTab();
+    } catch (err) { toast('Erro', err.message, 'error'); }
     return;
   }
   if (action === 'aff-unenroll') {

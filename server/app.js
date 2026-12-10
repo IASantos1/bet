@@ -4653,7 +4653,8 @@ export function createApp(db, {
   // Opt-in enrolment: the operator makes a chosen player an affiliate (on 10% first-deposit or 20% RevShare),
   // or removes one. Nobody is an affiliate until enrolled here.
   admin.post('/affiliates/:userId/enroll', (req, res) => {
-    const r = enrollAffiliate(db, Number(req.params.userId), { actor: req.user.id, model: str(req.body?.model, 20), reason: reasonOf(req) });
+    // The programme works with the Revenue Share only (20% of the NGR): every new affiliate is one.
+    const r = enrollAffiliate(db, Number(req.params.userId), { actor: req.user.id, model: 'revshare', reason: reasonOf(req) });
     res.json({ profile: r.profile });
   });
   admin.post('/affiliates/:userId/unenroll', (req, res) => {
