@@ -1285,7 +1285,10 @@ img, video, iframe { max-width: 100%; }
   /* iOS zooms into any field with text smaller than 16px: keep them at 16px. */
   input, select, textarea { font-size: 16px !important; }
   /* Notch and home bar of the installed app. */
-  .topbar { padding-top: var(--safe-t); height: calc(var(--top-h) + var(--safe-t)); }
+  /* The status-bar strip is its own solid green block fixed at the very top; the menu bar sits under it
+     (sticky at the strip's bottom edge), so pulling the page down moves the menu away from the strip. */
+  body { padding-top: var(--safe-t); }
+  .topbar { top: var(--safe-t); }
   .mobile-nav { height: calc(var(--nav-h) + var(--safe-b)); padding-bottom: var(--safe-b); }
   .left-sidebar { top: calc(var(--top-h) + var(--safe-t)); }
   .betslip { top: calc(var(--top-h) + var(--safe-t)); bottom: calc(var(--nav-h) + var(--safe-b)); }
@@ -2589,6 +2592,9 @@ html.light .betslip .empty-bet div { opacity: .85; }
 /* The top bar is shared (html .topbar above); the band under it starts in the same green and fades
    into the dark page in the first few hundred pixels (it scrolls away with the page). */
 html:not(.light) body { background: var(--page) linear-gradient(180deg, #23a240 0, #1c7a33 110px, #164a26 260px, #182a20 440px, var(--page) 640px) no-repeat; }
+/* The band starts under the status-bar strip (the body's top padding stays the dark page): pulling the page down
+   shows a dark gap between the strip and the menu bar, never a green block. */
+html:not(.light) body { background-origin: content-box; }
 html:not(.light) .content { background: transparent; }
 html:not(.light) .left-sidebar, html:not(.light) .betslip { background: var(--page); }
 html:not(.light) .page-title p { color: #c9d3cc; }
@@ -3323,3 +3329,6 @@ html.light .ph-carousel .ph-dots i.on { background: #178a33; }
 /* Profile → NGR affiliate panel */
 .aff-sum em { display: block; margin-top: 2px; font-style: normal; font-size: 11px; color: var(--text-3); }
 .aff-month { display: flex; align-items: center; gap: 8px; }
+
+/* Status-bar strip (notch/clock area of the phone): solid strong green, fixed, separate from the menu bar. */
+.status-strip { position: fixed; top: 0; left: 0; right: 0; height: var(--safe-t, 0px); background: #1fa33c; z-index: 60; pointer-events: none; }
