@@ -451,7 +451,9 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     const seen = { markets: 0, unnamed: 0, ids: new Set() };
     // Each market is worked out again only when it changed: the feed replaces a market's object when a
     // delta touches it, and the full list is a new object per fetch (so its names are fresh too).
-    const fullM = fullOf(ev.id, live, t, info.sport) || {};
+    const fullNow = fullOf(ev.id, live, t, info.sport);
+    const fullM = fullNow || {};
+    const fullFresh = !!fullNow;
     const feedM = ev.markets || {};
     const ended = status === 'finished' || status === 'cancelled';
     let mc = mcache.get(ev.id);
@@ -538,6 +540,9 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         const p = priced.get(key);
         if (p && periodOver(p, period, info.sport, sc.periods)) { gone.add(key); continue; }
         if (val.endsWith('|1')) { since.delete(key); continue; }
+        // Closed only because our copy of the full list is old (BETBY slow to answer / limiting us): it stays
+        // on the page with the padlock until the list comes again — only BETBY's own closing takes it away.
+        if (!p && !fullFresh) { since.delete(key); continue; }
         if (!since.has(key)) since.set(key, t);
         else if (t - since.get(key) >= HIDE_CLOSED_MS) gone.add(key);
       }
