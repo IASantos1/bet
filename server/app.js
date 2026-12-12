@@ -1132,6 +1132,22 @@ export function createApp(db, {
   // What the BETBY mini-field page posts to us (its height, if it sends one): the last 20, for the admin.
   const trackerMsgs = [];
   let trackerMsgMinute = { at: 0, n: 0 };
+  // The height BETBY's mini-field reported, per sport + provider (with the width it was at): new players' first
+  // view opens at that size. Kept in the database; a few writes a minute at most.
+  const learnedHeights = () => { const v = getSetting(db, 'betby.heights', null); return v && typeof v === 'object' ? v : {}; };
+  let heightWrites = { at: 0, n: 0 };
+  app.post('/api/betby-tracker-height', (req, res) => {
+    const t = Date.now();
+    if (t - heightWrites.at > 60_000) heightWrites = { at: t, n: 0 };
+    const key = String(req.body?.key || '');
+    const w = Number(req.body?.w); const h = Number(req.body?.h);
+    if (++heightWrites.n <= 10 && /^[a-z]{2,20}@[a-z0-9_-]{2,20}$/.test(key) && w >= 200 && w <= 2000 && h > 150 && h < 2400) {
+      const all = learnedHeights();
+      all[key] = { w: Math.round(w), h: Math.round(h), at: new Date(t).toISOString() };
+      if (Object.keys(all).length <= 200) setSetting(db, 'betby.heights', all);
+    }
+    res.status(204).end();
+  });
   app.post('/api/betby-tracker-msg', (req, res) => {
     const t = Date.now();
     if (t - trackerMsgMinute.at > 60_000) trackerMsgMinute = { at: t, n: 0 };
@@ -1236,7 +1252,7 @@ export function createApp(db, {
       casinoArt: casinoArt().map(({ image, zy, oy }) => ({ image, zy, oy })),
       // The BETBY mini-field: the tracker page's origin (its height messages) and each sport's height (% of
       // the plain formula; a flat court like tennis needs less).
-      betbyTracker: betbyFeed?.on ? { origin: (() => { try { return new URL(config.betby.tracker).origin; } catch { return null; } })(), sizes: betbySizes(), sizeMode: betbySizeMode() } : null,
+      betbyTracker: betbyFeed?.on ? { origin: (() => { try { return new URL(config.betby.tracker).origin; } catch { return null; } })(), sizes: betbySizes(), sizeMode: betbySizeMode(), learned: Object.fromEntries(Object.entries(getSetting(db, 'betby.heights', null) || {}).map(([k, v]) => [k, { w: v.w, h: v.h }])) } : null,
     });
   });
 

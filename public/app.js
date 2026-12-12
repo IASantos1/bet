@@ -7832,10 +7832,36 @@ function betbySizePct() {
   const pct = Number(sizes[sport]);
   return Number.isFinite(pct) && pct > 0 ? pct : null;
 }
+// Automatic mode: the height BETBY reported last time for this sport + provider, so the mini-field opens
+// at its size (no dark band while it loads). This device's own memory first (same width), then what the
+// site learned from every player (adjusted to this width: the field grows with it, the bars do not).
+const BB_HEIGHTS = 'bet62_bbh';
+const bbKey = () => `${state.match.data?.sport || ''}@${betbyProvider(state.match.betbyUrl) || ''}`;
+function learnedBetbyHeight(w) {
+  const k = bbKey();
+  try {
+    const own = JSON.parse(localStorage.getItem(BB_HEIGHTS) || '{}')[`${k}@${Math.round(w / 10)}`];
+    if (Number(own) > 150) return Number(own);
+  } catch { /* no storage */ }
+  const site = state.config?.betbyTracker?.learned?.[k];
+  if (site && Number(site.h) > 150 && Number(site.w) > 0) return Math.round(Number(site.h) + 0.72 * (w - Number(site.w)));
+  return null;
+}
+function rememberBetbyHeight(w, h) {
+  try {
+    const all = JSON.parse(localStorage.getItem(BB_HEIGHTS) || '{}');
+    all[`${bbKey()}@${Math.round(w / 10)}`] = Math.round(h);
+    const keys = Object.keys(all);
+    if (keys.length > 60) delete all[keys[0]];
+    localStorage.setItem(BB_HEIGHTS, JSON.stringify(all));
+  } catch { /* no storage */ }
+}
 function sizeBetbyFrame(frame) {
   const turf = frame?.parentElement;
   const w = turf ? turf.clientWidth : frame?.clientWidth;
   if (!frame || !(w > 0)) return;
+  const known = betbyAutoSize() ? learnedBetbyHeight(w) : null;
+  if (known) { frame.style.height = `${known}px`; return; }
   const pct = betbySizePct();
   frame.style.height = `${Math.round((0.72 * w + 150) * (pct ? pct / 100 : 1))}px`;
 }
@@ -7881,7 +7907,20 @@ function ensureBetbySize() {
     }
     if (!betbyAutoSize()) return;
     const h = betbyMsgHeight(ev.data);
-    if (Number.isFinite(h) && h > 150 && h < 2400) { m.betbySized = true; frame.style.height = `${Math.round(h)}px`; }
+    if (Number.isFinite(h) && h > 150 && h < 2400) {
+      m.betbySized = true;
+      frame.style.height = `${Math.round(h)}px`;
+      // Kept for the next time (this device), and once per game for the site (every player's first view).
+      const w = frame.parentElement?.clientWidth || frame.clientWidth;
+      if (w > 0) {
+        rememberBetbyHeight(w, h);
+        if (!m.betbyHeightSent) {
+          m.betbyHeightSent = true;
+          fetch('/api/betby-tracker-height', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: bbKey(), w: Math.round(w), h: Math.round(h) }) }).catch(() => {});
+        }
+      }
+    }
   };
   window.addEventListener('message', m.betbyMsg);
 }
@@ -7889,7 +7928,7 @@ function dropBetby() {
   const m = state.match;
   m.betbyRO?.disconnect();
   if (m.betbyMsg) window.removeEventListener('message', m.betbyMsg);
-  Object.assign(m, { betbyRO: null, betbyMsg: null, betbySized: false, betbyUrl: null, betbyReported: 0 });
+  Object.assign(m, { betbyRO: null, betbyMsg: null, betbySized: false, betbyUrl: null, betbyReported: 0, betbyHeightSent: false });
 }
 
 // Tennis with no mini-field from BETBY: a scoreboard — each player's sets, the games of every set, the
