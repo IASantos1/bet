@@ -23,6 +23,7 @@ import { nowIso, tx, getSetting } from './db.js';
 import { SPORT_ID } from './betby-match.js';
 import { blockReason, allowedLeagues, leagueTerms, LEAGUE_TREES } from './winhouse.js';
 import { config } from './config.js';
+import { tourOf } from './tennistours.js';
 import { betbyDecide, betbyResult, cancelledStatus, endedStatus } from './betbysettle.js';
 import { settleEvent, settleBet } from './betting.js';
 import { lockedGoalOutcome } from './markets.js';
@@ -264,10 +265,15 @@ export function competitionOf(dict, desc) {
  * ATP, WTA and Challenger (ITF / UTR out); basketball, ice hockey, volleyball, handball and futsal the
  * leagues of the covered countries; women's, youth and minor competitions out.
  */
+const GRAND_TENNIS = /australianopen|rolandgarros|frenchopen|wimbledon|usopen|nextgen|atpfinals|wtafinals|daviscup|billiejeankingcup|unitedcup|hopmancup/;
 export function leagueBlock(lists = config.winhouse) {
   const bySport = { futebol: lists.footballLeagues, basquetebol: lists.basketballLeagues, tenis: lists.tennisLeagues, hoquei: lists.hockeyLeagues,
     voleibol: lists.volleyballLeagues, andebol: lists.handballLeagues, futsal: lists.futsalLeagues };
   const leagues = Object.fromEntries(Object.entries(bySport).map(([sp, list]) => [sp, allowedLeagues(list ?? '', LEAGUE_TREES[sp], sp)]));
+  // BETBY tennis: every ATP, WTA and Challenger tournament (Next Gen Finals, the Grand Slams, every
+  // Challenger, singles and doubles) is always in, even when a tennis list is set for WinHouse.
+  const tennis = leagues.tenis;
+  if (tennis) leagues.tenis = Object.assign(Object.create(tennis), { has: (k) => tennis.has(k) || !!tourOf(k) || GRAND_TENNIS.test(k) });
   return { women: lists.blockWomen !== false, youth: lists.blockYouth !== false, minor: lists.blockMinor !== false, extra: leagueTerms(lists.blockLeagues), leagues };
 }
 
@@ -692,7 +698,8 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       }
       return out;
     })(),
-    leaguesOut: [...skippedLeagues].sort((a, b) => b[1] - a[1]).slice(0, 25).map(([k, n]) => { const [sport, league, reason] = k.split('|'); return { sport, league, reason, n }; }),
+    // The 25 biggest, plus every tennis one (to see the exact name of a tournament that does not show up).
+    leaguesOut: [...skippedLeagues].sort((a, b) => b[1] - a[1]).filter(([k], i) => i < 25 || k.startsWith('tenis|')).slice(0, 80).map(([k, n]) => { const [sport, league, reason] = k.split('|'); return { sport, league, reason, n }; }),
     games: db.prepare("SELECT status, COUNT(*) AS n FROM events WHERE source = 'betby' GROUP BY status").all(),
   });
   /** The live mini-field (tracker page) of one of our BETBY games, or null. */

@@ -57,7 +57,7 @@ const CITY = {
   antwerp: ['be', 'Antuérpia'], brussels: ['be', 'Bruxelas'], mons: ['be', 'Mons'], ottignies: ['be', 'Ottignies'], luxembourg: ['lu', 'Luxemburgo'],
   stockholm: ['se', 'Estocolmo'], bastad: ['se', 'Båstad'], copenhagen: ['dk', 'Copenhaga'], oslo: ['no', 'Oslo'], helsinki: ['fi', 'Helsínquia'],
   tampere: ['fi', 'Tampere'], prague: ['cz', 'Praga'], ostrava: ['cz', 'Ostrava'], brno: ['cz', 'Brno'], prostejov: ['cz', 'Prostějov'],
-  bratislava: ['sk', 'Bratislava'], budapest: ['hu', 'Budapeste'], warsaw: ['pl', 'Varsóvia'], krakow: ['pl', 'Cracóvia'], szczecin: ['pl', 'Szczecin'],
+  bratislava: ['sk', 'Bratislava'], trnava: ['sk', 'Trnava'], budapest: ['hu', 'Budapeste'], warsaw: ['pl', 'Varsóvia'], krakow: ['pl', 'Cracóvia'], szczecin: ['pl', 'Szczecin'],
   poznan: ['pl', 'Poznań'], wroclaw: ['pl', 'Breslávia'], gdynia: ['pl', 'Gdynia'], bucharest: ['ro', 'Bucareste'], cluj: ['ro', 'Cluj-Napoca'],
   iasi: ['ro', 'Iași'], sibiu: ['ro', 'Sibiu'], sofia: ['bg', 'Sófia'], belgrade: ['rs', 'Belgrado'], 'novi sad': ['rs', 'Novi Sad'],
   zagreb: ['hr', 'Zagreb'], umag: ['hr', 'Umag'], split: ['hr', 'Split'], zadar: ['hr', 'Zadar'], ljubljana: ['si', 'Liubliana'], portoroz: ['si', 'Portorož'],
@@ -109,7 +109,11 @@ export function tourOf(name) {
   const parts = raw.includes('.') ? raw.split('.') : [raw];
   const city = parts.map((p) => p.trim())
     .filter((p) => p && !/^(atp|wta)(\s*\d+k?)?$/i.test(p) && !/^(challenger|doubles|qualification|qualifying|women|men|singles)$/i.test(p))
-    .join(' ').replace(/\b(atp|wta)\b/ig, '').replace(/\s+/g, ' ').trim();
+    .join(' ').replace(/\b(atp|wta)\b/ig, '')
+    // BETBY's way ("ATP Challenger Copenhagen, Denmark Men Singles"): the city is what comes before the comma,
+    // without the tour and draw words.
+    .replace(/\b(challenger|singles|doubles|men|women|qualification|qualifying)\b/ig, '').split(',')[0]
+    .replace(/\s+/g, ' ').trim();
   const place = lookupCity(city);
   const group = challenger ? 'Challengers' : atp ? 'ATP' : 'WTA';
   const tour = challenger ? (women ? 'WTA Challenger' : 'Challenger') : atp ? 'ATP' : 'WTA';
