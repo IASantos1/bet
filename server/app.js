@@ -4806,7 +4806,14 @@ export function createApp(db, {
         resolveStreams: req.query.streams === '1',
       });
       res.json({ enabled: true, ...result });
-    } catch (err) { res.status(502).json({ error: err.message }); }
+    } catch (err) {
+      console.error('[Streamed.pk admin diagnostic]', err?.stack || err);
+      res.status(502).json({
+        error: err?.message || 'Falha desconhecida ao consultar Streamed.pk.',
+        code: err?.cause?.code || err?.code || null,
+        name: err?.name || 'Error',
+      });
+    }
   });
 
   app.use('/api/admin', admin);
