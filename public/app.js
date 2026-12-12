@@ -7824,6 +7824,9 @@ function betbyProvider(url) {
 }
 function betbySizePct() {
   if (betbyAutoSize()) return null;
+  return betbyAdminPct();
+}
+function betbyAdminPct() {
   const sizes = state.config?.betbyTracker?.sizes || {};
   const sport = state.match.data?.sport;
   const prov = betbyProvider(state.match.betbyUrl);
@@ -7862,7 +7865,8 @@ function sizeBetbyFrame(frame) {
   if (!frame || !(w > 0)) return;
   const known = betbyAutoSize() ? learnedBetbyHeight(w) : null;
   if (known) { frame.style.height = `${known}px`; return; }
-  const pct = betbySizePct();
+  // Automatic, but this sport's mini-field never told us its height (tennis): the admin's size for it, if set.
+  const pct = betbySizePct() || (betbyAutoSize() ? betbyAdminPct() : null);
   frame.style.height = `${Math.round((0.72 * w + 150) * (pct ? pct / 100 : 1))}px`;
 }
 function betbyMsgHeight(data) {
@@ -7899,7 +7903,10 @@ function ensureBetbySize() {
     if (!origin || ev.origin !== origin || state.match.widget !== m.widget) return;
     // The first 3 messages of each mini-field go to the admin (Minicampo BETBY — tamanho): does BETBY send its height?
     m.betbyReported = (m.betbyReported || 0) + 1;
-    if (m.betbyReported <= 3) {
+    // …and the first height it sends, however late it comes.
+    const hasHeight = Number.isFinite(betbyMsgHeight(ev.data));
+    if (m.betbyReported <= 3 || (hasHeight && !m.betbyHeightReported)) {
+      if (hasHeight) m.betbyHeightReported = true;
       let sample = '';
       try { sample = typeof ev.data === 'string' ? ev.data : JSON.stringify(ev.data); } catch { sample = String(ev.data); }
       fetch('/api/betby-tracker-msg', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' },
@@ -7928,7 +7935,7 @@ function dropBetby() {
   const m = state.match;
   m.betbyRO?.disconnect();
   if (m.betbyMsg) window.removeEventListener('message', m.betbyMsg);
-  Object.assign(m, { betbyRO: null, betbyMsg: null, betbySized: false, betbyUrl: null, betbyReported: 0, betbyHeightSent: false });
+  Object.assign(m, { betbyRO: null, betbyMsg: null, betbySized: false, betbyUrl: null, betbyReported: 0, betbyHeightSent: false, betbyHeightReported: false });
 }
 
 // Tennis with no mini-field from BETBY: a scoreboard — each player's sets, the games of every set, the

@@ -2968,7 +2968,7 @@ document.addEventListener('click', async (e) => {
       const sw = `<div class="bs-mode"><b>Modo:</b>
           <button class="${auto ? 'ghost-btn' : 'primary-btn'} btn-sm" data-action="bs-mode" data-mode="admin">Tamanho do admin${auto ? '' : ' ✓'}</button>
           <button class="${auto ? 'primary-btn' : 'ghost-btn'} btn-sm" data-action="bs-mode" data-mode="auto">Automático (altura do minicampo)${auto ? ' ✓' : ''}</button>
-          <p class="muted">${auto ? 'Ligado: <b>Automático</b> — cada minicampo usa a altura que a própria página envia; os tamanhos abaixo não contam.' : 'Ligado: <b>Tamanho do admin</b> — usa só os tamanhos abaixo; a altura que o minicampo envia não conta.'}</p></div>`;
+          <p class="muted">${auto ? 'Ligado: <b>Automático</b> — cada minicampo usa a altura que a própria página da BETBY envia. Nos minicampos que não a enviam (ex.: ténis), vale o tamanho abaixo desse desporto.' : 'Ligado: <b>Tamanho do admin</b> — usa só os tamanhos abaixo; a altura que o minicampo envia não conta.'}</p></div>`;
       const msgs = d.trackerMsgs || [];
       const withH = msgs.filter((x) => x.height);
       const diag = `<div class="bs-diag"><b>O minicampo envia a altura?</b> ${!msgs.length ? 'ainda sem dados — abra um jogo ao vivo com minicampo BETBY e volte a carregar aqui.'
