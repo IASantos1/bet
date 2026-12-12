@@ -275,6 +275,15 @@ export function createVideoProxy({ secret = randomBytes(32), ttlSeconds = 4 * 36
   const b64 = (buf) => Buffer.from(buf).toString('base64url');
   const sig = (data) => createHmac('sha256', secret).update(data).digest().subarray(0, 18);
 
+  // The last failures (admin → Transmissões): which stream host, what it answered, when.
+  const failures = [];
+  const fail = (res, url, code, why) => {
+    let host = '?'; try { host = new URL(url).host; } catch { /* keep ? */ }
+    failures.push({ at: new Date().toISOString(), host, code, why });
+    if (failures.length > 20) failures.shift();
+    return res.status(code).set('X-Stream-Error', why.slice(0, 80)).end();
+  };
+
   /** A signed address of our proxy for `url`, carrying the headers the stream host wants. */
   function sign(url, { referer = null, ua = null } = {}) {
     const data = b64(JSON.stringify({ u: url, r: referer || undefined, a: ua || undefined, e: Math.floor(Date.now() / 1000) + ttlSeconds }));
@@ -344,14 +353,17 @@ export function createVideoProxy({ secret = randomBytes(32), ttlSeconds = 4 * 36
       up = await ask(t.r);
       // Refused with the referer: some hosts want none at all (asked once more without it).
       if (t.r && (up.status === 401 || up.status === 403)) up = await ask(null);
-    } catch { return res.status(502).end(); } finally { clearTimeout(timer); }
-    if (!up.ok || !up.body) return res.status(up.status === 404 ? 404 : 502).end();
+    } catch (err) {
+      return fail(res, t.u, 502, ctl.signal.aborted ? 'o servidor de vídeo não respondeu a tempo' : `sem ligação ao servidor de vídeo (${err.cause?.code || err.message})`);
+    } finally { clearTimeout(timer); }
+    // The host's own refusal is passed on as it is (403 refused, 429 too many, 410 gone…): easier to tell apart.
+    if (!up.ok || !up.body) return fail(res, t.u, [401, 403, 404, 410, 429, 451].includes(up.status) ? up.status : 502, `o servidor de vídeo respondeu ${up.status}`);
     const type = String(up.headers.get('content-type') || '');
     const playlist = /mpegurl/i.test(type) || /\.m3u8$/i.test(new URL(up.url || t.u).pathname);
     res.set('Cache-Control', 'no-store');
     if (playlist) {
-      const text = await up.text();
-      if (!text.startsWith('#EXTM3U')) return res.status(502).end();
+      const text = (await up.text()).replace(/^\uFEFF/, '').trimStart();
+      if (!text.startsWith('#EXTM3U')) return fail(res, t.u, 502, 'o servidor de vídeo não enviou uma lista de vídeo (#EXTM3U)');
       return res.type('application/vnd.apple.mpegurl').send(rewrite(text, up.url || t.u, hdr));
     }
     res.type(type || 'video/mp2t');
@@ -363,7 +375,7 @@ export function createVideoProxy({ secret = randomBytes(32), ttlSeconds = 4 * 36
     body.pipe(res);
   }
 
-  return { sign, open, rewrite, handle };
+  return { sign, open, rewrite, handle, failures: () => [...failures] };
 }
 
 /**

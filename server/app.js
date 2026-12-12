@@ -4780,7 +4780,7 @@ export function createApp(db, {
         covered.push(item);
       }
       res.json({
-        status: { ...rapidStream.status(), relay: streamRelay?.status() ?? null }, ourLive: ours.length, covered,
+        status: { ...rapidStream.status(), relay: streamRelay?.status() ?? null }, proxyFailures: videoProxy.failures().slice(-10).reverse(), ourLive: ours.length, covered,
         // Our live games by name, to compare with the API's list when nothing is covered.
         ourGames: ours.slice(0, 40).map((e) => `${e.home} × ${e.away}`),
         sample: c.matches.slice(0, 15).map((m) => ({ game: `${m.home_team_name} × ${m.away_team_name}`, league: m.league_name, status: m.match_status,
