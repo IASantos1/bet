@@ -1949,6 +1949,13 @@ function adminFeed(f) {
       <button class="primary-btn btn-sm" data-action="bb-sample">Amostra de jogos BETBY</button>
     </div>
     <pre id="bbRawOut" class="raw-odds hidden"></pre></div>
+  <div class="panel"><h3>Transmissões Streamed.pk (teste) <span class="pill">Só diagnóstico</span></h3>
+    <p class="muted">Consulta os jogos que estão ao vivo no Streamed.pk e compara equipas e desporto com os jogos que já existem no site. Não importa nem cria eventos e não altera odds, mercados, apostas ou liquidação. O teste detalhado pede também os links de incorporação dos servidores encontrados.</p>
+    <div class="form-actions">
+      <button class="ghost-btn btn-sm" data-action="streamed-live-test">Procurar jogos ao vivo</button>
+      <button class="primary-btn btn-sm" data-action="streamed-live-resolve">Procurar e obter links de transmissão</button>
+    </div>
+    <pre class="raw-odds hidden" id="streamedLiveOut"></pre></div>
   <div class="panel"><h3>Transmissões RapidAPI (teste) <span class="pill ${f.rapidStream ? 'won' : ''}">${f.rapidStream ? 'Ligado' : 'Desligado'}</span></h3>
     <p class="muted">${f.rapidStream ? 'Segunda fonte de vídeo do futebol ao vivo, em teste ao lado da TV da WinHouse (que não é alterada). Mostra que jogos a API tem agora, que servidores dá e quais dos nossos jogos ao vivo cobre. Só servidores HLS diretos em HTTPS tocam no browser.'
       : 'Defina nas Variables do Railway <strong>RAPIDAPI_KEY</strong> (a chave do RapidAPI), <strong>RAPIDAPI_STREAM_LIST_PATH</strong> (a rota da lista de jogos) e <strong>RAPIDAPI_STREAM_PATH</strong> (a rota de um jogo, com {id}) e faça redeploy. O host por omissão é football-live-stream-api.p.rapidapi.com (RAPIDAPI_STREAM_HOST para outro).'}</p>
@@ -3429,6 +3436,19 @@ document.addEventListener('click', async (e) => {
       toast('Seleção liquidada', `${r.settledBets} aposta(s) processada(s).`);
       loadTab();
     } catch (err) { toast('Erro', err.message, 'error'); actionEl.disabled = false; }
+  } else if (action === 'streamed-live-test' || action === 'streamed-live-resolve') {
+    const box = $('#streamedLiveOut');
+    box.classList.remove('hidden');
+    box.textContent = action === 'streamed-live-resolve' ? 'A procurar jogos e a consultar as fontes de vídeo…' : 'A consultar jogos ao vivo…';
+    actionEl.disabled = true;
+    try {
+      const detailed = action === 'streamed-live-resolve';
+      const query = detailed ? '?fresh=1&streams=1' : '?fresh=1';
+      const result = await api('/api/admin/streamedlive' + query);
+      box.textContent = JSON.stringify(result, null, 2);
+      if (result.enabled) toast('Teste Streamed.pk', `${result.apiLiveMatches} jogos na fonte; ${result.covered} correspondências nos teus jogos ao vivo.`);
+    } catch (err) { box.textContent = err.message; toast('Erro Streamed.pk', err.message, 'error'); }
+    finally { actionEl.disabled = false; }
   } else if (action === 'rapid-test') {
     const box = $('#rapidOut');
     box.classList.remove('hidden');
