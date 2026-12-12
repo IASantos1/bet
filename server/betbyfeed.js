@@ -160,6 +160,39 @@ const passed = (code, count) => { const l = lineOfCode(code); return !!l && Numb
  * offered): full-match totals passed, both teams scored, tennis games totals passed, a finished set's
  * markets, and BETBY's own markets that its settlement rules already decide (betbysettle.js).
  */
+// Betradar's match status → the period in play (1st half 6, 2nd half 7, sets 8–12, quarters 13–16, periods
+// 1–5; a break after period k means period k is over: half time 31, breaks 301–303).
+const MS_PERIOD = { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 1, 7: 2, 8: 1, 9: 2, 10: 3, 11: 4, 12: 5, 13: 1, 14: 2, 15: 3, 16: 4, 31: 2, 301: 2, 302: 3, 303: 4 };
+/** The period in play (1, 2, 3…), from the match status or, failing it, the periods the score lists. */
+export function currentPeriod(matchStatus, periods) {
+  return Math.max(MS_PERIOD[Number(matchStatus)] || 0, Array.isArray(periods) ? periods.length : 0);
+}
+const PERIOD_SPEC = /(?:^|[|&])(setnr|quarternr|periodnr|inningnr|mapnr|framenr|halfnr)=(\d+)/;
+/**
+ * In play, is this price for a period that is already over (the 1st set's correct score once the 2nd set
+ * has started, a finished quarter, a game of tennis already played)? Those markets leave the page.
+ */
+export function periodOver(p, cur, sport, periods) {
+  if (!(cur > 1) && sport !== 'tenis') return false;
+  if (['pw', 'pou', 'phcp', 'poe'].includes(p.market)) {
+    const m = /^(\d+):/.exec(p.code);
+    return !!m && Number(m[1]) < cur;
+  }
+  if (p.market !== 'x' || !p.ids) return false;
+  const v = String(p.ids[1] || '');
+  const m = PERIOD_SPEC.exec(v);
+  if (!m) return false;
+  const n = Number(m[2]);
+  if (n < cur) return true;
+  // Tennis: a game of the current set already played ("setnr=2|gamenr=5" once the 6th game is on).
+  const g = /(?:^|[|&])gamenr=(\d+)/.exec(v);
+  if (sport === 'tenis' && g && n === cur && Array.isArray(periods) && periods[cur - 1]) {
+    const played = periods[cur - 1][0] + periods[cur - 1][1];
+    return Number(g[1]) <= played;
+  }
+  return false;
+}
+
 export function decidedBy(sport, sc, matchStatus) {
   if (!Number.isInteger(sc?.home) || !Number.isInteger(sc?.away)) return null;
   const sets = Array.isArray(sc.periods) ? sc.periods : [];
@@ -376,13 +409,18 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   let enriching = false;
   // A game's full markets while they still hold: in play, fetched after the last score change (a goal
   // makes the lines move or go) and not older than FULL_FRESH_LIVE.
-  const fullOf = (id, live, t) => {
+  const GOAL_SPORTS = new Set(['futebol', 'futsal', 'hoquei']);
+  const fullOf = (id, live, t, sport = null) => {
     const f = full.get(id);
     if (!f?.markets || t - f.at >= (live ? FULL_FRESH_LIVE : FULL_FRESH_PRE)) return null;
     const ev = betby.stores.live.get(id);
-    if (live && ev?.scoreChangedAt && f.at < ev.scoreChangedAt) return null;
+    if (live && GOAL_SPORTS.has(sport) && ev?.scoreChangedAt && f.at < ev.scoreChangedAt) return null;
     return f.markets;
   };
+  // In play: the prices that left the page (a period already over, or closed for HIDE_CLOSED_MS), per game.
+  const HIDE_CLOSED_MS = 90_000;
+  const goneSel = new Map(); // our event id → Set of 'market|code'
+  const closedSince = new Map(); // our event id → Map('market|code' → since when it is closed)
 
   /** Writes one feed event (when it changed since the last sync). Returns 'skip' | 'ok' | 'finished'. */
   function writeOne(ev, info, t) {
@@ -413,7 +451,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     const seen = { markets: 0, unnamed: 0, ids: new Set() };
     // Each market is worked out again only when it changed: the feed replaces a market's object when a
     // delta touches it, and the full list is a new object per fetch (so its names are fresh too).
-    const fullM = fullOf(ev.id, live, t) || {};
+    const fullM = fullOf(ev.id, live, t, info.sport) || {};
     const feedM = ev.markets || {};
     const ended = status === 'finished' || status === 'cancelled';
     let mc = mcache.get(ev.id);
@@ -455,7 +493,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     }
     for (const mid of mc.keys()) if (!mids.has(mid)) mc.delete(mid);
     const k = (state.bySport[info.sport] ||= { games: 0, markets: 0, unnamed: 0, prices: 0, full: 0, feedMarkets: 0, noPrices: 0, unnamedIds: [], tracker: 0, live: 0 });
-    k.games += 1; k.markets += seen.markets; k.unnamed += seen.unnamed; k.prices += priced.size; if (fullOf(ev.id, live, t)) k.full += 1;
+    k.games += 1; k.markets += seen.markets; k.unnamed += seen.unnamed; k.prices += priced.size; if (fullOf(ev.id, live, t, info.sport)) k.full += 1;
     k.feedMarkets += mids.size;
     if (!priced.size) k.noPrices += 1;
     for (const x of seen.ids) if (k.unnamedIds.length < 12 && !k.unnamedIds.includes(x)) k.unnamedIds.push(x);
@@ -469,7 +507,9 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     let partial = false;
     // In play, a line the score has already decided is never offered (over 4.5 at 4-2, both teams to
     // score once both have scored, a finished set's winner, the 1st half after half time…).
-    const decided = live ? decidedBy(info.sport, sc, Number.isFinite(ms) ? ms : null) : null;
+    const decidedLine = live ? decidedBy(info.sport, sc, Number.isFinite(ms) ? ms : null) : null;
+    const period = live ? currentPeriod(Number.isFinite(ms) ? ms : null, sc.periods) : 0;
+    const decided = live ? (q) => periodOver(q, period, info.sport, sc.periods) || !!decidedLine?.(q) : null;
     for (const [key, p0] of priced) {
       const p = p0.open && decided?.(p0) ? { ...p0, open: false } : p0;
       if (!(p.odds > 100)) continue;
@@ -488,6 +528,22 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       closeSel.run(id, key.slice(0, i), key.slice(i + 1));
       cur.set(key, `${val.split('|')[0]}|0`);
     }
+    if (live) {
+      const since = closedSince.get(id) || new Map();
+      closedSince.set(id, since);
+      const gone = new Set();
+      for (const [key, val] of cur) {
+        const market = key.slice(0, key.indexOf('|'));
+        if (market === '1x2' || market === 'ml') continue;
+        const p = priced.get(key);
+        if (p && periodOver(p, period, info.sport, sc.periods)) { gone.add(key); continue; }
+        if (val.endsWith('|1')) { since.delete(key); continue; }
+        if (!since.has(key)) since.set(key, t);
+        else if (t - since.get(key) >= HIDE_CLOSED_MS) gone.add(key);
+      }
+      for (const key of since.keys()) if (!cur.has(key)) since.delete(key);
+      goneSel.set(id, gone);
+    } else { goneSel.delete(id); closedSince.delete(id); }
     if (status === 'finished') { written.delete(id); mcache.delete(ev.id); }
     // For the in-play settlement (settlement.js / betbysettle.js): when the score last moved (VAR delay),
     // the half-time score once the 1st half is over, and whether the game went to overtime.
@@ -651,7 +707,8 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   async function enrich({ max = pace.max, parallel = 2 } = {}) {
     // Only while BETBY is the site's main source: otherwise its games are not shown.
     if (!on || enriching || !betby.fetchEventMarkets || primarySource(db) !== 'betby') return 0;
-    if (now() < pace.pauseUntil) return 0;
+    const paused = now() < pace.pauseUntil;
+    if (paused && !viewed.size) return 0;
     enriching = true;
     try {
       const t = now();
@@ -676,7 +733,8 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         .sort((a, b) => Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
       const outr = [...betby.stores.prematch.values()].filter((ev) => ev.desc?.type !== 'match' && age(ev.id) > 6 * 3600_000 && isWanted(ev, dict, t))
         .slice(0, 5).map((ev) => ev.id);
-      const ids = [...new Set([...pick, ...live, ...pre, ...outr, ...far])].slice(0, max);
+      const ids = paused ? pick.slice(0, 1) : [...new Set([...pick, ...live, ...pre, ...outr, ...far])].slice(0, max);
+      if (!ids.length) return 0;
       const t0 = Date.now(); const t0Now = now();
       // A batch that gets nothing back (BETBY refusing: rate limit) ends the round at once, so we stop asking.
       for (let i = 0; i < ids.length; i += parallel) {
@@ -741,5 +799,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   const hides = (e) => e?.source === SOURCE && !!leagueReason(e, e.away ? block : { ...block, leagues: null });
   /** How many markets one of our BETBY games has open besides the main one, or undefined when not known. */
   const marketCount = (eventId) => openCount.get(eventId);
-  return { on, sync, enrich, touch, trackerOf, hides, marketCount, status };
+  /** In play, the prices that left the page for one of our BETBY games (Set of 'market|code'), or undefined. */
+  const goneOf = (eventId) => goneSel.get(eventId);
+  return { on, sync, enrich, touch, trackerOf, hides, marketCount, goneOf, status };
 }

@@ -1045,7 +1045,8 @@ export function createApp(db, {
       const e = nat ? { ...raw, home: nat.home.pt, away: nat.away.pt } : raw;
       // In play a PropLine price shows only while its live confirmation is recent.
       const bbLive = e.status === 'live' && e.source === 'winhouse' ? betbyLink?.liveOf?.(e.id) : null;
-      const rows = byEvent.get(e.id).filter((s) => !isHidden(hidden, e.sport, s)).map((s) => (s.src === 'pl' && e.status === 'live' && !plFresh(e) ? { ...s, active: 0 } : s));
+      const gone = e.source === 'betby' && e.status === 'live' ? betbyFeed?.goneOf?.(e.id) : null;
+      const rows = byEvent.get(e.id).filter((s) => !isHidden(hidden, e.sport, s) && !gone?.has(`${s.market}|${s.code}`)).map((s) => (s.src === 'pl' && e.status === 'live' && !plFresh(e) ? { ...s, active: 0 } : s));
       // Main market on the cards: 1X2, or the match winner in sports without a draw.
       const main = rows.some((s) => s.market === '1x2') || !rows.some((s) => s.market === 'ml') ? '1x2' : 'ml';
       const pub = (s) => ({ id: s.id, market: s.market, code: s.code, label: selectionLabel(s.market, s.code, e.home, e.away), odds: s.odds_x100 / 100, active: !!s.active });

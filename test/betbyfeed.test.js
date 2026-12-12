@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, nowIso, setSetting } from '../server/db.js';
-import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource, specialMarket, tennisOf } from '../server/betbyfeed.js';
+import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource, specialMarket, tennisOf, currentPeriod, periodOver } from '../server/betbyfeed.js';
 import { createBetby } from '../server/betby.js';
 
 // A database with BETBY as the main source (the importer is idle otherwise).
@@ -460,4 +460,48 @@ test('a BETBY competition winner comes in with its competitors named, and is set
   c.stores.live.set('o1', { ...outright, state: { status: 4, match_status: 100 }, updatedAt: 2 });
   feed.sync();
   assert.equal(db.prepare('SELECT status FROM bet_legs WHERE bet_id = ?').get(bet).status, 'open');
+});
+
+test('in play, the markets of a period already over leave the page (tennis set correct score, quarters, games)', () => {
+  // Tennis, 2nd set in play (match status 9), 1st set 6-4, 2nd set 3-2.
+  const sets = [[6, 4], [3, 2]];
+  const cur = currentPeriod(9, sets);
+  assert.equal(cur, 2);
+  const x = (variant) => ({ market: 'x', code: 'c', ids: ['1', variant, 'o'] });
+  assert.equal(periodOver(x('setnr=1'), cur, 'tenis', sets), true); // 1st set correct score: gone
+  assert.equal(periodOver(x('setnr=2'), cur, 'tenis', sets), false); // 2nd set: shown
+  assert.equal(periodOver(x('setnr=3'), cur, 'tenis', sets), false); // 3rd set: shown
+  assert.equal(periodOver(x('setnr=2|gamenr=5'), cur, 'tenis', sets), true); // 5 games played
+  assert.equal(periodOver(x('setnr=2|gamenr=6'), cur, 'tenis', sets), false); // the game in play
+  assert.equal(periodOver({ market: 'pw', code: '1:1' }, cur, 'tenis', sets), true);
+  assert.equal(periodOver({ market: 'pou', code: '2:O9.5' }, cur, 'tenis', sets), false);
+  // Basketball, 3rd quarter (15): the 1st and 2nd quarters' markets are over; the half-time break (31) ends the 1st half.
+  assert.equal(periodOver(x('quarternr=2'), currentPeriod(15, [[25, 23], [10, 14], [5, 4]]), 'basquetebol', []), true);
+  assert.equal(periodOver(x('quarternr=3'), currentPeriod(15, []), 'basquetebol', []), false);
+  assert.equal(currentPeriod(31, [[1, 0]]), 2);
+  assert.equal(periodOver(x('total=2.5'), 2, 'futebol', []), false); // no period: never
+});
+
+test('importer: a live tennis game hides the 1st set market once the 2nd set is on; the 2nd set market shows', () => {
+  const db = bbDb();
+  const c = namedCollector();
+  for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
+  Object.assign(c.dict.categories, { CH: { name: 'Challenger' } });
+  Object.assign(c.dict.tournaments, { TC: { name: 'ATP Challenger Copenhagen, Denmark Men Singles' } });
+  const game = {
+    id: 't1', state: { status: 1, match_status: 9 },
+    desc: { scheduled: NOW / 1000 - 3600, type: 'match', sport: '5', category: 'CH', tournament: 'TC', competitors: [{ id: '1', name: 'Sinner J.' }, { id: '2', name: 'Alcaraz C.' }] },
+    score: { home_score: '1', away_score: '0', period_scores: [{ number: 1, home_score: 6, away_score: 4 }, { number: 2, home_score: 3, away_score: 2 }] },
+    markets: { 245: { 'setnr=1': { 4: { k: '1.01', b: 1 }, 5: { k: '20', b: 1 } }, 'setnr=2': { 4: { k: '1.6' }, 5: { k: '2.3' } } } },
+  };
+  c.stores.live.set('t1', game);
+  const feed = createBetbyFeed(db, { betby: c, now: () => NOW });
+  feed.sync();
+  const ev = db.prepare("SELECT id FROM events WHERE source = 'betby' AND external_id = 't1'").get();
+  const gone = feed.goneOf(ev.id);
+  const codes = db.prepare("SELECT code, active FROM selections WHERE event_id = ? AND market = 'x'").all(ev.id);
+  const first = codes.filter((s) => s.code.startsWith('245~1'));
+  const second = codes.filter((s) => s.code.startsWith('245~2'));
+  assert.ok(first.length && first.every((s) => gone.has(`x|${s.code}`) && s.active === 0));
+  assert.ok(second.length && second.every((s) => !gone.has(`x|${s.code}`) && s.active === 1));
 });
