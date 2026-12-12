@@ -319,6 +319,21 @@ export function competitionOf(dict, desc) {
  * ATP, WTA and Challenger (ITF / UTR out); basketball, ice hockey, volleyball, handball and futsal the
  * leagues of the covered countries; women's, youth and minor competitions out.
  */
+/**
+ * The league rules for one BETBY competition: women's tennis on the tours (WTA, WTA 125, the Grand Slams'
+ * women's draws, Billie Jean King Cup) is in — ITF women's events stay out (not a tour); 3x3 basketball's
+ * "3x3" is not a virtual game's.
+ */
+const tourKey = (name) => String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+export function rulesFor(block, sport, competition) {
+  if (!block) return block;
+  if (sport === 'basquete3x3') return { ...block, minor: false };
+  if (sport === 'tenis') {
+    const k = tourKey(competition);
+    if (tourOf(k) || GRAND_TENNIS.test(k)) return { ...block, women: false };
+  }
+  return block;
+}
 const GRAND_TENNIS = /australianopen|rolandgarros|frenchopen|wimbledon|usopen|nextgen|atpfinals|wtafinals|daviscup|billiejeankingcup|unitedcup|hopmancup/;
 export function leagueBlock(lists = config.winhouse) {
   const bySport = { futebol: lists.footballLeagues, basquetebol: lists.basketballLeagues, tenis: lists.tennisLeagues, hoquei: lists.hockeyLeagues,
@@ -358,7 +373,8 @@ function outrightInfo(ev, dict, now, block, onSkip) {
   const when = Number.isFinite(start) && start > 0 ? start : now + 30 * 86_400_000;
   if (when - now > OUTRIGHT_DAYS * 86_400_000) return null;
   // As WinHouse's: no league list for a competition winner, the women / youth / minor rules still apply.
-  const why = blockReason({ sport, league: competition, name, home_team: name, away_team: '' }, block ? { ...block, leagues: null } : block);
+  const rules = rulesFor(block, sport, competition);
+  const why = blockReason({ sport, league: competition, name, home_team: name, away_team: '' }, rules ? { ...rules, leagues: null } : rules);
   if (why) { onSkip?.(sport, competition, why); return null; }
   return { sport, competition: competition.slice(0, 80), home: name, away: '', start: new Date(when).toISOString(), outright: true };
 }
@@ -376,7 +392,7 @@ export function wanted(ev, dict, now = Date.now(), block = undefined, onSkip = n
   const start = Number(d.scheduled) * 1000;
   if (!Number.isFinite(start)) return null;
   if (Number(ev.state?.status ?? 0) === 0 && start - now > PREMATCH_DAYS * 86_400_000) return null;
-  const why = blockReason({ sport, league: competition, name: `${h.name} - ${a.name}`, home_team: h.name, away_team: a.name }, sport === 'basquete3x3' && block ? { ...block, minor: false } : block);
+  const why = blockReason({ sport, league: competition, name: `${h.name} - ${a.name}`, home_team: h.name, away_team: a.name }, rulesFor(block, sport, competition));
   if (why) { onSkip?.(sport, competition, why); return null; }
   return { sport, competition: competition.slice(0, 80), home: String(h.name).slice(0, 80), away: String(a.name).slice(0, 80), start: new Date(start).toISOString() };
 }
@@ -852,7 +868,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   /** The live mini-field (tracker page) of one of our BETBY games, or null. */
   const trackerOf = (externalId) => (on ? betby.trackerFor?.(externalId) || null : null);
   /** True when one of our BETBY games is left out by the league rules (an old row still in the base). */
-  const hides = (e) => e?.source === SOURCE && !!leagueReason(e, { ...block, ...(e.away ? {} : { leagues: null }), ...(e.sport === 'basquete3x3' ? { minor: false } : {}) });
+  const hides = (e) => e?.source === SOURCE && !!leagueReason(e, { ...rulesFor(block, e.sport, e.competition), ...(e.away ? {} : { leagues: null }) });
   /** How many markets one of our BETBY games has open besides the main one, or undefined when not known. */
   const marketCount = (eventId) => openCount.get(eventId);
   /** In play, the prices that left the page for one of our BETBY games (Set of 'market|code'), or undefined. */
