@@ -58,9 +58,12 @@ export function createStreamedLive({ fetchImpl = globalThis.fetch, cacheSeconds 
     const result = await liveMatches({ fresh });
     const covered = [];
     for (const event of events) {
-      const sport = SPORT[norm(event.sport).replace(/ /g, '')] || SPORT[norm(event.sport)];
+      const sportKey = norm(event.sport);
+      const sport = SPORT[sportKey.replace(/ /g, '')] || SPORT[sportKey];
+      // Never compare across sports when this site's sport has no Streamed.pk mapping.
+      if (!sport) continue;
       const candidates = result.matches
-        .filter((m) => !sport || norm(m.category) === norm(sport))
+        .filter((m) => norm(m.category) === norm(sport))
         .map((match) => ({ match, score: matchScore(event, match) }))
         .sort((a, b) => b.score - a.score);
       const best = candidates[0];
