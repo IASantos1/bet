@@ -697,7 +697,10 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
       const walk = (x, depth) => {
         if (!x || typeof x !== 'object' || depth > 6 || seen > 200_000) return;
         seen += 1;
-        if (x.desc && typeof x.desc === 'object' && x.desc.scheduled != null) { n += 1; put(b, x.desc.scheduled); return; }
+        // A game: desc.scheduled (v4), or its own scheduled / start time (other shapes), in seconds or ms.
+        const when = x.desc && typeof x.desc === 'object' && x.desc.scheduled != null ? x.desc.scheduled : x.scheduled ?? x.start_time ?? x.startTime ?? null;
+        const sec = typeof when === 'string' && !/^\d+$/.test(when) ? Date.parse(when) / 1000 : Number(when) > 1e12 ? Number(when) / 1000 : Number(when);
+        if (Number.isFinite(sec) && sec > 1e9) { n += 1; put(b, sec); return; }
         for (const v of Array.isArray(x) ? x : Object.values(x)) walk(v, depth + 1);
       };
       walk(json, 0);
@@ -720,7 +723,38 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
         keys: r.json && typeof r.json === 'object' && !Array.isArray(r.json) ? Object.keys(r.json).slice(0, 10) : null,
         versions: r.json ? versionsOf(r.json).length : 0, games: r.json ? countGames(r.json) : null });
     }
-    return { held, index: { status: index?.status ?? null, keys: indexKeys }, routes };
+    // The index's "status" map (103 entries): a few of them as they come, to learn what they are.
+    const st = index?.json?.status && typeof index.json.status === 'object' ? Object.entries(index.json.status) : [];
+    const statusSample = st.slice(0, 6).map(([k, v]) => `${k} = ${JSON.stringify(v).slice(0, 160)}`);
+    // v3 pre-match: its fixtures pages (fixtures_versions), counted by how far ahead.
+    const v3 = await raw(`/api/v3/prematch/brand/${b}/${l}/0`);
+    const v3info = { status: v3.status ?? null, keys: v3.json ? Object.keys(v3.json) : null, fixtures: null, markets: null, sample: null };
+    if (v3.json) {
+      const listOf = (k) => (Array.isArray(v3.json[k]) ? v3.json[k].map(String) : []);
+      const fx = listOf('fixtures_versions'); const mk = listOf('markets_versions');
+      v3info.fixturesVersions = fx.length; v3info.marketsVersions = mk.length;
+      const all = buckets(); let games = 0; let firstPage = null;
+      for (const v of fx.slice(0, 12)) {
+        const page = await raw(`/api/v3/prematch/brand/${b}/${l}/${v}`);
+        if (!firstPage && page.json) firstPage = page.json;
+        const c = page.json ? countGames(page.json) : null;
+        if (c) { games += c.games; for (const [k, n] of Object.entries(c.ahead)) all[k] += n; }
+        if (!c && page.json && !v3info.sample) v3info.sample = JSON.stringify(page.json).slice(0, 600);
+      }
+      v3info.fixtures = { games, ahead: all };
+      if (firstPage && !v3info.sample) v3info.sample = JSON.stringify(firstPage).slice(0, 600);
+    }
+    // A status entry as a page of the v4 pre-match (by its key and by its value).
+    const statusTries = [];
+    for (const [k, v] of st.slice(0, 2)) {
+      for (const seg of [k, typeof v === 'string' || typeof v === 'number' ? String(v) : null].filter(Boolean)) {
+        if (!/^[\w-]{1,40}$/.test(seg)) continue;
+        const r = await raw(`/api/v4/prematch/brand/${b}/${l}/${seg}`);
+        statusTries.push({ path: `/api/v4/prematch/brand/${b}/${l}/${seg}`, status: r.status ?? null, bytes: r.bytes ?? 0, games: r.json ? countGames(r.json) : null,
+          preview: r.json ? JSON.stringify(r.json).slice(0, 300) : (r.bodyPreview || r.error || '').slice(0, 200) });
+      }
+    }
+    return { held, index: { status: index?.status ?? null, keys: indexKeys, statusSample }, v3: v3info, statusTries, routes };
   }
 
   async function raw(path) {
