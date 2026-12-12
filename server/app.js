@@ -933,6 +933,7 @@ export function createApp(db, {
   // The games the lists show: with BETBY as the main source only BETBY's (and the operator's own), every
   // other feed (WinHouse, the Bzzoiro tennis / basketball / hockey…) left out; otherwise all but BETBY's.
   // Built from constants only (no player input), so it is inlined in the SQL.
+  const betbySizeMode = () => (getSetting(db, 'betby.sizeMode', 'admin') === 'auto' ? 'auto' : 'admin');
   const betbySizes = () => { const v = getSetting(db, 'betby.sizes', null); return { ...BETBY_SIZES, ...(v && typeof v === 'object' ? v : {}) }; };
   const shownSql = (alias = '') => (primarySource(db) === 'betby' ? `${alias}source IN ('betby', 'manual')` : `${alias}source <> 'betby'`);
   // BETBY games show the same team badges as WinHouse: WinHouse's badge for the team, found through the paired
@@ -1210,7 +1211,7 @@ export function createApp(db, {
       casinoArt: casinoArt().map(({ image, zy, oy }) => ({ image, zy, oy })),
       // The BETBY mini-field: the tracker page's origin (its height messages) and each sport's height (% of
       // the plain formula; a flat court like tennis needs less).
-      betbyTracker: betbyFeed?.on ? { origin: (() => { try { return new URL(config.betby.tracker).origin; } catch { return null; } })(), sizes: betbySizes() } : null,
+      betbyTracker: betbyFeed?.on ? { origin: (() => { try { return new URL(config.betby.tracker).origin; } catch { return null; } })(), sizes: betbySizes(), sizeMode: betbySizeMode() } : null,
     });
   });
 
@@ -3835,9 +3836,11 @@ export function createApp(db, {
   });
   // BETBY mini-field size, per sport: its height as a % of the natural size (100 = the plain formula).
   // Each sport's field has its own shape (tennis tall, basketball wide and short); phone and PC alike.
-  admin.get('/betby-size', (_req, res) => res.json({ sizes: betbySizes(), sports: BETBY_SIZE_SPORTS, enabled: !!betbyFeed?.on }));
+  admin.get('/betby-size', (_req, res) => res.json({ sizes: betbySizes(), mode: betbySizeMode(), sports: BETBY_SIZE_SPORTS, enabled: !!betbyFeed?.on }));
   admin.post('/betby-size', (req, res) => {
     const body = req.body || {};
+    // The switch: 'admin' (the sizes below, the tracker's own height ignored) or 'auto' (the tracker's height, the sizes ignored).
+    if (body.mode === 'admin' || body.mode === 'auto') setSetting(db, 'betby.sizeMode', body.mode);
     const saved = { ...betbySizes() };
     for (const [sp] of BETBY_SIZE_SPORTS) {
       if (body[sp] === undefined || body[sp] === null) continue;
@@ -3845,7 +3848,7 @@ export function createApp(db, {
       if (Number.isFinite(v)) saved[sp] = Math.max(40, Math.min(200, Math.round(v)));
     }
     setSetting(db, 'betby.sizes', saved);
-    res.json({ sizes: saved });
+    res.json({ sizes: saved, mode: betbySizeMode() });
   });
   // WinHouse ↔ BETBY pairs (layer 6: by hand).
   admin.get('/betby-link', (_req, res) => res.json(betbyLink ? betbyLink.report() : { on: false }));

@@ -2949,7 +2949,12 @@ document.addEventListener('click', async (e) => {
     try {
       const d = await api('/api/admin/betby-size');
       const sizes = d.sizes || {};
-      $('#bsOut').innerHTML = (d.sports || []).map(([sp, label]) => {
+      const auto = d.mode === 'auto';
+      const sw = `<div class="bs-mode"><b>Modo:</b>
+          <button class="${auto ? 'ghost-btn' : 'primary-btn'} btn-sm" data-action="bs-mode" data-mode="admin">Tamanho do admin${auto ? '' : ' ✓'}</button>
+          <button class="${auto ? 'primary-btn' : 'ghost-btn'} btn-sm" data-action="bs-mode" data-mode="auto">Automático (altura do minicampo)${auto ? ' ✓' : ''}</button>
+          <p class="muted">${auto ? 'Ligado: <b>Automático</b> — cada minicampo usa a altura que a própria página envia; os tamanhos abaixo não contam.' : 'Ligado: <b>Tamanho do admin</b> — usa só os tamanhos abaixo; a altura que o minicampo envia não conta.'}</p></div>`;
+      $('#bsOut').innerHTML = sw + (d.sports || []).map(([sp, label]) => {
         const v = Number.isFinite(Number(sizes[sp])) ? Number(sizes[sp]) : 100;
         return `<div class="bs-row" data-sport="${esc(sp)}">
           <span class="bs-name">${esc(label)}</span>
@@ -2958,6 +2963,14 @@ document.addEventListener('click', async (e) => {
           <button class="primary-btn btn-sm" data-action="betby-size-save" data-sport="${esc(sp)}">Guardar</button>
           <span class="muted bs-msg" id="bsMsg-${esc(sp)}"></span></div>`;
       }).join('') || '<p class="muted">Importador BETBY desligado.</p>';
+    } catch (err) { toast('Erro', err.message, 'error'); }
+    return;
+  }
+  if (action === 'bs-mode') {
+    try {
+      await api('/api/admin/betby-size', { method: 'POST', body: { mode: actionEl.dataset.mode } });
+      toast('Minicampo', actionEl.dataset.mode === 'auto' ? 'Modo automático ligado.' : 'Tamanho do admin ligado.');
+      document.querySelector('[data-action="bs-load"]')?.click();
     } catch (err) { toast('Erro', err.message, 'error'); }
     return;
   }

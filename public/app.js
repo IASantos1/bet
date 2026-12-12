@@ -7808,8 +7808,12 @@ function betbyWidget(e) {
   </div>`;
 }
 // The tracker stacks a scoreboard, the field and an icon bar: about 0.72 × width + 150 px, less for a flat
-// court (per sport, from the server). The admin's per-sport size wins; without one, the page's own height message.
+// court (per sport, from the server) — or, with the admin's switch on 'auto', the page's own height message.
+// The admin's switch: 'admin' = the per-sport sizes only (the tracker's height messages ignored); 'auto' = the
+// tracker's own height only (the sizes ignored). One never mixes with the other.
+const betbyAutoSize = () => state.config?.betbyTracker?.sizeMode === 'auto';
 function betbySizePct() {
+  if (betbyAutoSize()) return null;
   const pct = Number(state.config?.betbyTracker?.sizes?.[state.match.data?.sport]);
   return Number.isFinite(pct) && pct > 0 ? pct : null;
 }
@@ -7844,8 +7848,7 @@ function ensureBetbySize() {
   let origin = null;
   try { origin = new URL(m.betbyUrl || '').origin; } catch { origin = state.config?.betbyTracker?.origin || null; }
   m.betbyMsg = (ev) => {
-    // A size set in the admin for this sport is kept as set (the operator's choice wins over the page's own height).
-    if (!origin || ev.origin !== origin || state.match.widget !== m.widget || betbySizePct()) return;
+    if (!betbyAutoSize() || !origin || ev.origin !== origin || state.match.widget !== m.widget) return;
     const h = betbyMsgHeight(ev.data);
     if (Number.isFinite(h) && h > 150 && h < 2400) { m.betbySized = true; frame.style.height = `${Math.round(h)}px`; }
   };
