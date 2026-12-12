@@ -117,14 +117,14 @@ async function api(path, { method = 'GET', body } = {}) {
   let data = null;
   try { data = raw ? JSON.parse(raw) : null; } catch { /* non-JSON response, e.g. proxy error page */ }
   if (!res.ok) {
-    const detail = data?.error || (raw ? raw.replace(/\\s+/g, ' ').slice(0, 700) : '');
+    const detail = data?.error || (raw ? raw.replace(/\s+/g, ' ').slice(0, 700) : '');
     const err = new Error(detail ? `HTTP ${res.status}: ${detail}` : `HTTP ${res.status} sem detalhe do servidor.`);
     err.status = res.status;
     err.data = data;
     err.responseText = raw;
     throw err;
   }
-  if (raw && data === null) throw new Error('O servidor devolveu uma resposta que não é JSON: ' + raw.replace(/\\s+/g, ' ').slice(0, 500));
+  if (raw && data === null) throw new Error('O servidor devolveu uma resposta que não é JSON: ' + raw.replace(/\s+/g, ' ').slice(0, 500));
   return data;
 }
 
