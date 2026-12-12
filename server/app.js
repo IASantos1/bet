@@ -311,7 +311,7 @@ const parseJson = (v) => { try { return v ? JSON.parse(v) : null; } catch { retu
 // ---------- app ----------
 
 export function createApp(db, {
-  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, betbyFeed = null, betbyLink = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
+  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, streamedLive = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, betbyFeed = null, betbyLink = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -4794,6 +4794,19 @@ export function createApp(db, {
           servers: (m.servers || []).map((v) => ({ name: v.name, type: v.type, https: /^https:/.test(String(v.url || '')), hls: /\.m3u8/i.test(String(v.url || '')), referer: !!v.header?.referer })) })),
       });
     } catch (err) { next(err); }
+  });
+
+  // Streamed.pk: read-only Admin test; matches existing live events by sport and team names.
+  admin.get('/streamedlive', async (req, res, next) => {
+    try {
+      if (!streamedLive) return res.json({ enabled: false, error: 'Integração Streamed.pk indisponível neste arranque.' });
+      const events = db.prepare("SELECT id, home, away, sport FROM events WHERE status = 'live' AND wh_missing_since IS NULL ORDER BY id LIMIT 200").all();
+      const result = await streamedLive.diagnose(events, {
+        fresh: req.query.fresh === '1',
+        resolveStreams: req.query.streams === '1',
+      });
+      res.json({ enabled: true, ...result });
+    } catch (err) { res.status(502).json({ error: err.message }); }
   });
 
   app.use('/api/admin', admin);
