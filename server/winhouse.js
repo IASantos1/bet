@@ -2165,11 +2165,15 @@ export function createWinHouseFeed(db, {
     }
   };
 
-  function start({ liveMs = 15_000, prematchMs = 60_000, detailMs = 60_000, liveDetailMs = 10_000 } = {}) {
+  function start({ liveMs = 15_000, prematchMs = 60_000, detailMs = 60_000, liveDetailMs = 10_000, mode = () => 'on' } = {}) {
     if (!state.enabled) return () => {};
     const busy = new Set();
+    // The admin's source switch: 'on' = everything; 'settle' = only what settles open bets (live scores, end
+    // of games, reviews); 'off' = nothing is asked of WinHouse.
+    const RESULTS = new Set(['ao vivo', 'fim dos jogos', 'revisão']);
+    const allowed = (kind) => { let m = 'on'; try { m = mode(); } catch { /* keep on */ } return m === 'on' || (m === 'settle' && RESULTS.has(kind)); };
     const guard = (kind, fn) => async () => {
-      if (busy.has(kind)) return;
+      if (busy.has(kind) || !allowed(kind)) return;
       busy.add(kind);
       try { await run(kind, fn)(); } finally { busy.delete(kind); }
     };

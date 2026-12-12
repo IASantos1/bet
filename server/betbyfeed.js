@@ -33,6 +33,19 @@ const SPORT_BY_ID = Object.fromEntries(Object.entries(SPORT_ID).map(([slug, id])
 /** The site's main source of games: 'winhouse' (default) or 'betby'. */
 export const primarySource = (db) => (getSetting(db, 'feed.primary', 'winhouse') === 'betby' ? 'betby' : 'winhouse');
 
+/**
+ * The switch between the two sources: the one in use receives everything ('on'); the other receives nothing
+ * ('off'), except while bets on its games are still open — then only what settles them ('settle': live
+ * scores and final results), until the last one is settled.
+ */
+export function feedModes(db) {
+  const primary = primarySource(db);
+  const open = (source) => !!db.prepare(`SELECT 1 FROM bet_legs l JOIN events e ON e.id = l.event_id
+    WHERE l.status = 'open' AND e.source = ? LIMIT 1`).get(source);
+  const mode = (source) => (primary === source ? 'on' : open(source) ? 'settle' : 'off');
+  return { primary, winhouse: mode('winhouse'), betby: mode(SOURCE) };
+}
+
 // Simulated / e-sports fixtures dressed as real ones ("Indiana '98 (Jackson) (E)", "ESB Serie A (2x4 min)").
 const FAKE = /\(E\)|\(\d+x\d+ ?min\)|\bE-?soccer\b|\bEbasket|\bcyber|\bvirtual\b|\bsimulated\b|\besports?\b/i;
 // The pre-match board: games starting within the next 180 days. Their full markets are pre-loaded for

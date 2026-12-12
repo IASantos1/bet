@@ -69,7 +69,7 @@ import {
 import { previewRevshare, simulateRevshare, closeRevsharePeriod, approveRevsharePeriod, payRevsharePeriod, revshareHistory, saveRevshareCost, reconcileRevshare, affiliateEarnings } from './affiliate-revshare.js';
 import { gradePlayerMarket } from './playermarkets.js';
 import { VIP_TIERS, VIP_LEVELS, vipState, claimVip } from './vip.js';
-import { primarySource } from './betbyfeed.js';
+import { primarySource, feedModes } from './betbyfeed.js';
 import { raceView, racesConfig, saveRacesConfig, RACES } from './races.js';
 import { decodeJwt, maskTokens } from './jwtpeek.js';
 
@@ -3826,7 +3826,7 @@ export function createApp(db, {
     } catch (err) { next(err); }
   });
   // The site's main source of games (WinHouse or BETBY) and the BETBY importer's state.
-  admin.get('/feed/primary', (_req, res) => res.json({ primary: primarySource(db), betby: betbyFeed?.status() || null }));
+  admin.get('/feed/primary', (_req, res) => res.json({ primary: primarySource(db), modes: feedModes(db), betby: betbyFeed?.status() || null }));
   admin.put('/feed/primary', (req, res) => {
     const primary = req.body?.primary === 'betby' ? 'betby' : 'winhouse';
     if (primary === 'betby' && !betbyFeed?.on) throw new HttpError(409, 'O coletor BETBY está desligado (BETBY_COLLECT=1 e BETBY_BRAND_ID).');

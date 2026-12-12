@@ -479,6 +479,8 @@ function fsPromosPanel(list) {
 const AFF_STATUS = { pending: 'Pendente', active: 'Ativo', suspended: 'Suspenso', blocked: 'Bloqueado' };
 const COMM_STATUS = { pending: 'Em análise', approved: 'Aprovada', paid: 'Paga', reversed: 'Revertida', rejected: 'Rejeitada' };
 const COMM_PILL = { pending: 'pending', approved: 'open', paid: 'won', reversed: 'lost', rejected: 'void' };
+// The source switch: the source in use receives everything, the other nothing (only its open bets' results).
+const FEED_MODE = { on: '✅ a receber (fonte em uso)', settle: '⏸ desligada · só resultados das apostas que ainda estão abertas', off: '⛔ desligada · não recebe nada' };
 const AFF_MODEL_LABEL = { first_deposit: '1.º depósito · 10%', revshare: 'RevShare · 20% do depósito perdido' };
 
 // The affiliates tab works with one model only: Revenue Share — 20% of the NGR of the players each
@@ -1916,7 +1918,7 @@ function adminFeed(f) {
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="ga-check">Verificar GOAL API</button>
       <button class="ghost-btn btn-sm" data-action="ga-refresh">Pedir de novo a lista de jogos</button></div><div id="gaCheck"></div></div>
   <div class="panel"><h3>Fonte principal dos jogos</h3>
-    <p class="muted">Que fonte o site mostra: <b>WinHouse</b> (atual) ou <b>BETBY</b> (jogos, nomes, ligas, estado ao vivo e mercados principais da BETBY: 1X2, dupla hipótese, empate anula, golos, ambas marcam, vencedor, handicap e sets). Os jogos da outra fonte ficam fora das listas; os bilhetes que já existem continuam a ser liquidados. Um jogo BETBY termina quando a BETBY o confirma (ou 10 min depois de dizer que acabou) e as apostas liquidam sozinhas. <b>Teste com o site em manutenção</b>: o feed é o de demonstração.</p>
+    <p class="muted">Que fonte o site mostra: <b>WinHouse</b> (atual) ou <b>BETBY</b> (jogos, nomes, ligas, estado ao vivo e mercados principais da BETBY: 1X2, dupla hipótese, empate anula, golos, ambas marcam, vencedor, handicap e sets). Funciona como um interruptor: a fonte em uso recebe tudo; a outra <b>deixa de receber dados</b> (só continua a ler os resultados enquanto houver apostas abertas nos jogos dela, para as liquidar) e os seus jogos ficam fora das listas. Um jogo BETBY termina quando a BETBY o confirma (ou 10 min depois de dizer que acabou) e as apostas liquidam sozinhas. <b>Teste com o site em manutenção</b>: o feed é o de demonstração.</p>
     <div class="form-actions"><button class="ghost-btn btn-sm" data-action="fp-load">Ver estado</button>
       <button class="ghost-btn btn-sm" data-action="fp-set" data-primary="winhouse">Usar WinHouse</button>
       <button class="primary-btn btn-sm" data-action="fp-set" data-primary="betby">Usar BETBY</button>
@@ -2885,6 +2887,7 @@ document.addEventListener('click', async (e) => {
       const games = (b.games || []).map((g) => `${g.status}: ${g.n}`).join(' · ') || 'nenhum';
       $('#fpOut').innerHTML = `<div class="table-wrap"><table><tbody>
         ${r.primary ? `<tr><td>Fonte principal</td><td><b>${r.primary === 'betby' ? 'BETBY' : 'WinHouse'}</b></td></tr>` : ''}
+        ${r.modes ? ['winhouse', 'betby'].map((k) => `<tr><td>Dados ${k === 'betby' ? 'BETBY' : 'WinHouse'}</td><td>${FEED_MODE[r.modes[k]] || esc(r.modes[k])}</td></tr>`).join('') : ''}
         <tr><td>Importador BETBY</td><td>${b.on ? '✅ ligado' : '❌ desligado (BETBY_COLLECT=1 + BETBY_BRAND_ID)'}</td></tr>
         <tr><td>Última importação</td><td>${esc(b.lastSyncAt || 'nunca')}${b.error ? ` · ❌ ${esc(b.error)}` : ''}</td></tr>
         <tr><td>Nesta volta</td><td>${b.events ?? 0} jogos escritos · ${b.selections ?? 0} preços · ${b.finished ?? 0} terminados · ${b.skipped ?? 0} ignorados (virtuais, e-sports, desportos que não temos, ligas fora da lista, >180 dias)</td></tr>

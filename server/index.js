@@ -27,7 +27,7 @@ import { createTeamLogos, NAMED_PACKS } from './teamlogos.js';
 import { createGoalApi } from './goalapi.js';
 import { createBetby } from './betby.js';
 import { createBetbyLink } from './betbylink.js';
-import { createBetbyFeed } from './betbyfeed.js';
+import { createBetbyFeed, feedModes } from './betbyfeed.js';
 import { createBetbyBets } from './betbybets.js';
 import { settleBetbyLegs } from './betting.js';
 import { gradePlayerMarket } from './playermarkets.js';
@@ -116,7 +116,16 @@ const winhouseFeed = winhouse.enabled && config.winhouse.feed
 const winhouseTracker = winhouse.enabled && config.winhouse.tracker
   ? createWinHouseTracker(db, { client: winhouse, pollMs: config.winhouse.trackerPollMs, ws: config.winhouse.trackerWs, log: (msg) => console.warn(`[winhouse] ${msg}`) })
   : null;
-const stopWinhouseFeed = winhouseFeed ? winhouseFeed.start({ liveMs: config.winhouse.liveMs, prematchMs: config.winhouse.prematchMs }) : () => {};
+// The admin's source switch (Fonte principal): the source not in use asks nothing of its provider (only the
+// results of its still-open bets). Read at most every 20 s.
+let modesCache = { at: 0, v: null };
+const sourceModes = () => {
+  if (!modesCache.v || Date.now() - modesCache.at > 20_000) {
+    try { modesCache = { at: Date.now(), v: feedModes(db) }; } catch { modesCache = { at: Date.now(), v: modesCache.v || { winhouse: 'on', betby: 'on' } }; }
+  }
+  return modesCache.v;
+};
+const stopWinhouseFeed = winhouseFeed ? winhouseFeed.start({ liveMs: config.winhouse.liveMs, prematchMs: config.winhouse.prematchMs, mode: () => sourceModes().winhouse }) : () => {};
 // Real-time odds: every price change of the book, applied to the live games we carry.
 const winhouseOdds = winhouseFeed && config.winhouse.oddsPush
   ? createWinHouseOddsPush({ url: sioUrl(config.winhouse.baseUrl, config.winhouse.oddsPushPath), onCoefs: winhouseFeed.applyCoefs, log: (msg) => console.warn(`[winhouse] ${msg}`) })
@@ -124,8 +133,21 @@ const winhouseOdds = winhouseFeed && config.winhouse.oddsPush
 winhouseFeed?.setOddsPush(winhouseOdds);
 // Tennis cards: the point (15 / 30 / 40 / AD) read the way the match page reads it.
 if (winhouseTracker?.enabled) winhouseFeed?.setTrackerState(winhouseTracker.state);
-const stopTrackLive = winhouseTracker?.enabled ? winhouseTracker.followLive({ max: config.winhouse.trackLive }) : () => {};
-const stopWinhouseOdds = winhouseOdds ? winhouseOdds.start() : () => {};
+// The real-time odds socket and the live tracker only while WinHouse is the source in use.
+let stopTrackLive = () => {};
+let stopWinhouseOdds = () => {};
+let whStreams = false;
+const applyWinhouseStreams = () => {
+  const on = sourceModes().winhouse === 'on';
+  if (on === whStreams) return;
+  whStreams = on;
+  if (on) {
+    stopTrackLive = winhouseTracker?.enabled ? winhouseTracker.followLive({ max: config.winhouse.trackLive }) : () => {};
+    stopWinhouseOdds = winhouseOdds ? winhouseOdds.start() : () => {};
+  } else { stopTrackLive(); stopWinhouseOdds(); stopTrackLive = () => {}; stopWinhouseOdds = () => {}; }
+};
+applyWinhouseStreams();
+setInterval(applyWinhouseStreams, 30_000).unref();
 const stopWinhouse = () => { stopWinhouseFeed(); stopWinhouseOdds(); };
 
 // Live video as HLS (/api/live): only when WINHOUSE_HLS=1 (the WinHouse agreement must allow it).
@@ -267,10 +289,11 @@ if (betbyCollector.on) {
   console.log(`[betby] coletor de mercados ligado · marca ${config.betby.brandId} · a cada ${config.betby.pollMs} ms`);
   // After each read of the feeds, the BETBY games are written to the board (betbyfeed.js).
   // Each round: the feeds, our games from them, then the full markets of a few games (written at once).
-  const runPoll = () => betbyCollector.poll().then(() => { try { betbyLink.run(); } catch (err) { console.warn(`[betby-link] ${err.message}`); } })
+  // BETBY is asked nothing while WinHouse is the source in use (only while its open bets need their results).
+  const runPoll = () => (sourceModes().betby === 'off' ? Promise.resolve() : betbyCollector.poll().then(() => { try { betbyLink.run(); } catch (err) { console.warn(`[betby-link] ${err.message}`); } })
     .then(() => betbyLink.bridge().catch((err) => console.warn(`[betby-link] GOAL API: ${err.message}`))).then(() => betbyFeed.sync())
     .then(() => betbyFeed.enrich()).then((n) => { if (n) betbyFeed.sync(); })
-    .catch((err) => console.warn(`[betby] ${err.message}`));
+    .catch((err) => console.warn(`[betby] ${err.message}`)));
   setTimeout(runPoll, 15_000).unref();
   setInterval(runPoll, config.betby.pollMs).unref();
 }
