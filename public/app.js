@@ -35,6 +35,21 @@ const SPORT_META = {
   bowling: { name: 'Bowling', icon: '🎳' },
   rugbyunion: { name: 'Rugby Union', icon: '🏉' },
   floorball: { name: 'Floorball', icon: '🏑' },
+  voleipraia: { name: 'Voleibol de Praia', icon: '🏐' },
+  futpraia: { name: 'Futebol de Praia', icon: '⚽' },
+  bandy: { name: 'Bandy', icon: '🏒' },
+  gaelico: { name: 'Futebol Gaélico', icon: '🏐' },
+  hurling: { name: 'Hurling', icon: '🏑' },
+  netball: { name: 'Netball', icon: '🏐' },
+  pesapallo: { name: 'Pesäpallo', icon: '⚾' },
+  kabaddi: { name: 'Kabaddi', icon: '🤼' },
+  curling: { name: 'Curling', icon: '🥌' },
+  xadrez: { name: 'Xadrez', icon: '♟️' },
+  esqui: { name: 'Desportos de Inverno', icon: '⛷️' },
+  motorismo: { name: 'Desportos Motorizados', icon: '🏁' },
+  softbol: { name: 'Softbol', icon: '🥎' },
+  cavalos: { name: 'Corridas de Cavalos', icon: '🏇' },
+  atletismo: { name: 'Atletismo', icon: '🏃' },
 };
 /** Sport icons (filter tiles): Phosphor Icons (bold, MIT) as "P:" paths on a 256 grid, "F:" the same
  * with a line under it (futsal), "S:" filled shapes and plain strings line drawings on a 24 grid. */
@@ -1060,7 +1075,8 @@ function footer() {
 // Sports in the order the site shows them: football always first.
 const SPORT_ORDER = ['futebol', 'basquetebol', 'tenis', 'futamericano', 'hoquei', 'boxe', 'voleibol', 'andebol', 'dardos', 'mma', 'raguebi', 'futsal',
   'basebol', 'criquete', 'tenismesa', 'badminton', 'rugbyunion', 'golfe', 'aussierules', 'ciclismo', 'snooker', 'hoqueicampo', 'polo', 'squash',
-  'lacrosse', 'formula1', 'motogp', 'bowling', 'floorball'];
+  'lacrosse', 'formula1', 'motogp', 'bowling', 'floorball', 'voleipraia', 'futpraia', 'bandy', 'gaelico', 'hurling', 'netball', 'pesapallo',
+  'kabaddi', 'curling', 'xadrez', 'esqui', 'motorismo', 'softbol', 'cavalos', 'atletismo'];
 const sportRank = (s) => { const i = SPORT_ORDER.indexOf(s); return i < 0 ? 99 : i; };
 
 /** Live: the operator's featured, then by league (big 1, medium 2, small 3, the rest), then the earliest. */

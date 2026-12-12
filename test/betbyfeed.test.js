@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, nowIso, setSetting } from '../server/db.js';
-import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource, specialMarket, tennisOf, currentPeriod, periodOver } from '../server/betbyfeed.js';
+import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource, specialMarket, tennisOf, currentPeriod, periodOver, sportSlug } from '../server/betbyfeed.js';
 import { createBetby } from '../server/betby.js';
 
 // A database with BETBY as the main source (the importer is idle otherwise).
@@ -549,4 +549,13 @@ test('in play, a decided line leaves the page at once; a line BETBY keeps suspen
   feed.sync();
   assert.deepEqual([...feed.goneOf(ev.id)].sort(), ['ou|O2.5', 'ou|O6.5', 'ou|U2.5', 'ou|U6.5']);
   assert.ok(![...feed.goneOf(ev.id)].some((k) => k.startsWith('1x2|'))); // suspended main market: kept, padlocked
+});
+
+test('every real BETBY sport comes in (by its name for the less common ones); e-sports and video games never', () => {
+  const d = { sports: { 7: { name: 'Floorball' }, 34: { name: 'Beach Volley' }, 109: { name: 'Counter-Strike' }, 200: { name: 'FC 27' }, 201: { name: 'NBA 2K27' }, 202: { name: 'SlotBets' }, 203: { name: 'eSoccer' }, 135: { name: 'Gaelic Football' } } };
+  assert.equal(sportSlug('1', d), 'futebol');
+  assert.equal(sportSlug('7', d), 'floorball');
+  assert.equal(sportSlug('34', d), 'voleipraia');
+  assert.equal(sportSlug('135', d), 'gaelico');
+  for (const id of ['109', '200', '201', '202', '203', '999']) assert.equal(sportSlug(id, d), null);
 });

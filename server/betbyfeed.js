@@ -30,6 +30,26 @@ import { lockedGoalOutcome } from './markets.js';
 
 export const SOURCE = 'betby';
 const SPORT_BY_ID = Object.fromEntries(Object.entries(SPORT_ID).map(([slug, id]) => [id, slug]));
+// Every other real sport BETBY lists, by its name in the feed (e-sports and video games never: they match
+// none of these, and ESPORT keeps them out whatever their name).
+const SPORT_BY_NAME = [
+  [/^floorball$/i, 'floorball'], [/^golf$/i, 'golfe'], [/aussie rules|australian football/i, 'aussierules'], [/^cycling$/i, 'ciclismo'],
+  [/^field hockey$/i, 'hoqueicampo'], [/^water ?polo$/i, 'polo'], [/^squash$/i, 'squash'], [/^lacrosse$/i, 'lacrosse'],
+  [/formula ?1|^f1$/i, 'formula1'], [/motogp|motorcycl|^speedway$/i, 'motogp'], [/^bowl(s|ing)$/i, 'bowling'], [/rugby union/i, 'rugbyunion'],
+  [/beach volley/i, 'voleipraia'], [/beach soccer/i, 'futpraia'], [/^bandy$/i, 'bandy'], [/gaelic football/i, 'gaelico'], [/hurling/i, 'hurling'],
+  [/^netball$/i, 'netball'], [/pes[aä]pallo/i, 'pesapallo'], [/^kabaddi$/i, 'kabaddi'], [/^curling$/i, 'curling'], [/^chess$/i, 'xadrez'],
+  [/alpine|ski jumping|biathlon|cross.country|nordic|freestyle ski|snowboard/i, 'esqui'], [/motorsport|nascar|indycar|stock car|touring car|rally/i, 'motorismo'],
+  [/^softball$/i, 'softbol'], [/trotting|horse racing/i, 'cavalos'], [/^rugby league$/i, 'raguebi'], [/^athletics$/i, 'atletismo'],
+];
+const ESPORT = /e-?sports?|counter.?strike|dota|league of legends|valorant|overwatch|rainbow|call of duty|starcraft|warcraft|king of glory|mobile legends|rocket league|halo|apex|pubg|tekken|mortal kombat|street fighter|\bfc ?\d{2}\b|fifa|2k\d{2}|efootball|ebasket|cyber|slot|virtual|simulat/i;
+/** Our sport for a BETBY sport id (its name in the feed for the less common ones), or null (e-sports, unknown). */
+export function sportSlug(id, dict) {
+  const known = SPORT_BY_ID[String(id)];
+  if (known) return known;
+  const name = String(dict?.sports?.[String(id)]?.name || '');
+  if (!name || ESPORT.test(name)) return null;
+  return SPORT_BY_NAME.find(([re]) => re.test(name))?.[1] || null;
+}
 
 /** The site's main source of games: 'winhouse' (default) or 'betby'. */
 export const primarySource = (db) => (getSetting(db, 'feed.primary', 'winhouse') === 'betby' ? 'betby' : 'winhouse');
@@ -321,7 +341,7 @@ const outrightSeen = new Map(); // BETBY id → a sample, for the admin (how BET
 export const betbyOutrightsSeen = () => [...outrightSeen.values()];
 function outrightInfo(ev, dict, now, block, onSkip) {
   const d = ev.desc;
-  const sport = SPORT_BY_ID[String(d.sport)];
+  const sport = sportSlug(d.sport, dict);
   if (!sport) return null;
   const competition = competitionOf(dict, d);
   const own = typeof d.name === 'string' ? d.name.trim() : '';
@@ -346,7 +366,7 @@ export function wanted(ev, dict, now = Date.now(), block = undefined, onSkip = n
   const d = ev?.desc;
   if (!d || d.virtual) return null;
   if (d.type !== 'match') return outrightInfo(ev, dict, now, block, onSkip);
-  const sport = SPORT_BY_ID[String(d.sport)];
+  const sport = sportSlug(d.sport, dict);
   if (!sport) return null;
   const [h, a] = Array.isArray(d.competitors) ? d.competitors : [];
   if (!h?.name || !a?.name) return null;
@@ -811,6 +831,20 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     // The 25 biggest, plus every tennis one (to see the exact name of a tournament that does not show up).
     leaguesOut: [...skippedLeagues].sort((a, b) => b[1] - a[1]).filter(([k], i) => i < 25 || k.startsWith('tenis|')).slice(0, 80).map(([k, n]) => { const [sport, league, reason] = k.split('|'); return { sport, league, reason, n }; }),
     games: db.prepare("SELECT status, COUNT(*) AS n FROM events WHERE source = 'betby' GROUP BY status").all(),
+    sportsAvailable: (() => {
+      const out = new Map();
+      const dict = betby?.dict || {};
+      for (const [feed, store] of [['live', betby?.stores?.live], ['prematch', betby?.stores?.prematch]]) {
+        for (const ev of store?.values?.() || []) {
+          const id = String(ev?.desc?.sport ?? '');
+          if (!id) continue;
+          const r = out.get(id) || { id, name: dict.sports?.[id]?.name || `#${id}`, live: 0, prematch: 0, slug: sportSlug(id, dict) };
+          r[feed] += 1;
+          out.set(id, r);
+        }
+      }
+      return [...out.values()].sort((a, b) => (b.live + b.prematch) - (a.live + a.prematch));
+    })(),
     outrights: { inBase: db.prepare("SELECT COUNT(*) AS n FROM events WHERE source = 'betby' AND away = '' AND status IN ('scheduled', 'live')").get().n,
       seen: betbyOutrightsSeen().slice(-8) },
   });
