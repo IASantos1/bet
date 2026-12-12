@@ -551,8 +551,10 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         const market = key.slice(0, key.indexOf('|'));
         if (market === '1x2' || market === 'ml') continue;
         const p = priced.get(key);
-        // A finished period's market goes at once, also when BETBY already took it away (not sent any more).
-        if (periodOver(p || priceOf(id, key), period, info.sport, sc.periods)) { gone.add(key); continue; }
+        // Decided already goes at once, in every market — a finished period (also when BETBY already took the
+        // market away), a line the score has passed (over 2.5 at 3-0), a correct score no longer possible…
+        const q = p || priceOf(id, key);
+        if (decided(q)) { gone.add(key); continue; }
         if (val.endsWith('|1')) { since.delete(key); continue; }
         // Closed only because our copy of the full list is old (BETBY slow to answer / limiting us): it stays
         // on the page with the padlock until the list comes again — only BETBY's own closing takes it away.

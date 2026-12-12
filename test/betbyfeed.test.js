@@ -533,3 +533,20 @@ test('importer: the 1st set market BETBY already took away also leaves the page 
   const first = db.prepare("SELECT code FROM selections WHERE event_id = ? AND code LIKE '245~1%'").all(ev.id);
   assert.ok(first.length === 2 && first.every((s) => gone.has(`x|${s.code}`)));
 });
+
+test('in play, a decided line leaves the page at once; a line BETBY keeps suspended leaves after 90 s; the main market stays', () => {
+  const db = bbDb();
+  const game = { id: 'g3', updatedAt: 1, desc: { scheduled: NOW / 1000 - 3600, type: 'match', sport: '1', category: 'C2', tournament: 'T2', competitors: [{ id: '1', name: 'A FC' }, { id: '2', name: 'B FC' }] },
+    state: { status: 1, match_status: 7 }, score: { home_score: '3', away_score: '0', period_scores: [{ number: 1, home_score: 2, away_score: 0 }, { number: 2, home_score: 1, away_score: 0 }] },
+    markets: { 1: { '': { 1: { k: '1.01', b: 1 }, 2: { k: '50', b: 1 }, 3: { k: '20', b: 1 } } }, 18: { 'total=2.5': { 12: { k: '1.01' }, 13: { k: '30' } }, 'total=3.5': { 12: { k: '4.1' }, 13: { k: '1.2' } }, 'total=6.5': { 12: { k: '40', b: 1 }, 13: { k: '1.01', b: 1 } } } } };
+  const betby = fakeBetby([game]);
+  let t = NOW;
+  const feed = createBetbyFeed(db, { betby, now: () => t });
+  feed.sync();
+  const ev = db.prepare("SELECT id FROM events WHERE external_id = 'g3'").get();
+  assert.deepEqual([...feed.goneOf(ev.id)].sort(), ['ou|O2.5', 'ou|U2.5']); // 3 goals: the 2.5 line is decided
+  t += 95_000; game.updatedAt = 2;
+  feed.sync();
+  assert.deepEqual([...feed.goneOf(ev.id)].sort(), ['ou|O2.5', 'ou|O6.5', 'ou|U2.5', 'ou|U6.5']);
+  assert.ok(![...feed.goneOf(ev.id)].some((k) => k.startsWith('1x2|'))); // suspended main market: kept, padlocked
+});
