@@ -383,6 +383,19 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   const setHalfTime = db.prepare('UPDATE events SET ht_home = ?, ht_away = ? WHERE id = ? AND ht_home IS NULL');
   const setOvertime = db.prepare('UPDATE events SET wh_overtime = 1 WHERE id = ? AND wh_overtime = 0');
   const keepOutcome = db.prepare('INSERT OR IGNORE INTO betby_outcomes (event_id, code, market_id, variant, outcome_id) VALUES (?, ?, ?, ?, ?)');
+  // A price BETBY no longer sends (its set is over and BETBY took the market away): which market / variant it
+  // was, from what we kept when it was written (cached per game).
+  const idsOfCode = db.prepare('SELECT market_id, variant, outcome_id FROM betby_outcomes WHERE event_id = ? AND code = ?');
+  const knownIds = new Map(); // our event id → Map(code → [market_id, variant, outcome_id] | null)
+  const priceOf = (id, key) => {
+    const i = key.indexOf('|');
+    const market = key.slice(0, i); const code = key.slice(i + 1);
+    if (market !== 'x') return { market, code, ids: null };
+    let m = knownIds.get(id);
+    if (!m) { m = new Map(); knownIds.set(id, m); }
+    if (!m.has(code)) { const r = idsOfCode.get(id, code); m.set(code, r ? [String(r.market_id), String(r.variant), String(r.outcome_id)] : null); }
+    return { market, code, ids: m.get(code) };
+  };
   const toSettle = new Set(); // our ids that finished or were cancelled this round: settled after it
   const insertEvent = db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, home_score, away_score, clock, source, external_id, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -538,7 +551,8 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         const market = key.slice(0, key.indexOf('|'));
         if (market === '1x2' || market === 'ml') continue;
         const p = priced.get(key);
-        if (p && periodOver(p, period, info.sport, sc.periods)) { gone.add(key); continue; }
+        // A finished period's market goes at once, also when BETBY already took it away (not sent any more).
+        if (periodOver(p || priceOf(id, key), period, info.sport, sc.periods)) { gone.add(key); continue; }
         if (val.endsWith('|1')) { since.delete(key); continue; }
         // Closed only because our copy of the full list is old (BETBY slow to answer / limiting us): it stays
         // on the page with the padlock until the list comes again — only BETBY's own closing takes it away.
@@ -548,7 +562,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       }
       for (const key of since.keys()) if (!cur.has(key)) since.delete(key);
       goneSel.set(id, gone);
-    } else { goneSel.delete(id); closedSince.delete(id); }
+    } else { goneSel.delete(id); closedSince.delete(id); knownIds.delete(id); }
     if (status === 'finished') { written.delete(id); mcache.delete(ev.id); }
     // For the in-play settlement (settlement.js / betbysettle.js): when the score last moved (VAR delay),
     // the half-time score once the 1st half is over, and whether the game went to overtime.

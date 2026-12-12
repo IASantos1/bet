@@ -505,3 +505,31 @@ test('importer: a live tennis game hides the 1st set market once the 2nd set is 
   assert.ok(first.length && first.every((s) => gone.has(`x|${s.code}`) && s.active === 0));
   assert.ok(second.length && second.every((s) => !gone.has(`x|${s.code}`) && s.active === 1));
 });
+
+test('importer: the 1st set market BETBY already took away also leaves the page once the 2nd set is on', () => {
+  const db = bbDb();
+  const c = namedCollector();
+  for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
+  Object.assign(c.dict.categories, { CH: { name: 'Challenger' } });
+  Object.assign(c.dict.tournaments, { TC: { name: 'ATP Challenger La Paz, Bolivia Men Singles' } });
+  const game = {
+    id: 't2', updatedAt: 1, state: { status: 1, match_status: 8 },
+    desc: { scheduled: NOW / 1000 - 3600, type: 'match', sport: '5', category: 'CH', tournament: 'TC', competitors: [{ id: '1', name: 'Alves M.' }, { id: '2', name: 'Valdes L.' }] },
+    score: { home_score: '0', away_score: '0', period_scores: [{ number: 1, home_score: 6, away_score: 6 }] },
+    markets: { 245: { 'setnr=1': { 4: { k: '1.5' }, 5: { k: '2.5' } } } },
+  };
+  c.stores.live.set('t2', game);
+  let t = NOW;
+  const feed = createBetbyFeed(db, { betby: c, now: () => t });
+  feed.sync();
+  const ev = db.prepare("SELECT id FROM events WHERE source = 'betby' AND external_id = 't2'").get();
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM selections WHERE event_id = ? AND active = 1 AND code LIKE '245~1%'").get(ev.id).n, 2);
+  // The 1st set ends 6-7: BETBY sends the 2nd set's market only.
+  c.stores.live.set('t2', { ...game, updatedAt: 2, state: { status: 1, match_status: 9 }, score: { home_score: '0', away_score: '1', period_scores: [{ number: 1, home_score: 6, away_score: 7 }, { number: 2, home_score: 0, away_score: 0 }] },
+    markets: { 245: { 'setnr=2': { 4: { k: '1.8' }, 5: { k: '2.0' } } } } });
+  t += 5000;
+  feed.sync();
+  const gone = feed.goneOf(ev.id);
+  const first = db.prepare("SELECT code FROM selections WHERE event_id = ? AND code LIKE '245~1%'").all(ev.id);
+  assert.ok(first.length === 2 && first.every((s) => gone.has(`x|${s.code}`)));
+});
