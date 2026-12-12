@@ -451,6 +451,12 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
       outcome: (oid) => {
         const n = names.find((x) => String(x?.id) === String(oid))?.name;
         if (n) return fillTemplate(n, vals);
+        // A competition winner's outcome is a competitor ("sr:competitor:1234"): its name from the event's list.
+        const cm = /^sr:(?:competitor|player|team):(\d+)$/i.exec(String(oid));
+        if (cm && Array.isArray(ev?.desc?.competitors)) {
+          const c = ev.desc.competitors.find((x) => String(x?.id) === String(oid) || String(x?.id) === cm[1]);
+          if (c?.name) return String(c.name);
+        }
         // Unnamed range / score outcomes carry their value in the id ("sr:exact_games:6", "sr:correct_score:6:4").
         const m = /^sr:[a-z_]+:(.+)$/i.exec(String(oid));
         return m ? m[1].replace(/_/g, ' ') : null;

@@ -281,9 +281,38 @@ export function leagueBlock(lists = config.winhouse) {
 export const leagueReason = (e, block) => blockReason({ sport: e.sport, league: e.competition, name: `${e.home} - ${e.away}`, home_team: e.home, away_team: e.away }, block);
 
 /** Is this feed event a real match we show (not an outright, a simulated game or a sport we do not have)? */
+// Competition winners (BETBY "outrights": anything that is not a match): up to this far ahead.
+const OUTRIGHT_DAYS = 400;
+const outrightSeen = new Map(); // BETBY id → a sample, for the admin (how BETBY sends them)
+/** The outrights BETBY sent lately (admin): type, sport, name, markets, competitors, a slice of the raw description. */
+export const betbyOutrightsSeen = () => [...outrightSeen.values()];
+function outrightInfo(ev, dict, now, block, onSkip) {
+  const d = ev.desc;
+  const sport = SPORT_BY_ID[String(d.sport)];
+  if (!sport) return null;
+  const competition = competitionOf(dict, d);
+  const own = typeof d.name === 'string' ? d.name.trim() : '';
+  const name = (own || competition).slice(0, 80);
+  if (!name || FAKE.test(`${competition} ${name}`)) return null;
+  if (!outrightSeen.has(String(ev.id))) {
+    if (outrightSeen.size >= 40) outrightSeen.delete(outrightSeen.keys().next().value);
+    outrightSeen.set(String(ev.id), { id: String(ev.id), type: String(d.type ?? ''), sport, competition, name,
+      markets: Object.keys(ev.markets || {}).length, competitors: Array.isArray(d.competitors) ? d.competitors.length : 0,
+      raw: JSON.stringify(d).slice(0, 600) });
+  }
+  const start = Number(d.scheduled) * 1000;
+  const when = Number.isFinite(start) && start > 0 ? start : now + 30 * 86_400_000;
+  if (when - now > OUTRIGHT_DAYS * 86_400_000) return null;
+  // As WinHouse's: no league list for a competition winner, the women / youth / minor rules still apply.
+  const why = blockReason({ sport, league: competition, name, home_team: name, away_team: '' }, block ? { ...block, leagues: null } : block);
+  if (why) { onSkip?.(sport, competition, why); return null; }
+  return { sport, competition: competition.slice(0, 80), home: name, away: '', start: new Date(when).toISOString(), outright: true };
+}
+
 export function wanted(ev, dict, now = Date.now(), block = undefined, onSkip = null) {
   const d = ev?.desc;
-  if (!d || d.type !== 'match' || d.virtual) return null;
+  if (!d || d.virtual) return null;
+  if (d.type !== 'match') return outrightInfo(ev, dict, now, block, onSkip);
   const sport = SPORT_BY_ID[String(d.sport)];
   if (!sport) return null;
   const [h, a] = Array.isArray(d.competitors) ? d.competitors : [];
@@ -466,7 +495,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     const htDone = ms === 31 || ms === 7 || (sc.periods?.length || 0) >= 2 || status === 'finished';
     if (REG_SPORTS.has(info.sport) && htDone && sc.periods?.[0] && row?.ht_home == null) setHalfTime.run(sc.periods[0][0], sc.periods[0][1], id);
     if (sc.overtime) setOvertime.run(id);
-    if ((status === 'finished' || status === 'cancelled') && row?.status !== status) toSettle.add(id);
+    if (((status === 'finished' && !info.outright) || status === 'cancelled') && row?.status !== status) toSettle.add(id);
     if (info.sport === 'tenis') {
       const d = tennisOf(ev.score);
       if (d && live) setDetail.run(JSON.stringify(d), id);
@@ -645,7 +674,9 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       const far = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t >= PRELOAD_DAYS * 86_400_000
         && !Object.keys(ev.markets || {}).length && age(ev.id) > 6 * 3600_000 && isWanted(ev, dict, t))
         .sort((a, b) => Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
-      const ids = [...new Set([...pick, ...live, ...pre, ...far])].slice(0, max);
+      const outr = [...betby.stores.prematch.values()].filter((ev) => ev.desc?.type !== 'match' && age(ev.id) > 6 * 3600_000 && isWanted(ev, dict, t))
+        .slice(0, 5).map((ev) => ev.id);
+      const ids = [...new Set([...pick, ...live, ...pre, ...outr, ...far])].slice(0, max);
       const t0 = Date.now(); const t0Now = now();
       // A batch that gets nothing back (BETBY refusing: rate limit) ends the round at once, so we stop asking.
       for (let i = 0; i < ids.length; i += parallel) {
@@ -701,11 +732,13 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     // The 25 biggest, plus every tennis one (to see the exact name of a tournament that does not show up).
     leaguesOut: [...skippedLeagues].sort((a, b) => b[1] - a[1]).filter(([k], i) => i < 25 || k.startsWith('tenis|')).slice(0, 80).map(([k, n]) => { const [sport, league, reason] = k.split('|'); return { sport, league, reason, n }; }),
     games: db.prepare("SELECT status, COUNT(*) AS n FROM events WHERE source = 'betby' GROUP BY status").all(),
+    outrights: { inBase: db.prepare("SELECT COUNT(*) AS n FROM events WHERE source = 'betby' AND away = '' AND status IN ('scheduled', 'live')").get().n,
+      seen: betbyOutrightsSeen().slice(-8) },
   });
   /** The live mini-field (tracker page) of one of our BETBY games, or null. */
   const trackerOf = (externalId) => (on ? betby.trackerFor?.(externalId) || null : null);
   /** True when one of our BETBY games is left out by the league rules (an old row still in the base). */
-  const hides = (e) => e?.source === SOURCE && !!leagueReason(e, block);
+  const hides = (e) => e?.source === SOURCE && !!leagueReason(e, e.away ? block : { ...block, leagues: null });
   /** How many markets one of our BETBY games has open besides the main one, or undefined when not known. */
   const marketCount = (eventId) => openCount.get(eventId);
   return { on, sync, enrich, touch, trackerOf, hides, marketCount, status };

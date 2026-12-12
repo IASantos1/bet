@@ -79,7 +79,10 @@ test('which games come in: real matches only, named "Country. League"', () => {
   assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, virtual: true } }, dict, NOW), null);
   assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, tournament: 'T3' } }, dict, NOW), null); // e-sports
   assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, competitors: [{ name: "Indiana '98 (Jackson) (E)" }, { name: 'LA (E)' }] } }, dict, NOW), null);
-  assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, type: 'outright' } }, dict, NOW), null);
+  // A competition winner (not a match) comes in as one event with no away side, named after the competition.
+  const out = wanted({ ...liverpool, desc: { ...liverpool.desc, type: 'outright', competitors: [] } }, dict, NOW);
+  assert.deepEqual([out.sport, out.competition, out.home, out.away, out.outright], ['futebol', 'UEFA Champions League', 'UEFA Champions League', '', true]);
+  assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, type: 'outright', name: 'Vencedor 2026/27' } }, dict, NOW).home, 'Vencedor 2026/27');
   assert.equal(wanted({ ...liverpool, desc: { ...liverpool.desc, sport: '999' } }, dict, NOW), null);
   assert.equal(wanted({ ...liverpool, state: { status: 0 }, desc: { ...liverpool.desc, scheduled: NOW / 1000 + 181 * 86400 } }, dict, NOW), null); // too far ahead (180 days)
 });
@@ -426,4 +429,35 @@ test('with WinHouse as the main source the BETBY importer stays idle (unless BET
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE source = 'betby'").get().n, 0);
   feed.sync({ force: true }); // the admin's "Importar BETBY agora"
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE source = 'betby'").get().n, 1);
+});
+
+test('a BETBY competition winner comes in with its competitors named, and is settled by hand (never by the score)', () => {
+  const db = bbDb();
+  const c = namedCollector();
+  for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
+  c._internal.setCatalog({ at: Date.now(), markets: new Map([['534', { id: '534', name: 'Vencedor', market_type: 'Outright', variants: {} }]]) });
+  const outright = {
+    id: 'o1', state: { status: 0 },
+    desc: { type: 'outright', sport: liverpool.desc.sport, category: 'C2', tournament: 'T2', scheduled: NOW / 1000 + 200 * 86400,
+      competitors: [{ id: 'sr:competitor:11', name: 'Real Madrid' }, { id: 'sr:competitor:22', name: 'Arsenal' }] },
+    markets: { 534: { '': { 'sr:competitor:11': { k: '4.5' }, 'sr:competitor:22': { k: '6' } } } },
+  };
+  c.stores.prematch.set('o1', outright);
+  const feed = createBetbyFeed(db, { betby: c, now: () => NOW });
+  feed.sync();
+  const ev = db.prepare("SELECT * FROM events WHERE source = 'betby' AND external_id = 'o1'").get();
+  assert.equal(ev.home, 'UEFA Champions League');
+  assert.equal(ev.away, '');
+  const sels = db.prepare("SELECT code, odds_x100, active FROM selections WHERE event_id = ? ORDER BY code").all(ev.id);
+  assert.deepEqual(sels.map((s) => [s.code, s.odds_x100, s.active]), [['534~Vencedor~Arsenal', 600, 1], ['534~Vencedor~Real Madrid', 450, 1]]);
+  // A bet on it, then BETBY ends the competition: the leg stays open for the operator to settle.
+  const ts = nowIso();
+  const user = Number(db.prepare("INSERT INTO users (email, name, birthdate, password_hash, created_at) VALUES ('o@x.pt', 'O', '1990-01-01', 'x', ?)").run(ts).lastInsertRowid);
+  const sel = db.prepare("SELECT id FROM selections WHERE event_id = ? AND code LIKE '%Real Madrid'").get(ev.id).id;
+  const bet = Number(db.prepare("INSERT INTO bets (user_id, type, stake_cents, total_odds, potential_cents, status, created_at) VALUES (?, 'single', 100, 4.5, 450, 'open', ?)").run(user, ts).lastInsertRowid);
+  db.prepare("INSERT INTO bet_legs (bet_id, event_id, selection_id, market, code, odds_x100) VALUES (?, ?, ?, 'x', '534~Vencedor~Real Madrid', 450)").run(bet, ev.id, sel);
+  c.stores.prematch.delete('o1');
+  c.stores.live.set('o1', { ...outright, state: { status: 4, match_status: 100 }, updatedAt: 2 });
+  feed.sync();
+  assert.equal(db.prepare('SELECT status FROM bet_legs WHERE bet_id = ?').get(bet).status, 'open');
 });
