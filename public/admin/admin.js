@@ -3038,7 +3038,7 @@ document.addEventListener('click', async (e) => {
           ...(r.index.statusSample || []).map((x) => `   status: ${x}`),
           '',
           `PRÉ-JOGO V3 (HTTP ${r.v3?.status}): chaves ${JSON.stringify(r.v3?.keys)} · ${r.v3?.fixturesVersions ?? 0} versões de jogos · ${r.v3?.marketsVersions ?? 0} de mercados`,
-          r.v3?.fixtures ? `   jogos nas páginas v3: ${r.v3.fixtures.games} → ${fmt(r.v3.fixtures.ahead)}` : '',
+          r.v3?.fixtures ? `   jogos nas páginas v3: ${r.v3.fixtures.games} → ${fmt(r.v3.fixtures.ahead)}${r.v3.fixtures.far120 ? ` · além de 120 dias: ${r.v3.fixtures.far120.match} jogos, ${r.v3.fixtures.far120.other} vencedores de competição` : ''}` : '',
           r.v3?.sample ? `   amostra: ${r.v3.sample}` : '',
           '',
           ...(r.statusTries || []).map((x) => `${x.status === 200 ? '✅' : '❌'} ${x.path} → HTTP ${x.status}, ${x.bytes} bytes${x.games ? `, ${x.games.games} jogos: ${fmt(x.games.ahead)}` : ''}\n     ${x.preview}`),

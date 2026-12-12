@@ -693,18 +693,23 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     held.last = held.last ? new Date(held.last * 1000).toISOString() : null;
     // Any games inside an answer (objects with desc.scheduled), counted by how far ahead.
     const countGames = (json) => {
-      const b = buckets(); let n = 0; let seen = 0;
+      const b = buckets(); const far = { match: 0, other: 0 }; let n = 0; let seen = 0;
       const walk = (x, depth) => {
         if (!x || typeof x !== 'object' || depth > 6 || seen > 200_000) return;
         seen += 1;
         // A game: desc.scheduled (v4), or its own scheduled / start time (other shapes), in seconds or ms.
         const when = x.desc && typeof x.desc === 'object' && x.desc.scheduled != null ? x.desc.scheduled : x.scheduled ?? x.start_time ?? x.startTime ?? null;
         const sec = typeof when === 'string' && !/^\d+$/.test(when) ? Date.parse(when) / 1000 : Number(when) > 1e12 ? Number(when) / 1000 : Number(when);
-        if (Number.isFinite(sec) && sec > 1e9) { n += 1; put(b, sec); return; }
+        if (Number.isFinite(sec) && sec > 1e9) {
+          n += 1; put(b, sec);
+          // Beyond 120 days: real matches or competition winners?
+          if ((sec * 1000 - now) / 86_400_000 >= 120) far[x.desc?.type === 'match' || x.type === 'match' ? 'match' : 'other'] += 1;
+          return;
+        }
         for (const v of Array.isArray(x) ? x : Object.values(x)) walk(v, depth + 1);
       };
       walk(json, 0);
-      return n ? { games: n, ahead: b } : null;
+      return n ? { games: n, ahead: b, far120: far } : null;
     };
     const index = await raw(paths.prematch);
     const indexKeys = index?.json && typeof index.json === 'object' ? Object.fromEntries(Object.entries(index.json).slice(0, 20)
@@ -733,15 +738,15 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
       const listOf = (k) => (Array.isArray(v3.json[k]) ? v3.json[k].map(String) : []);
       const fx = listOf('fixtures_versions'); const mk = listOf('markets_versions');
       v3info.fixturesVersions = fx.length; v3info.marketsVersions = mk.length;
-      const all = buckets(); let games = 0; let firstPage = null;
+      const all = buckets(); const far120 = { match: 0, other: 0 }; let games = 0; let firstPage = null;
       for (const v of fx.slice(0, 12)) {
         const page = await raw(`/api/v3/prematch/brand/${b}/${l}/${v}`);
         if (!firstPage && page.json) firstPage = page.json;
         const c = page.json ? countGames(page.json) : null;
-        if (c) { games += c.games; for (const [k, n] of Object.entries(c.ahead)) all[k] += n; }
+        if (c) { games += c.games; for (const [k, n] of Object.entries(c.ahead)) all[k] += n; far120.match += c.far120.match; far120.other += c.far120.other; }
         if (!c && page.json && !v3info.sample) v3info.sample = JSON.stringify(page.json).slice(0, 600);
       }
-      v3info.fixtures = { games, ahead: all };
+      v3info.fixtures = { games, ahead: all, far120 };
       if (firstPage && !v3info.sample) v3info.sample = JSON.stringify(firstPage).slice(0, 600);
     }
     // A status entry as a page of the v4 pre-match (by its key and by its value).
