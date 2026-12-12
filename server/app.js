@@ -1118,6 +1118,20 @@ export function createApp(db, {
 
   // Site visits (admin → Painel): a page shown on the public site, or its heartbeat. Administrators
   // browsing the site are not counted (and the admin panel never sends any).
+  // What the BETBY mini-field page posts to us (its height, if it sends one): the last 20, for the admin.
+  const trackerMsgs = [];
+  let trackerMsgMinute = { at: 0, n: 0 };
+  app.post('/api/betby-tracker-msg', (req, res) => {
+    const t = Date.now();
+    if (t - trackerMsgMinute.at > 60_000) trackerMsgMinute = { at: t, n: 0 };
+    if (++trackerMsgMinute.n <= 30) {
+      const h = Number(req.body?.height);
+      trackerMsgs.push({ at: new Date(t).toISOString(), sport: str(req.body?.sport, 20), height: Number.isFinite(h) && h > 0 ? Math.round(h) : null, sample: str(req.body?.sample, 300) });
+      if (trackerMsgs.length > 20) trackerMsgs.shift();
+    }
+    res.status(204).end();
+  });
+
   app.post('/api/visit', (req, res) => {
     if (req.user?.role !== 'admin') {
       visits.hit({ visitor: req.body?.v, page: req.body?.p, view: req.body?.view === true, userId: req.user?.id || null });
@@ -3843,7 +3857,7 @@ export function createApp(db, {
   });
   // BETBY mini-field size, per sport: its height as a % of the natural size (100 = the plain formula).
   // Each sport's field has its own shape (tennis tall, basketball wide and short); phone and PC alike.
-  admin.get('/betby-size', (_req, res) => res.json({ sizes: betbySizes(), mode: betbySizeMode(), sports: BETBY_SIZE_SPORTS, enabled: !!betbyFeed?.on }));
+  admin.get('/betby-size', (_req, res) => res.json({ sizes: betbySizes(), mode: betbySizeMode(), sports: BETBY_SIZE_SPORTS, enabled: !!betbyFeed?.on, trackerMsgs: trackerMsgs.slice(-10).reverse() }));
   admin.post('/betby-size', (req, res) => {
     const body = req.body || {};
     // The switch: 'admin' (the sizes below, the tracker's own height ignored) or 'auto' (the tracker's height, the sizes ignored).

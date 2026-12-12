@@ -2969,7 +2969,13 @@ document.addEventListener('click', async (e) => {
           <button class="${auto ? 'ghost-btn' : 'primary-btn'} btn-sm" data-action="bs-mode" data-mode="admin">Tamanho do admin${auto ? '' : ' ✓'}</button>
           <button class="${auto ? 'primary-btn' : 'ghost-btn'} btn-sm" data-action="bs-mode" data-mode="auto">Automático (altura do minicampo)${auto ? ' ✓' : ''}</button>
           <p class="muted">${auto ? 'Ligado: <b>Automático</b> — cada minicampo usa a altura que a própria página envia; os tamanhos abaixo não contam.' : 'Ligado: <b>Tamanho do admin</b> — usa só os tamanhos abaixo; a altura que o minicampo envia não conta.'}</p></div>`;
-      $('#bsOut').innerHTML = sw + (d.sports || []).map(([sp, label]) => {
+      const msgs = d.trackerMsgs || [];
+      const withH = msgs.filter((x) => x.height);
+      const diag = `<div class="bs-diag"><b>O minicampo envia a altura?</b> ${!msgs.length ? 'ainda sem dados — abra um jogo ao vivo com minicampo BETBY e volte a carregar aqui.'
+        : withH.length ? `✅ sim (${withH.map((x) => `${esc(x.sport)}: ${x.height}px`).slice(0, 5).join(' · ')}) — o modo Automático funciona.`
+          : '❌ não — chegam mensagens, mas sem altura; o modo Automático fica no tamanho normal. Use o Tamanho do admin.'}
+        ${msgs.length ? `<details><summary>Últimas mensagens (${msgs.length})</summary><small>${msgs.map((x) => `${esc(x.at)} · ${esc(x.sport)} · ${esc(x.sample)}`).join('<br>')}</small></details>` : ''}</div>`;
+      $('#bsOut').innerHTML = sw + diag + (d.sports || []).map(([sp, label]) => {
         const v = Number.isFinite(Number(sizes[sp])) ? Number(sizes[sp]) : 100;
         return `<div class="bs-row" data-sport="${esc(sp)}">
           <span class="bs-name">${esc(label)}</span>

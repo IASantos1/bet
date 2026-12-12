@@ -7848,7 +7848,16 @@ function ensureBetbySize() {
   let origin = null;
   try { origin = new URL(m.betbyUrl || '').origin; } catch { origin = state.config?.betbyTracker?.origin || null; }
   m.betbyMsg = (ev) => {
-    if (!betbyAutoSize() || !origin || ev.origin !== origin || state.match.widget !== m.widget) return;
+    if (!origin || ev.origin !== origin || state.match.widget !== m.widget) return;
+    // The first 3 messages of each mini-field go to the admin (Minicampo BETBY — tamanho): does BETBY send its height?
+    m.betbyReported = (m.betbyReported || 0) + 1;
+    if (m.betbyReported <= 3) {
+      let sample = '';
+      try { sample = typeof ev.data === 'string' ? ev.data : JSON.stringify(ev.data); } catch { sample = String(ev.data); }
+      fetch('/api/betby-tracker-msg', { method: 'POST', credentials: 'same-origin', keepalive: true, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sport: state.match.data?.sport || '', sample: String(sample).slice(0, 300), height: betbyMsgHeight(ev.data) || null }) }).catch(() => {});
+    }
+    if (!betbyAutoSize()) return;
     const h = betbyMsgHeight(ev.data);
     if (Number.isFinite(h) && h > 150 && h < 2400) { m.betbySized = true; frame.style.height = `${Math.round(h)}px`; }
   };
@@ -7858,7 +7867,7 @@ function dropBetby() {
   const m = state.match;
   m.betbyRO?.disconnect();
   if (m.betbyMsg) window.removeEventListener('message', m.betbyMsg);
-  Object.assign(m, { betbyRO: null, betbyMsg: null, betbySized: false, betbyUrl: null });
+  Object.assign(m, { betbyRO: null, betbyMsg: null, betbySized: false, betbyUrl: null, betbyReported: 0 });
 }
 
 // Tennis with no mini-field from BETBY: a scoreboard — each player's sets, the games of every set, the
