@@ -73,7 +73,6 @@ export function createStreamedLive({ fetchImpl = globalThis.fetch, cacheSeconds 
         eventId: event.id, sport: event.sport, game: `${event.home} × ${event.away}`,
         streamedGame: m.title || teamPair(m).join(' × '), category: m.category,
         score: Math.round(best.score * 100) / 100, matchId: m.id,
-        watchUrl: m.id ? `https://streamed.pk/watch/${encodeURIComponent(m.id)}` : null,
         sourceCount: Array.isArray(m.sources) ? m.sources.length : 0,
         streams: [],
       };
