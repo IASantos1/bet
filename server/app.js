@@ -4761,14 +4761,14 @@ export function createApp(db, {
   // Any route of the configured streaming API, as it answers (to learn a new API's shape).
   admin.get('/rapidstream/raw', async (req, res, next) => {
     try {
-      if (!rapidStream) return res.json({ enabled: false, hint: 'Defina RAPIDAPI_KEY nas Variables do Railway e faça redeploy.' });
+      if (!rapidStream) return res.json({ enabled: false, hint: 'Defina RAPIDAPI_KEY e RAPIDAPI_STREAM_LIST_PATH nas Variables do Railway e faça redeploy.' });
       res.json(await rapidStream.raw(String(req.query.path || '/')));
     } catch (err) { if (/caminho/.test(err.message)) return next(new HttpError(400, err.message)); res.json({ error: err.message }); }
   });
 
   admin.get('/rapidstream', async (req, res, next) => {
     try {
-      if (!rapidStream?.enabled) return res.json({ enabled: false, hint: 'Defina RAPIDAPI_KEY nas Variables do Railway e faça redeploy.' });
+      if (!rapidStream?.enabled) return res.json({ enabled: false, hint: 'Defina RAPIDAPI_KEY e RAPIDAPI_STREAM_LIST_PATH nas Variables do Railway e faça redeploy.' });
       const c = await rapidStream.liveMatches({ fresh: req.query.fresh === '1' });
       // Live on the site: not the ones that already left WinHouse's live list (waiting to be settled).
       const ours = db.prepare("SELECT id, home, away FROM events WHERE status = 'live' AND sport = 'futebol' AND wh_missing_since IS NULL").all();

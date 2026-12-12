@@ -385,8 +385,8 @@ export function createVideoProxy({ secret = randomBytes(32), ttlSeconds = 4 * 36
  */
 export function normalizeMatch(m) {
   if (!m || typeof m !== 'object') return null;
-  const home = m.home_team_name ?? m.home_name ?? m.homeTeam ?? m.home;
-  const away = m.away_team_name ?? m.away_name ?? m.awayTeam ?? m.away;
+  const home = m.home_team_name ?? m.home_name ?? m.homeTeam ?? m.teams?.home?.name ?? m.home;
+  const away = m.away_team_name ?? m.away_name ?? m.awayTeam ?? m.teams?.away?.name ?? m.away;
   if (!home || !away) return null;
   return {
     ...m, home_team_name: String(home), away_team_name: String(away),
@@ -405,7 +405,7 @@ function isPlaying(m, now = Date.now()) {
   return Number.isFinite(t) && t <= now + KICKED_OFF_MS && t > now - UNDER_WAY_MS;
 }
 const listOf = (body) => (Array.isArray(body) ? body : Array.isArray(body?.matches) ? body.matches : Array.isArray(body?.result) ? body.result
-  : Array.isArray(body?.data) ? body.data : Array.isArray(body?.response) ? body.response : []);
+  : Array.isArray(body?.data) ? body.data : Array.isArray(body?.response) ? body.response : Array.isArray(body?.events) ? body.events : []);
 
 /**
  * Every stream address in an API answer, whatever its shape: any string ending in .m3u8 / .flv
