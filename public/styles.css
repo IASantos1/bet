@@ -3323,3 +3323,10 @@ html.light .ph-carousel .ph-dots i.on { background: #178a33; }
 /* Profile → NGR affiliate panel */
 .aff-sum em { display: block; margin-top: 2px; font-style: normal; font-size: 11px; color: var(--text-3); }
 .aff-month { display: flex; align-items: center; gap: 8px; }
+
+/* Correct score: a column per side (home wins · draws · away wins), each in score order. */
+.cs-grid { display: grid; gap: 8px; align-items: start; }
+.cs-grid.cs-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cs-grid.cs-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cs-col { min-width: 0; }
+.cs-head { margin-bottom: 6px; color: var(--text-2); font-size: 11px; font-weight: 700; text-align: center; overflow-wrap: anywhere; }

@@ -7232,6 +7232,16 @@ function marketBlocks(e, markets) {
           return `<div class="market-line"><span class="market-line-label">${esc(name)}</span>
             <div class="odds${cols} price-only">${cells}</div></div>`;
         }).join('');
+      } else if (sels.length >= 3 && sels.every((s) => /^\s*\d+\s*[:-]\s*\d+\s*$/.test(displaySelectionLabel(s.label)))) {
+        // Correct score (6:3, 2:1…): a column per side — the home player's / team's wins on the left, the
+        // draws in the middle (football), the away side's wins on the right, each in score order.
+        const sc = sels.map((s) => { const [a, b] = displaySelectionLabel(s.label).split(/[:-]/).map((n) => Number(n)); return { s, a, b }; });
+        const home = sc.filter((x) => x.a > x.b).sort((x, y) => x.a - y.a || x.b - y.b);
+        const draw = sc.filter((x) => x.a === x.b).sort((x, y) => x.a - y.a);
+        const away = sc.filter((x) => x.a < x.b).sort((x, y) => x.b - y.b || x.a - y.a);
+        const col = (title, list) => `<div class="cs-col"><div class="cs-head">${esc(title)}</div><div class="odds list">${list.map((x) => btn(x.s, `${x.a}:${x.b}`)).join('')}</div></div>`;
+        const cols = [col(tname(e, 'home'), home), ...(draw.length ? [col('Empate', draw)] : []), col(tname(e, 'away'), away)];
+        grid = `<div class="cs-grid cs-${cols.length}">${cols.join('')}</div>`;
       } else if (sels.some((s) => displaySelectionLabel(s.label).length > 12)) {
         // Long names (combined markets, team names): one option per row, the name in full.
         grid = `<div class="odds list">${sels.map((s) => btn(s)).join('')}</div>`;
