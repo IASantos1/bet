@@ -77,7 +77,7 @@ export function createStreamedLive({ fetchImpl = globalThis.fetch, cacheSeconds 
         sourceCount: Array.isArray(m.sources) ? m.sources.length : 0,
         streams: [],
       };
-      if (resolveStreams && Array.isArray(m.sources)) {
+      if (resolveStreams && covered.length < 8 && Array.isArray(m.sources)) {
         for (const source of m.sources.slice(0, 5)) {
           if (!/^[a-z0-9_-]{1,40}$/i.test(String(source.source || '')) || !source.id) continue;
           try {
@@ -88,7 +88,7 @@ export function createStreamedLive({ fetchImpl = globalThis.fetch, cacheSeconds 
             item.streamErrors = [...(item.streamErrors || []), `${source.source}: ${error.message}`];
           }
         }
-      }
+      } else if (resolveStreams && covered.length >= 8) item.streamLookupSkipped = 'Limite de segurança: consulta detalhada limitada a 8 jogos por teste.';
       covered.push(item);
     }
     return {
