@@ -7100,6 +7100,13 @@ function marketBlocks(e, markets) {
     const m = /^(.*?)\s*\(\s*([+-]?\d+(?:[.,]\d+)?)\s*\)\s*$/.exec(label);
     return m && m[1] ? { base: m[1].trim(), line: m[2].replace(',', '.') } : null;
   };
+  // Football goal lines: only the half ones (0.5 · 1.5 · 2.5 · 3.5…), never 1 / 2 / 3 (or quarters), as long as
+  // the market has half lines at all.
+  const halfGoalLines = (lines, unit) => {
+    if (unit !== 'golos' || !['futebol', 'futsal'].includes(e.sport)) return lines;
+    const half = lines.filter((l) => Math.abs((Number(l) % 1) - 0.5) < 1e-9);
+    return half.length ? half : lines;
+  };
   const shortBase = (b) => ({ 'mais de': 'Mais', 'menos de': 'Menos', exatamente: 'Exato' })[b.toLowerCase()] || b;
   const blocks = markets.map((mk) => {
     let grid;
@@ -7128,7 +7135,8 @@ function marketBlocks(e, markets) {
       const unit = /corner|canto/.test(title) ? 'cantos'
         : /card|booking|cartao/.test(title) ? 'cartoes'
         : /goal|golo|half|tempo|parte/.test(title) ? 'golos' : '';
-      grid = [...lineGroups.entries()].sort((a, b) => a[0] - b[0]).map(([line, pair]) => {
+      const keep = new Set(halfGoalLines([...lineGroups.keys()], unit === 'golos' ? 'golos' : ''));
+      grid = [...lineGroups.entries()].filter(([line]) => keep.has(line)).sort((a, b) => a[0] - b[0]).map(([line, pair]) => {
         const label = unit ? `${line} ${unit}` : `Linha ${line}`;
         return `<div class="market-line"><span class="market-line-label">${esc(label)}</span>
           <div class="odds two">${pair.over ? btn(pair.over, 'Mais') : '<span></span>'}${pair.under ? btn(pair.under, 'Menos') : '<span></span>'}</div></div>`;
@@ -7158,7 +7166,8 @@ function marketBlocks(e, markets) {
     } else if (mk.market === 'ou' || mk.market === 'gou' || mk.market === 'pou') {
       const unit = mk.market === 'gou' || (mk.market === 'pou' && e.sport === 'tenis') ? 'jogos'
         : { tenis: 'sets', basquetebol: 'pontos', dardos: 'legs' }[e.sport] || 'golos';
-      const lines = [...new Set(mk.selections.map((s) => bare(s).slice(1)))].sort((a, b) => a - b);
+      const all = [...new Set(mk.selections.map((s) => bare(s).slice(1)))].sort((a, b) => a - b);
+      const lines = halfGoalLines(all, unit);
       grid = lines.map((line) => {
         const over = mk.selections.find((s) => bare(s) === `O${line}`);
         const under = mk.selections.find((s) => bare(s) === `U${line}`);
