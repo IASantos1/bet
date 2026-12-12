@@ -935,6 +935,38 @@ export function createApp(db, {
   // Built from constants only (no player input), so it is inlined in the SQL.
   const betbySizes = () => { const v = getSetting(db, 'betby.sizes', null); return { ...BETBY_SIZES, ...(v && typeof v === 'object' ? v : {}) }; };
   const shownSql = (alias = '') => (primarySource(db) === 'betby' ? `${alias}source IN ('betby', 'manual')` : `${alias}source <> 'betby'`);
+  // BETBY games show the same team badges as WinHouse: WinHouse's badge for the team, found through the paired
+  // game (betby_links), the names the pairing learned (betby_names) or the same name. Rebuilt every 10 minutes.
+  const BADGE_CHARS = { 'ł': 'l', 'ø': 'o', 'đ': 'd', 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ı': 'i', 'þ': 'th' };
+  const badgeKey = (s) => String(s || '').toLowerCase().replace(/[łøđßæœıþ]/g, (c) => BADGE_CHARS[c]).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+  let whBadges = { at: 0, map: new Map() };
+  function winhouseBadge(sport, name) {
+    if (Date.now() - whBadges.at > 10 * 60_000) {
+      const map = new Map();
+      const ok = (u) => typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u);
+      try {
+        const since = new Date(Date.now() - 90 * 86_400_000).toISOString();
+        for (const r of db.prepare(`SELECT sport, home, away, home_team_ext AS hx, away_team_ext AS ax FROM events
+          WHERE source = 'winhouse' AND start_time >= ? ORDER BY start_time ASC`).all(since)) {
+          if (ok(r.hx)) map.set(`${r.sport}|${badgeKey(r.home)}`, r.hx);
+          if (ok(r.ax)) map.set(`${r.sport}|${badgeKey(r.away)}`, r.ax);
+        }
+        for (const r of db.prepare('SELECT sport, ours, theirs FROM betby_names').all()) {
+          const u = map.get(`${r.sport}|${badgeKey(r.ours)}`);
+          const k = `${r.sport}|${badgeKey(r.theirs)}`;
+          if (u && !map.has(k)) map.set(k, u);
+        }
+        for (const r of db.prepare(`SELECT b.sport, b.home AS bh, b.away AS ba, w.home_team_ext AS hx, w.away_team_ext AS ax, l.swapped
+          FROM betby_links l JOIN events w ON w.id = l.event_id JOIN events b ON b.source = 'betby' AND b.external_id = l.betby_id`).all()) {
+          const [h, a] = r.swapped ? [r.ax, r.hx] : [r.hx, r.ax];
+          if (ok(h)) map.set(`${r.sport}|${badgeKey(r.bh)}`, h);
+          if (ok(a)) map.set(`${r.sport}|${badgeKey(r.ba)}`, a);
+        }
+      } catch { /* keep the last map */ }
+      whBadges = { at: Date.now(), map: map.size ? map : whBadges.map };
+    }
+    return whBadges.map.get(`${sport}|${badgeKey(name)}`) || null;
+  }
   function loadEvents(where, params = [], order = 'e.start_time ASC', limit = 300, { allMarkets = false } = {}) {
     const all = db.prepare(`SELECT e.* FROM events e WHERE (${where}) AND ${shownSql('e.')} ORDER BY ${order} LIMIT ${limit}`).all(...params);
     const bl = blockedLeagues();
@@ -1007,6 +1039,8 @@ export function createApp(db, {
       const pub = (s) => ({ id: s.id, market: s.market, code: s.code, label: selectionLabel(s.market, s.code, e.home, e.away), odds: s.odds_x100 / 100, active: !!s.active });
       // Football badges come from the GOAL API (kept by its syncBadges); the other sports from API-Football.
       const gBadge = e.sport === 'futebol' ? goalApi?.badge(e) : null;
+      const bbHome = e.source === 'betby' ? winhouseBadge(e.sport, e.home) : null;
+      const bbAway = e.source === 'betby' ? winhouseBadge(e.sport, e.away) : null;
       const out = {
         id: e.id, sport: e.sport, competition: e.competition, home: e.home, away: e.away,
         // The names shown on screen when long ("Sporting Clube de Portugal" → "Sporting CP"): null, the full one.
@@ -1025,11 +1059,11 @@ export function createApp(db, {
         marketCount: known.get(e.id) ?? new Set(rows.filter((s) => s.active && s.market !== main).map((s) => (s.market === 'x' ? `x${splitSpecial(s.code)?.id}` : s.market))).size,
         // WinHouse's own badge first; then, for FOOTBALL the GOAL API badge, for the OTHER sports the
         // API-Football one. A team no source has shows just its name.
-        homeLogo: nat ? null : teamLogo(e.source, e.home_team_ext) || (e.sport === 'futebol' ? gBadge?.home : teamLogos?.get(e.sport, e.home)?.logo) || null,
-        awayLogo: nat ? null : teamLogo(e.source, e.away_team_ext) || (e.sport === 'futebol' ? gBadge?.away : teamLogos?.get(e.sport, e.away)?.logo) || null,
+        homeLogo: nat ? null : teamLogo(e.source, e.home_team_ext) || bbHome || (e.sport === 'futebol' ? gBadge?.home : teamLogos?.get(e.sport, e.home)?.logo) || null,
+        awayLogo: nat ? null : teamLogo(e.source, e.away_team_ext) || bbAway || (e.sport === 'futebol' ? gBadge?.away : teamLogos?.get(e.sport, e.away)?.logo) || null,
         // The found badge, to show should the feed's own not load (GOAL API for football, API-Football otherwise).
-        homeLogoAlt: !nat && teamLogo(e.source, e.home_team_ext) ? (e.sport === 'futebol' ? gBadge?.home || null : teamLogos?.get(e.sport, e.home)?.logo || null) : null,
-        awayLogoAlt: !nat && teamLogo(e.source, e.away_team_ext) ? (e.sport === 'futebol' ? gBadge?.away || null : teamLogos?.get(e.sport, e.away)?.logo || null) : null,
+        homeLogoAlt: !nat && (teamLogo(e.source, e.home_team_ext) || bbHome) ? (e.sport === 'futebol' ? gBadge?.home || null : teamLogos?.get(e.sport, e.home)?.logo || null) : null,
+        awayLogoAlt: !nat && (teamLogo(e.source, e.away_team_ext) || bbAway) ? (e.sport === 'futebol' ? gBadge?.away || null : teamLogos?.get(e.sport, e.away)?.logo || null) : null,
         // The house's kit first (server/kits.js: stripes, sleeves), else the badge provider's colours.
         homeKit: houseKit(e.sport, raw.home) || teamLogos?.get(e.sport, raw.home)?.colors || null,
         awayKit: houseKit(e.sport, raw.away) || teamLogos?.get(e.sport, raw.away)?.colors || null,

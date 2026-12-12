@@ -39,6 +39,9 @@ const FAKE = /\(E\)|\(\d+x\d+ ?min\)|\bE-?soccer\b|\bEbasket|\bcyber|\bvirtual\b
 // the next week only (a later game gets them when its page is opened).
 const PREMATCH_DAYS = 180;
 const PRELOAD_DAYS = 7;
+// Pre-match games whose full lists are fetched ahead (the rest when someone opens them): BETBY rate-limits
+// the per-game endpoint (HTTP 503 "rl-ev"), so the background only covers the next 2 days.
+const FULL_AHEAD_DAYS = 2;
 // A game in play gone from both feeds: hidden at once (its score would freeze); finished when BETBY last
 // said it had ended, else left for the operator / the WinHouse confirmation.
 // An ended match (status 3) waits this long for BETBY's confirmation (4) before it settles anyway.
@@ -597,7 +600,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   // The pace adapts to BETBY: a round that mostly fails halves the next rounds' size and waits longer
   // (BETBY slowing or refusing us); rounds that answer bring the pace back up.
   const pace = { max: 30, pauseUntil: 0, pauseMs: 0 };
-  async function enrich({ max = pace.max, parallel = 4 } = {}) {
+  async function enrich({ max = pace.max, parallel = 2 } = {}) {
     // Only while BETBY is the site's main source: otherwise its games are not shown.
     if (!on || enriching || !betby.fetchEventMarkets || primarySource(db) !== 'betby') return 0;
     if (now() < pace.pauseUntil) return 0;
@@ -615,8 +618,8 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       const stale = (ev) => !!ev.scoreChangedAt && (full.get(ev.id)?.at || 0) < ev.scoreChangedAt;
       const live = [...betby.stores.live.values()].filter((ev) => Number(ev.state?.status) === 1 && (age(ev.id) > 45_000 || (stale(ev) && age(ev.id) > 5_000)) && isWanted(ev, dict, t))
         .sort((a, b) => Number(stale(b)) - Number(stale(a)) || age(b.id) - age(a.id)).map((ev) => ev.id);
-      const pre = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t < PRELOAD_DAYS * 86_400_000
-        && age(ev.id) > 10 * 60_000 && isWanted(ev, dict, t))
+      const pre = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t < FULL_AHEAD_DAYS * 86_400_000
+        && age(ev.id) > 30 * 60_000 && isWanted(ev, dict, t))
         .sort((a, b) => Number(full.has(a.id)) - Number(full.has(b.id)) || Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
       // Later games (up to 180 days): only those the feed sends with no price at all (else they would not
       // show), every 6 hours, after the rest.
@@ -625,11 +628,16 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         .sort((a, b) => Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
       const ids = [...new Set([...pick, ...live, ...pre, ...far])].slice(0, max);
       const t0 = Date.now(); const t0Now = now();
-      for (let i = 0; i < ids.length; i += parallel) await Promise.all(ids.slice(i, i + parallel).map((id) => fetchFull(id).catch(() => {})));
+      // A batch that gets nothing back (BETBY refusing: rate limit) ends the round at once, so we stop asking.
+      for (let i = 0; i < ids.length; i += parallel) {
+        const batch = ids.slice(i, i + parallel);
+        await Promise.all(batch.map((id) => fetchFull(id).catch(() => {})));
+        if (!batch.some((id) => full.get(id)?.markets && full.get(id).at >= t0Now)) { ids.length = i + batch.length; break; }
+      }
       const got = ids.filter((id) => full.get(id)?.markets && full.get(id).at >= t0Now).length;
-      if (ids.length >= 4 && got / ids.length < 0.2) {
+      if (ids.length >= 2 && got / ids.length < 0.2) {
         pace.max = Math.max(5, Math.floor(pace.max / 2));
-        pace.pauseMs = Math.min(10 * 60_000, Math.max(60_000, pace.pauseMs * 2));
+        pace.pauseMs = Math.min(15 * 60_000, Math.max(2 * 60_000, pace.pauseMs * 2));
         pace.pauseUntil = now() + pace.pauseMs;
       } else if (got / Math.max(1, ids.length) >= 0.8) { pace.max = Math.min(40, pace.max + 5); pace.pauseMs = 0; }
       state.enrich = { rounds: (state.enrich?.rounds || 0) + 1, at: nowIso(), asked: ids.length, got, ms: Date.now() - t0, waiting: pick.length + live.length + pre.length + far.length - ids.length,

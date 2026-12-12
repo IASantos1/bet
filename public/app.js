@@ -7808,7 +7808,7 @@ function betbyWidget(e) {
   </div>`;
 }
 // The tracker stacks a scoreboard, the field and an icon bar: about 0.72 × width + 150 px, less for a flat
-// court (per sport, from the server). The tracker page also posts its real height, which then wins.
+// court (per sport, from the server). The tracker page's own height message, when it sends one, always wins.
 function betbySizePct() {
   const pct = Number(state.config?.betbyTracker?.sizes?.[state.match.data?.sport]);
   return Number.isFinite(pct) && pct > 0 ? pct : null;
@@ -7844,7 +7844,9 @@ function ensureBetbySize() {
   let origin = null;
   try { origin = new URL(m.betbyUrl || '').origin; } catch { origin = state.config?.betbyTracker?.origin || null; }
   m.betbyMsg = (ev) => {
-    if (!origin || ev.origin !== origin || state.match.widget !== m.widget || betbySizePct()) return;
+    // The page's own height always wins over the estimate (per-sport size included): the same sport's tracker is
+    // taller when it has the events timeline / players tab, shorter without.
+    if (!origin || ev.origin !== origin || state.match.widget !== m.widget) return;
     const h = betbyMsgHeight(ev.data);
     if (Number.isFinite(h) && h > 150 && h < 2400) { m.betbySized = true; frame.style.height = `${Math.round(h)}px`; }
   };

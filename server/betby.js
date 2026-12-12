@@ -286,7 +286,7 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
   const eventDescs = new Map(); // eventId -> { at, markets: Map(marketId -> entry) }
   async function fetchEventDescriptions(eventId) {
     const hit = eventDescs.get(eventId);
-    if (hit && Date.now() - hit.at < 10 * 60_000) return hit;
+    if (hit && Date.now() - hit.at < (hit.markets.size ? 60 : 10) * 60_000) return hit;
     const url = `${baseUrl}/api/v3/descriptions/brand/${brandId}/event/${encodeURIComponent(eventId)}/${marketLocale}`;
     const raw = await requestJson('', url).catch(() => null);
     const markets = new Map();
