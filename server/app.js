@@ -3861,6 +3861,13 @@ export function createApp(db, {
   // Route discovery on the BETBY feed (demo by default): fetch one path and return the raw answer, to
   // learn which routes exist and the shape of their data. Diagnostic/admin only; host is the configured
   // BETBY feed (the admin supplies a path, not a URL).
+  // Games far ahead: how far BETBY's pre-match goes and which routes carry games 120 / 180 days ahead.
+  admin.post('/betby/future-probe', async (_req, res, next) => {
+    try {
+      if (!betbyCollector?.futureProbe) return res.json({ error: 'Coletor BETBY não iniciado.' });
+      res.json(await betbyCollector.futureProbe());
+    } catch (err) { next(err); }
+  });
   admin.post('/betby/raw', async (req, res, next) => {
     try {
       if (!betbyCollector) return res.json({ error: 'Coletor BETBY não iniciado.' });

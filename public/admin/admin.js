@@ -1951,6 +1951,7 @@ function adminFeed(f) {
       <button class="ghost-btn btn-sm" data-action="bb-raw-preset" data-path="/api/v1/side/brand/{brand}/0">Side feed (índice)</button>
       <button class="primary-btn btn-sm" data-action="bb-side">Trackers por jogo (resolver XY)</button>
       <button class="primary-btn btn-sm" data-action="bb-sample">Amostra de jogos BETBY</button>
+      <button class="primary-btn btn-sm" data-action="bb-future">Procurar jogos 120–180 dias à frente</button>
     </div>
     <pre id="bbRawOut" class="raw-odds hidden"></pre></div>
   <div class="panel"><h3>Transmissões Streamed.pk (teste) <span class="pill">Só diagnóstico</span></h3>
@@ -3018,6 +3019,29 @@ document.addEventListener('click', async (e) => {
       if (msg) msg.textContent = 'Guardado.';
       toast('Minicampo guardado', `${sp}: ${v}%`);
     } catch (err) { if (msg) msg.textContent = err.message; toast('Erro', err.message, 'error'); }
+    return;
+  }
+  if (action === 'bb-future') {
+    const out = $('#bbRawOut');
+    actionEl.disabled = true;
+    if (out) { out.textContent = 'A testar as rotas da BETBY (até 13 pedidos)…'; out.classList.remove('hidden'); }
+    try {
+      const r = await api('/api/admin/betby/future-probe', { method: 'POST', body: {} });
+      if (out) {
+        const fmt = (b) => Object.entries(b || {}).map(([k, n]) => `${k} dias: ${n}`).join(' · ');
+        const lines = r.error ? [`❌ ${r.error}`] : [
+          `O QUE TEMOS AGORA (pré-jogo lido): jogos → ${fmt(r.held.matches)}`,
+          `   vencedores de competição → ${fmt(r.held.outrights)} · o mais distante: ${r.held.last || '—'}`,
+          '',
+          `ÍNDICE DO PRÉ-JOGO (HTTP ${r.index.status}): ${JSON.stringify(r.index.keys)}`,
+          '',
+          'ROTAS TESTADAS:',
+          ...r.routes.map((x) => `${x.status === 200 ? '✅' : '❌'} ${x.path} → ${x.error || `HTTP ${x.status}${x.blockReason ? ` (bb-rsn ${x.blockReason})` : ''}, ${x.bytes} bytes`}${x.versions ? `, ${x.versions} versões` : ''}${x.games ? `, ${x.games.games} jogos: ${fmt(x.games.ahead)}` : ''}${x.keys ? `\n     chaves: ${x.keys.join(', ')}` : ''}`),
+        ];
+        out.textContent = lines.join('\n');
+      }
+    } catch (err) { if (out) out.textContent = err.message; }
+    actionEl.disabled = false;
     return;
   }
   if (action === 'bb-sample') {
