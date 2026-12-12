@@ -7104,7 +7104,7 @@ function marketBlocks(e, markets) {
   // the market has half lines at all.
   const halfGoalLines = (lines, unit) => {
     if (unit !== 'golos' || !['futebol', 'futsal'].includes(e.sport)) return lines;
-    const half = lines.filter((l) => Math.abs((Number(l) % 1) - 0.5) < 1e-9);
+    const half = lines.filter((l) => Math.abs((Math.abs(Number(l)) % 1) - 0.5) < 1e-9);
     return half.length ? half : lines;
   };
   const shortBase = (b) => ({ 'mais de': 'Mais', 'menos de': 'Menos', exatamente: 'Exato' })[b.toLowerCase()] || b;
@@ -7176,7 +7176,9 @@ function marketBlocks(e, markets) {
       }).join('');
     } else if (mk.market === 'hcp' || mk.market === 'ghcp' || mk.market === 'phcp') {
       // Keep the provider's exact selections/IDs and odds; only make the line and team names clearer.
-      const rows = [...new Set(mk.selections.filter((s) => bare(s)[0] === '1').map((s) => bare(s).slice(1)))];
+      // Football: only the half lines (-1.5 · +0.5 · +2.5…), in order, as for the goal totals.
+      const allRows = [...new Set(mk.selections.filter((s) => bare(s)[0] === '1').map((s) => bare(s).slice(1)))];
+      const rows = mk.market === 'hcp' ? halfGoalLines(allRows, 'golos').sort((a, b) => Number(a) - Number(b)) : allRows;
       const handicapLabel = (value) => {
         const n = Number(value);
         if (!Number.isFinite(n)) return value;
