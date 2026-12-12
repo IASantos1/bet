@@ -838,6 +838,7 @@ const TEAM_PHOTO = {
   sporting: ['sporting', 'sporting cp', 'sporting lisbon', 'sporting lisboa', 'sporting clube de portugal'],
   'man-city': ['manchester city', 'man city', 'manchester c'],
   villarreal: ['villarreal', 'villarreal club de futbol'],
+  bayern: ['bayern', 'bayern munich', 'bayern munchen', 'bayern muenchen', 'bayern de munique', 'bayern munique'],
 };
 // Other clubs that share a photo club's name once "fc/sc…" is dropped (Barcelona SC is Ecuadorian).
 const PHOTO_NOT = new Set(['barcelona sc', 'barcelona s c', 'barcelona guayaquil']);
