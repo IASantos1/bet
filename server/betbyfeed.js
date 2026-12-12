@@ -40,6 +40,7 @@ const SPORT_BY_NAME = [
   [/^netball$/i, 'netball'], [/pes[aä]pallo/i, 'pesapallo'], [/^kabaddi$/i, 'kabaddi'], [/^curling$/i, 'curling'], [/^chess$/i, 'xadrez'],
   [/alpine|ski jumping|biathlon|cross.country|nordic|freestyle ski|snowboard/i, 'esqui'], [/motorsport|nascar|indycar|stock car|touring car|rally/i, 'motorismo'],
   [/^softball$/i, 'softbol'], [/trotting|horse racing/i, 'cavalos'], [/^rugby league$/i, 'raguebi'], [/^athletics$/i, 'atletismo'],
+  [/^surfing$/i, 'surf'], [/^sumo$/i, 'sumo'], [/^sailing$/i, 'vela'], [/^basketball 3x3$/i, 'basquete3x3'],
 ];
 const ESPORT = /e-?sports?|counter.?strike|dota|league of legends|valorant|overwatch|rainbow|call of duty|starcraft|warcraft|king of glory|mobile legends|rocket league|halo|apex|pubg|tekken|mortal kombat|street fighter|\bfc ?\d{2}\b|fifa|2k\d{2}|efootball|ebasket|cyber|slot|virtual|simulat/i;
 /** Our sport for a BETBY sport id (its name in the feed for the less common ones), or null (e-sports, unknown). */
@@ -375,7 +376,7 @@ export function wanted(ev, dict, now = Date.now(), block = undefined, onSkip = n
   const start = Number(d.scheduled) * 1000;
   if (!Number.isFinite(start)) return null;
   if (Number(ev.state?.status ?? 0) === 0 && start - now > PREMATCH_DAYS * 86_400_000) return null;
-  const why = blockReason({ sport, league: competition, name: `${h.name} - ${a.name}`, home_team: h.name, away_team: a.name }, block);
+  const why = blockReason({ sport, league: competition, name: `${h.name} - ${a.name}`, home_team: h.name, away_team: a.name }, sport === 'basquete3x3' && block ? { ...block, minor: false } : block);
   if (why) { onSkip?.(sport, competition, why); return null; }
   return { sport, competition: competition.slice(0, 80), home: String(h.name).slice(0, 80), away: String(a.name).slice(0, 80), start: new Date(start).toISOString() };
 }
@@ -851,7 +852,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   /** The live mini-field (tracker page) of one of our BETBY games, or null. */
   const trackerOf = (externalId) => (on ? betby.trackerFor?.(externalId) || null : null);
   /** True when one of our BETBY games is left out by the league rules (an old row still in the base). */
-  const hides = (e) => e?.source === SOURCE && !!leagueReason(e, e.away ? block : { ...block, leagues: null });
+  const hides = (e) => e?.source === SOURCE && !!leagueReason(e, { ...block, ...(e.away ? {} : { leagues: null }), ...(e.sport === 'basquete3x3' ? { minor: false } : {}) });
   /** How many markets one of our BETBY games has open besides the main one, or undefined when not known. */
   const marketCount = (eventId) => openCount.get(eventId);
   /** In play, the prices that left the page for one of our BETBY games (Set of 'market|code'), or undefined. */

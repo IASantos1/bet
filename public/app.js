@@ -50,6 +50,10 @@ const SPORT_META = {
   softbol: { name: 'Softbol', icon: '🥎' },
   cavalos: { name: 'Corridas de Cavalos', icon: '🏇' },
   atletismo: { name: 'Atletismo', icon: '🏃' },
+  basquete3x3: { name: 'Basquetebol 3x3', icon: '🏀' },
+  surf: { name: 'Surf', icon: '🏄' },
+  sumo: { name: 'Sumo', icon: '🤼' },
+  vela: { name: 'Vela', icon: '⛵' },
 };
 /** Sport icons (filter tiles): Phosphor Icons (bold, MIT) as "P:" paths on a 256 grid, "F:" the same
  * with a line under it (futsal), "S:" filled shapes and plain strings line drawings on a 24 grid. */
@@ -1076,7 +1080,7 @@ function footer() {
 const SPORT_ORDER = ['futebol', 'basquetebol', 'tenis', 'futamericano', 'hoquei', 'boxe', 'voleibol', 'andebol', 'dardos', 'mma', 'raguebi', 'futsal',
   'basebol', 'criquete', 'tenismesa', 'badminton', 'rugbyunion', 'golfe', 'aussierules', 'ciclismo', 'snooker', 'hoqueicampo', 'polo', 'squash',
   'lacrosse', 'formula1', 'motogp', 'bowling', 'floorball', 'voleipraia', 'futpraia', 'bandy', 'gaelico', 'hurling', 'netball', 'pesapallo',
-  'kabaddi', 'curling', 'xadrez', 'esqui', 'motorismo', 'softbol', 'cavalos', 'atletismo'];
+  'kabaddi', 'curling', 'xadrez', 'esqui', 'motorismo', 'softbol', 'cavalos', 'atletismo', 'basquete3x3', 'surf', 'sumo', 'vela'];
 const sportRank = (s) => { const i = SPORT_ORDER.indexOf(s); return i < 0 ? 99 : i; };
 
 /** Live: the operator's featured, then by league (big 1, medium 2, small 3, the rest), then the earliest. */

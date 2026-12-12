@@ -96,7 +96,7 @@ export const FILTERED_SPORTS = Object.keys(SPORTS);
 // starts with ("USA. NFL", "Japan. NPB"), the big bare ones under theirs, else Internacional.
 const OPEN_SPORTS = new Set(['futamericano', 'basebol', 'raguebi', 'criquete', 'boxe', 'mma',
   'golfe', 'aussierules', 'ciclismo', 'snooker', 'hoqueicampo', 'polo', 'squash', 'lacrosse', 'formula1', 'motogp', 'bowling', 'rugbyunion', 'floorball',
-  'voleipraia', 'futpraia', 'bandy', 'gaelico', 'hurling', 'netball', 'pesapallo', 'kabaddi', 'curling', 'xadrez', 'esqui', 'motorismo', 'softbol', 'cavalos', 'atletismo']);
+  'voleipraia', 'futpraia', 'bandy', 'gaelico', 'hurling', 'netball', 'pesapallo', 'kabaddi', 'curling', 'xadrez', 'esqui', 'motorismo', 'softbol', 'cavalos', 'atletismo', 'surf', 'sumo', 'vela', 'basquete3x3']);
 const OPEN_BARE = [
   [/^(nfl|ncaa|mlb|ufl|xfl|ufc)/, 'United States'], [/^(npb)/, 'Japan'], [/^(kbo)/, 'South Korea'], [/^(cfl)/, 'Canada'],
   [/^(ipl|ranjitrophy)/, 'India'], [/^(bbl|bigbash|sheffieldshield)/, 'Australia'], [/^(premiership|top14|prod2|superrugby|urc|unitedrugby|sixnations|championscup)/, 'Europe'],
