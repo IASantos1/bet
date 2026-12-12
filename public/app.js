@@ -7242,12 +7242,13 @@ function marketBlocks(e, markets) {
         // few other options ("Outro resultado"…) underneath, one per row.
         const scoreSels = sels.filter((s) => SCORE_LABEL.test(displaySelectionLabel(s.label)));
         const others = sels.filter((s) => !SCORE_LABEL.test(displaySelectionLabel(s.label)));
-        // Football: up to 5 goals a side (5:0 · 5:5 · 0:5); once the game passes that, the higher scores come in
-        // (one goal ahead of the side with most, so the next goal's result is already there).
-        const most = Math.max(Number(e.homeScore) || 0, Number(e.awayScore) || 0);
-        const cap = e.sport === 'futebol' ? Math.max(5, most + 1) : Infinity;
+        // Football: the usual scores only — wins up to 3:1 (1:0 2:0 2:1 3:0 3:1), draws up to 4:4, losses up to
+        // 1:3. In play, the score now and the scores one goal away always show too, whatever they are.
+        const H = Number(e.homeScore) || 0; const A = Number(e.awayScore) || 0;
+        const usual = (a, b) => (a === b ? a <= 4 : Math.max(a, b) < 3 || (Math.max(a, b) === 3 && Math.min(a, b) <= 1));
+        const near = (a, b) => e.status === 'live' && a >= H && b >= A && a + b <= H + A + 1;
         const sc = scoreSels.map((s) => { const [a, b] = displaySelectionLabel(s.label).match(/\d+/g).map((n) => Number(n)); return { s, a, b }; })
-          .filter((x) => x.a <= cap && x.b <= cap);
+          .filter((x) => e.sport !== 'futebol' || usual(x.a, x.b) || near(x.a, x.b));
         const home = sc.filter((x) => x.a > x.b).sort((x, y) => x.a - y.a || x.b - y.b);
         const draw = sc.filter((x) => x.a === x.b).sort((x, y) => x.a - y.a);
         const away = sc.filter((x) => x.a < x.b).sort((x, y) => x.b - y.b || x.a - y.a);
