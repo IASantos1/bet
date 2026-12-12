@@ -7039,6 +7039,8 @@ function marketsView(e) {
   return `${m.cat === 'todos' && e.status === 'scheduled' ? picksSection() : ''}<div class="market-cats" data-hscroll="market-cats">${chips}</div>${marketBlocks(e, shown)}`;
 }
 
+// A correct-score option: "2:1", "2 - 1", "6:3".
+const SCORE_LABEL = /^\s*\d+\s*[:-]\s*\d+\s*$/;
 function marketBlocks(e, markets) {
   const locked = !isOpen(e);
   // Presentation-only translations: provider codes, selection IDs and odds remain untouched.
@@ -7232,16 +7234,20 @@ function marketBlocks(e, markets) {
           return `<div class="market-line"><span class="market-line-label">${esc(name)}</span>
             <div class="odds${cols} price-only">${cells}</div></div>`;
         }).join('');
-      } else if (sels.length >= 3 && sels.every((s) => /^\s*\d+\s*[:-]\s*\d+\s*$/.test(displaySelectionLabel(s.label)))) {
+      } else if (sels.filter((s) => SCORE_LABEL.test(displaySelectionLabel(s.label))).length >= 3
+        && sels.filter((s) => !SCORE_LABEL.test(displaySelectionLabel(s.label))).length <= 3) {
         // Correct score (6:3, 2:1…): a column per side — the home player's / team's wins on the left, the
-        // draws in the middle (football), the away side's wins on the right, each in score order.
-        const sc = sels.map((s) => { const [a, b] = displaySelectionLabel(s.label).split(/[:-]/).map((n) => Number(n)); return { s, a, b }; });
+        // draws in the middle (football), the away side's wins on the right, each in score order; the
+        // few other options ("Outro resultado"…) underneath, one per row.
+        const scoreSels = sels.filter((s) => SCORE_LABEL.test(displaySelectionLabel(s.label)));
+        const others = sels.filter((s) => !SCORE_LABEL.test(displaySelectionLabel(s.label)));
+        const sc = scoreSels.map((s) => { const [a, b] = displaySelectionLabel(s.label).match(/\d+/g).map((n) => Number(n)); return { s, a, b }; });
         const home = sc.filter((x) => x.a > x.b).sort((x, y) => x.a - y.a || x.b - y.b);
         const draw = sc.filter((x) => x.a === x.b).sort((x, y) => x.a - y.a);
         const away = sc.filter((x) => x.a < x.b).sort((x, y) => x.b - y.b || x.a - y.a);
         const col = (title, list) => `<div class="cs-col"><div class="cs-head">${esc(title)}</div><div class="odds list">${list.map((x) => btn(x.s, `${x.a}:${x.b}`)).join('')}</div></div>`;
         const cols = [col(tname(e, 'home'), home), ...(draw.length ? [col('Empate', draw)] : []), col(tname(e, 'away'), away)];
-        grid = `<div class="cs-grid cs-${cols.length}">${cols.join('')}</div>`;
+        grid = `<div class="cs-grid cs-${cols.length}">${cols.join('')}</div>${others.length ? `<div class="odds list cs-other">${others.map((s) => btn(s)).join('')}</div>` : ''}`;
       } else if (sels.some((s) => displaySelectionLabel(s.label).length > 12)) {
         // Long names (combined markets, team names): one option per row, the name in full.
         grid = `<div class="odds list">${sels.map((s) => btn(s)).join('')}</div>`;
