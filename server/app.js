@@ -933,6 +933,17 @@ export function createApp(db, {
   // The games the lists show: with BETBY as the main source only BETBY's (and the operator's own), every
   // other feed (WinHouse, the Bzzoiro tennis / basketball / hockey…) left out; otherwise all but BETBY's.
   // Built from constants only (no player input), so it is inlined in the SQL.
+  // Which provider draws a BETBY mini-field (statscore, betgenius, oddin…): each has its own layout and height.
+  const trackerProvider = (url) => {
+    try {
+      const u = new URL(String(url || ''));
+      const p = u.searchParams.get('providers');
+      if (p) { const id = String(JSON.parse(p)?.id || '').toLowerCase(); if (/^[a-z0-9_-]{2,20}$/.test(id)) return id; }
+      const host = u.hostname.toLowerCase().split('.');
+      return host.length >= 2 ? host[host.length - 2].replace(/[^a-z0-9_-]/g, '').slice(0, 20) : null;
+    } catch { return null; }
+  };
+  const SIZE_KEY = /^([a-z]+)@([a-z0-9_-]{2,20})$/;
   const betbySizeMode = () => (getSetting(db, 'betby.sizeMode', 'admin') === 'auto' ? 'auto' : 'admin');
   const betbySizes = () => { const v = getSetting(db, 'betby.sizes', null); return { ...BETBY_SIZES, ...(v && typeof v === 'object' ? v : {}) }; };
   const shownSql = (alias = '') => (primarySource(db) === 'betby' ? `${alias}source IN ('betby', 'manual')` : `${alias}source <> 'betby'`);
@@ -3857,16 +3868,32 @@ export function createApp(db, {
   });
   // BETBY mini-field size, per sport: its height as a % of the natural size (100 = the plain formula).
   // Each sport's field has its own shape (tennis tall, basketball wide and short); phone and PC alike.
-  admin.get('/betby-size', (_req, res) => res.json({ sizes: betbySizes(), mode: betbySizeMode(), sports: BETBY_SIZE_SPORTS, enabled: !!betbyFeed?.on, trackerMsgs: trackerMsgs.slice(-10).reverse() }));
+  admin.get('/betby-size', (_req, res) => {
+    // The mini-field providers of the live BETBY games now, per sport (each can have its own size).
+    const providers = {};
+    if (betbyFeed?.on) {
+      for (const r of db.prepare("SELECT sport, external_id FROM events WHERE source = 'betby' AND status = 'live'").all()) {
+        const prov = trackerProvider(betbyFeed.trackerOf(r.external_id));
+        if (!prov) continue;
+        const k = `${r.sport}@${prov}`;
+        providers[k] = (providers[k] || 0) + 1;
+      }
+    }
+    res.json({ sizes: betbySizes(), mode: betbySizeMode(), sports: BETBY_SIZE_SPORTS, enabled: !!betbyFeed?.on, providers, trackerMsgs: trackerMsgs.slice(-10).reverse() });
+  });
   admin.post('/betby-size', (req, res) => {
     const body = req.body || {};
     // The switch: 'admin' (the sizes below, the tracker's own height ignored) or 'auto' (the tracker's height, the sizes ignored).
     if (body.mode === 'admin' || body.mode === 'auto') setSetting(db, 'betby.sizeMode', body.mode);
     const saved = { ...betbySizes() };
-    for (const [sp] of BETBY_SIZE_SPORTS) {
-      if (body[sp] === undefined || body[sp] === null) continue;
-      const v = Number(body[sp]);
-      if (Number.isFinite(v)) saved[sp] = Math.max(40, Math.min(200, Math.round(v)));
+    const sports = new Set(BETBY_SIZE_SPORTS.map(([sp]) => sp));
+    for (const [k, raw] of Object.entries(body)) {
+      // A sport, or one provider's mini-field in a sport ("basquetebol@statscore").
+      const m = SIZE_KEY.exec(k);
+      if (!(sports.has(k) || (m && sports.has(m[1])))) continue;
+      if (raw === null) { delete saved[k]; continue; }
+      const v = Number(raw);
+      if (Number.isFinite(v)) saved[k] = Math.max(40, Math.min(200, Math.round(v)));
     }
     setSetting(db, 'betby.sizes', saved);
     res.json({ sizes: saved, mode: betbySizeMode() });

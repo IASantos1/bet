@@ -2975,14 +2975,29 @@ document.addEventListener('click', async (e) => {
         : withH.length ? `✅ sim (${withH.map((x) => `${esc(x.sport)}: ${x.height}px`).slice(0, 5).join(' · ')}) — o modo Automático funciona.`
           : '❌ não — chegam mensagens, mas sem altura; o modo Automático fica no tamanho normal. Use o Tamanho do admin.'}
         ${msgs.length ? `<details><summary>Últimas mensagens (${msgs.length})</summary><small>${msgs.map((x) => `${esc(x.at)} · ${esc(x.sport)} · ${esc(x.sample)}`).join('<br>')}</small></details>` : ''}</div>`;
-      $('#bsOut').innerHTML = sw + diag + (d.sports || []).map(([sp, label]) => {
+      const provs = d.providers || {};
+      const provNote = Object.keys(provs).length ? `<p class="muted">Modelos de minicampo nos jogos ao vivo agora (cada fornecedor desenha o seu): ${Object.entries(provs).map(([k, n]) => `${esc(k.replace('@', ' · '))} (${n})`).join(', ')}. Cada um tem a sua linha abaixo; sem valor próprio usa o do desporto.</p>`
+        : '<p class="muted">Sem jogos BETBY ao vivo com minicampo agora: os tamanhos por fornecedor aparecem aqui quando houver.</p>';
+      const provRows = (sp, label) => Object.keys({ ...provs, ...Object.fromEntries(Object.keys(sizes).filter((k) => k.includes('@')).map((k) => [k, 0])) })
+        .filter((k) => k.startsWith(`${sp}@`)).sort().map((k) => {
+          const own = Number(sizes[k]);
+          const v = Number.isFinite(own) ? own : (Number.isFinite(Number(sizes[sp])) ? Number(sizes[sp]) : 100);
+          const prov = k.split('@')[1];
+          return `<div class="bs-row bs-sub" data-sport="${esc(k)}">
+          <span class="bs-name">${esc(label)} · ${esc(prov)}${Number.isFinite(own) ? '' : ' <small class="muted">(usa o do desporto)</small>'}</span>
+          <input type="range" data-bs="${esc(k)}" min="40" max="200" step="1" value="${v}">
+          <b class="bs-out" id="bsOut-${esc(k)}">${v}%</b>
+          <button class="primary-btn btn-sm" data-action="betby-size-save" data-sport="${esc(k)}">Guardar</button>
+          <span class="muted bs-msg" id="bsMsg-${esc(k)}"></span></div>`;
+        }).join('');
+      $('#bsOut').innerHTML = sw + diag + provNote + (d.sports || []).map(([sp, label]) => {
         const v = Number.isFinite(Number(sizes[sp])) ? Number(sizes[sp]) : 100;
         return `<div class="bs-row" data-sport="${esc(sp)}">
           <span class="bs-name">${esc(label)}</span>
           <input type="range" data-bs="${esc(sp)}" min="40" max="200" step="1" value="${v}">
           <b class="bs-out" id="bsOut-${esc(sp)}">${v}%</b>
           <button class="primary-btn btn-sm" data-action="betby-size-save" data-sport="${esc(sp)}">Guardar</button>
-          <span class="muted bs-msg" id="bsMsg-${esc(sp)}"></span></div>`;
+          <span class="muted bs-msg" id="bsMsg-${esc(sp)}"></span></div>${provRows(sp, label)}`;
       }).join('') || '<p class="muted">Importador BETBY desligado.</p>';
     } catch (err) { toast('Erro', err.message, 'error'); }
     return;
@@ -2996,7 +3011,7 @@ document.addEventListener('click', async (e) => {
     return;
   }
   if (action === 'betby-size-save') {
-    const sp = actionEl.dataset.sport; const msg = $(`#bsMsg-${sp}`); const inp = $(`input[data-bs="${sp}"]`);
+    const sp = actionEl.dataset.sport; const msg = document.getElementById(`bsMsg-${sp}`); const inp = [...document.querySelectorAll('input[data-bs]')].find((x) => x.dataset.bs === sp);
     const v = Number(inp?.value) || 100;
     try {
       await api('/api/admin/betby-size', { method: 'POST', body: { [sp]: v } });

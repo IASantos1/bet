@@ -7812,9 +7812,24 @@ function betbyWidget(e) {
 // The admin's switch: 'admin' = the per-sport sizes only (the tracker's height messages ignored); 'auto' = the
 // tracker's own height only (the sizes ignored). One never mixes with the other.
 const betbyAutoSize = () => state.config?.betbyTracker?.sizeMode === 'auto';
+// The provider drawing the mini-field (statscore, betgenius, oddin…), from its address: each has its own layout.
+function betbyProvider(url) {
+  try {
+    const u = new URL(String(url || ''));
+    const p = u.searchParams.get('providers');
+    if (p) { const id = String(JSON.parse(p)?.id || '').toLowerCase(); if (/^[a-z0-9_-]{2,20}$/.test(id)) return id; }
+    const host = u.hostname.toLowerCase().split('.');
+    return host.length >= 2 ? host[host.length - 2] : null;
+  } catch { return null; }
+}
 function betbySizePct() {
   if (betbyAutoSize()) return null;
-  const pct = Number(state.config?.betbyTracker?.sizes?.[state.match.data?.sport]);
+  const sizes = state.config?.betbyTracker?.sizes || {};
+  const sport = state.match.data?.sport;
+  const prov = betbyProvider(state.match.betbyUrl);
+  const own = Number(prov ? sizes[`${sport}@${prov}`] : NaN);
+  if (Number.isFinite(own) && own > 0) return own;
+  const pct = Number(sizes[sport]);
   return Number.isFinite(pct) && pct > 0 ? pct : null;
 }
 function sizeBetbyFrame(frame) {
