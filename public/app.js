@@ -7241,7 +7241,12 @@ function marketBlocks(e, markets) {
         // few other options ("Outro resultado"…) underneath, one per row.
         const scoreSels = sels.filter((s) => SCORE_LABEL.test(displaySelectionLabel(s.label)));
         const others = sels.filter((s) => !SCORE_LABEL.test(displaySelectionLabel(s.label)));
-        const sc = scoreSels.map((s) => { const [a, b] = displaySelectionLabel(s.label).match(/\d+/g).map((n) => Number(n)); return { s, a, b }; });
+        // Football: up to 5 goals a side (5:0 · 5:5 · 0:5); once the game passes that, the higher scores come in
+        // (one goal ahead of the side with most, so the next goal's result is already there).
+        const most = Math.max(Number(e.homeScore) || 0, Number(e.awayScore) || 0);
+        const cap = e.sport === 'futebol' ? Math.max(5, most + 1) : Infinity;
+        const sc = scoreSels.map((s) => { const [a, b] = displaySelectionLabel(s.label).match(/\d+/g).map((n) => Number(n)); return { s, a, b }; })
+          .filter((x) => x.a <= cap && x.b <= cap);
         const home = sc.filter((x) => x.a > x.b).sort((x, y) => x.a - y.a || x.b - y.b);
         const draw = sc.filter((x) => x.a === x.b).sort((x, y) => x.a - y.a);
         const away = sc.filter((x) => x.a < x.b).sort((x, y) => x.b - y.b || x.a - y.a);
