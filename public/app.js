@@ -7841,6 +7841,13 @@ function sizeBetbyFrame(frame) {
 }
 function betbyMsgHeight(data) {
   if (typeof data === 'number') return data;
+  // BETBY's own frame: { source: 'bt-frame', message: { type: 'bt-frame-height-changed', payload: 413.01 } }.
+  const msg = data && typeof data === 'object' ? data.message : null;
+  if (msg && typeof msg === 'object' && /height/i.test(String(msg.type || ''))) {
+    const h = Number(msg.payload?.height ?? msg.payload);
+    return Number.isFinite(h) ? h : NaN;
+  }
+  if (msg && typeof msg === 'object') return NaN; // other bt-frame messages (loaded, widget loaded…)
   if (data && typeof data === 'object') return Number(data.height ?? data.frameHeight ?? data.scrollHeight ?? data?.payload?.height ?? NaN);
   if (typeof data === 'string' && /height/i.test(data)) {
     try { const o = JSON.parse(data); const h = Number(o.height ?? o.frameHeight ?? NaN); if (Number.isFinite(h)) return h; } catch { /* not JSON */ }
