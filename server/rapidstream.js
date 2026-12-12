@@ -319,7 +319,7 @@ export function createVideoProxy({ secret = randomBytes(32), ttlSeconds = 4 * 36
   /** Express handler: fetches the signed target; playlists are rewritten, segments streamed through. */
   async function handle(req, res) {
     const t = open(req.query.t);
-    if (!t) return res.status(403).end();
+    if (!t) return fail(res, 'https://bet62/', 403, 'endereço do vídeo inválido ou expirado (do nosso lado)');
     const hdr = { referer: t.r || null, ua: t.a || null };
     // The relay's copy first (playlist and segments kept a few seconds ahead); the host otherwise.
     if (relay) {
@@ -375,7 +375,7 @@ export function createVideoProxy({ secret = randomBytes(32), ttlSeconds = 4 * 36
     body.pipe(res);
   }
 
-  return { sign, open, rewrite, handle, failures: () => [...failures] };
+  return { sign, open, rewrite, handle, fail, failures: () => [...failures] };
 }
 
 /**

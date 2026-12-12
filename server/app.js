@@ -1694,10 +1694,17 @@ export function createApp(db, {
   // Our server keeps each watched stream a few seconds ahead (the host's slow moments do not reach
   // the player, and many viewers of one game cost one fetch per segment).
   const streamRelay = rapidStream?.enabled ? createStreamRelay() : null;
-  const videoProxy = createVideoProxy({ relay: streamRelay });
+  // The signing key is kept in the database: video addresses handed out before a restart / deploy still open.
+  const videoSecret = (() => {
+    let k = getSetting(db, 'video.proxySecret', null);
+    if (typeof k !== 'string' || k.length < 32) { k = randomBytes(32).toString('hex'); setSetting(db, 'video.proxySecret', k); }
+    return Buffer.from(k, 'hex');
+  })();
+  const videoProxy = createVideoProxy({ relay: streamRelay, secret: videoSecret });
   app.get('/api/tv/p', (req, res, next) => {
     if (!rapidStream?.enabled) return res.status(404).end();
-    if (videoGate(req)) return res.status(403).end();
+    const gate = videoGate(req);
+    if (gate) return videoProxy.fail(res, 'https://bet62/', 403, `jogador sem acesso ao vídeo (${gate.reason})`);
     videoProxy.handle(req, res).catch(next);
   });
 
