@@ -316,7 +316,7 @@ export const config = {
   // proxy (every fetch goes direct). STREAM_PROXY_HOSTS = host suffixes that go through the proxy.
   streamProxy: {
     url: unquote(env.STREAM_PROXY_URL),
-    hosts: (unquote(env.STREAM_PROXY_HOSTS) || 'ebaclofen.org,football-live-stream.online').split(',').map((h) => h.trim()).filter(Boolean),
+    hosts: (unquote(env.STREAM_PROXY_HOSTS) || 'ebaclofen.org,losartang.org,football-live-stream.online').split(',').map((h) => h.trim()).filter(Boolean),
   },
   // BETBY tracker (minicampo) — ONLY the live mini-field, read in the visitor's browser from the BETBY
   // public per-brand feeds; it never touches our odds, markets, bets or settlement (those stay 100%
