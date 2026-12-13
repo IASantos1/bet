@@ -3864,7 +3864,10 @@ export function createApp(db, {
   // Games far ahead: how far BETBY's pre-match goes and which routes carry games 120 / 180 days ahead.
   // BETBY demo websockets (odds 'ws_new', play tracker): connect a few seconds and show what comes.
   admin.get('/betby/market/:id', async (req, res, next) => {
-    try { res.json(betbyCollector?.marketInfo ? await betbyCollector.marketInfo(req.params.id) : { error: 'Coletor BETBY não iniciado.' }); }
+    try {
+      if (!betbyCollector?.marketInfo) return res.json({ error: 'Coletor BETBY não iniciado.' });
+      res.json({ ...(await betbyCollector.marketInfo(req.params.id)), full: betbyFeed?.fullSample?.(String(req.params.id).replace(/\D/g, '')) || [] });
+    }
     catch (err) { next(err); }
   });
   admin.post('/betby/ws-probe', async (req, res, next) => {

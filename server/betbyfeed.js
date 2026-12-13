@@ -904,7 +904,27 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   const hides = (e) => e?.source === SOURCE && !!leagueReason(e, { ...rulesFor(block, e.sport, e.competition), ...(e.away ? {} : { leagues: null }) });
   /** How many markets one of our BETBY games has open besides the main one, or undefined when not known. */
   const marketCount = (eventId) => openCount.get(eventId);
+  /**
+   * Admin: one market as it comes in the per-game full lists (raw) and what our naming makes of it — to see why
+   * a market stays "unnamed".
+   */
+  function fullSample(marketId) {
+    const id = String(marketId);
+    const out = [];
+    for (const [evId, f] of full) {
+      const m = f?.markets?.[id];
+      if (!m) continue;
+      const ev = betby.stores.live.get(evId) || betby.stores.prematch.get(evId) || { id: evId };
+      const [variant, outcomes] = Object.entries(m)[0] || [];
+      const named = betby.namedMarket?.(ev, id, variant);
+      out.push({ game: evId, variants: Object.keys(m).slice(0, 4), raw: JSON.stringify(m).slice(0, 400),
+        named: named ? { name: named.name, outcomes: Object.keys(outcomes || {}).slice(0, 6).map((o) => `${o} → ${named.outcome(o) ?? '∅'}`) } : null,
+        result: specialMarket(id, variant, outcomes || {}, named, null).map((x) => x.code).slice(0, 6) });
+      if (out.length >= 3) break;
+    }
+    return out;
+  }
   /** In play, the prices that left the page for one of our BETBY games (Set of 'market|code'), or undefined. */
   const goneOf = (eventId) => goneSel.get(eventId);
-  return { on, sync, enrich, touch, trackerOf, hides, marketCount, goneOf, status, liveMaxAge: () => fullFreshLive() / 1000 };
+  return { on, sync, enrich, touch, trackerOf, hides, marketCount, goneOf, status, fullSample, liveMaxAge: () => fullFreshLive() / 1000 };
 }

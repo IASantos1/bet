@@ -3044,6 +3044,8 @@ document.addEventListener('click', async (e) => {
         r.outcomes.length ? `Opções: ${r.outcomes.join(' · ')}` : 'Opções: —',
         `No feed agora: ${r.inFeed.live} jogos ao vivo · ${r.inFeed.prematch} pré-jogo`,
         ...r.inFeed.samples.map((x) => `  ${x.game} → linhas ${x.lines.join(', ')}\n    ${x.sample}`),
+        `Nas listas completas por jogo: ${(r.full || []).length} amostra(s)`,
+        ...(r.full || []).map((x) => `  jogo ${x.game} · linhas ${x.variants.join(', ')}\n    cru: ${x.raw}\n    nome: ${x.named ? `${x.named.name} · ${x.named.outcomes.join(' · ')}` : '∅ (sem nome)'}\n    no site: ${x.result.length ? x.result.join(' | ') : '∅ (nada)'}`),
       ].join('\n');
     } catch (err) { if (out) out.textContent = err.message; }
     return;
