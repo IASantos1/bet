@@ -144,8 +144,6 @@ const HEADERS = (hdr, referer) => ({
   Accept: '*/*',
 });
 
-const SEGMENT_TAG = /^#EXT(INF|-X-(DISCONTINUITY|PROGRAM-DATE-TIME|KEY|MAP|BYTERANGE|GAP))\b/;
-
 /** Segment addresses of a media playlist, in order (none for a master playlist). */
 export function mediaSegments(text, base) {
   const out = [];
@@ -217,8 +215,10 @@ export function createStreamRelay({ fetchImpl = globalThis.fetch, everyMs = 1000
   }
 
   /**
-   * The media playlist from the relay, cut before its first segment not yet here (the player never
-   * waits on the host for one); null when this is no media playlist or the relay cannot help.
+   * The media playlist from the relay, as the host gave it: its segments are already being fetched
+   * above (all at once), and a player that reads ahead on them fills its buffer as on any live
+   * stream rather than stalling the moment the ready window runs short. `null` when this is no media
+   * playlist, or the relay cannot help (the proxy then reads the host itself).
    */
   async function playlist(url, hdr) {
     let st = streams.get(url);
@@ -230,31 +230,9 @@ export function createStreamRelay({ fetchImpl = globalThis.fetch, everyMs = 1000
     }
     st.lastAsk = Date.now();
     if (!st.at) await st.round;
+    // A master playlist (or one the host stopped answering) is left to the proxy's own fetch.
     if (st.master || !st.at || Date.now() - st.at > 20_000) { if (st.master) streams.delete(url); return null; }
-    // At the start the playlist's segments are worth waiting for (6 s at most): the player then
-    // starts with a full window rather than one segment.
-    if (!st.served) {
-      const all = st.list.map((u) => st.segs.get(u)?.promise).filter(Boolean);
-      await Promise.race([Promise.all(all), new Promise((r) => { setTimeout(r, 6000).unref?.(); })]);
-      st.served = true;
-    }
-    const ready = new Set(st.list.filter((u) => st.segs.get(u)?.settled));
-    if (!ready.size) return null;
-    // Header lines as they are; each segment with its own tags, up to the first one not here yet.
-    const out = [];
-    let pending = [];
-    for (const line of st.text.split(/\r?\n/)) {
-      if (line.trim() && !line.startsWith('#')) {
-        let abs = null;
-        try { abs = new URL(line.trim(), st.base).href; } catch { /* skipped */ }
-        if (!abs || !ready.has(abs)) break;
-        out.push(...pending, line);
-        pending = [];
-      } else if (SEGMENT_TAG.test(line)) pending.push(line);
-      else if (line.trim()) out.push(line);
-    }
-    if (!out.some((l) => l.trim() && !l.startsWith('#'))) return null;
-    return { text: out.join('\n') + '\n', base: st.base };
+    return { text: st.text, base: st.base };
   }
 
   /** A segment the relay holds (waiting for one on its way); null when it has none. */
