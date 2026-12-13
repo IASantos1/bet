@@ -63,6 +63,7 @@ export function betbyResult(ev, matchStatus = null) {
     first: p1 ? { home: p1[0], away: p1[1] } : null,
     halves: periods.length,
     overtime: !!reg || !!ev.wh_overtime || matchStatus === 110 || matchStatus === 120,
+    sport: ev.sport || null, periods, home: ev.home || '', away: ev.away || '', retired: !!ev.retired,
   };
 }
 
@@ -112,7 +113,7 @@ export function betbyDecide(leg, r, { settled = true } = {}) {
     return part && done ? winner3(part, o) : null;
   }
 
-  if (!final) return null;
+  if (!final) return betbyGeneric(leg, r);
 
   // From here on only with the game over.
   if (m === '1') {
@@ -154,6 +155,169 @@ export function betbyDecide(leg, r, { settled = true } = {}) {
     const mm = /^\s*(\d+)\s*[:-]\s*(\d+)\s*$/.exec(leg.label || '');
     if (!mm) return null;
     return Number(mm[1]) === s.regular.home && Number(mm[2]) === s.regular.away ? 'won' : 'lost';
+  }
+  return betbyGeneric(leg, r);
+}
+
+// ---------- Every sport: the Betradar outcome ids and the line's specifiers ----------
+// Betradar uses the same outcome ids in every sport: 1 / 2 / 3 home / draw / away, 4 / 5 a two-way
+// winner, 12 / 13 over / under ("total="), 1714 / 1715 a handicap ("hcp=", the home side's line),
+// 1711–1713 a european handicap ("hcp=1:0"), 9 / 10 / 11 double chance, 70 / 72 odd / even, 74 / 76
+// yes / no. The part of the match comes from the line (setnr, quarternr, periodnr, inningnr, halfnr)
+// or the market's name ("1.º set", "2.ª parte", "3.º quarto"). Only the score can decide them: a
+// market about anything else (cards, corners, players, times, races, tie-breaks…) or with another
+// specifier waits for the operator. A part is read once it is over; the whole match once it ended.
+
+// Sports whose final score counts sets (their parts count games / points).
+const SET_SPORTS = new Set(['tenis', 'voleibol', 'voleipraia', 'tenismesa', 'badminton']);
+// Played in quarters (a half is two quarters).
+const QUARTERS = new Set(['basquetebol', 'futamericano', 'netball']);
+// Their score says nothing about these markets (legs, frames, rounds, runs per innings…): the operator.
+const NO_GENERIC = new Set(['dardos', 'snooker', 'criquete', 'boxe', 'mma', 'golfe', 'formula1', 'motorismo', 'ciclismo', 'cavalos', 'atletismo', 'esqui', 'xadrez', 'surf', 'vela', 'sumo']);
+const SCORE_SPECS = new Set(['total', 'hcp', 'setnr', 'quarternr', 'periodnr', 'halfnr', 'inningnr']);
+const NOT_SCORE = /(canto|corner|cart[aã]o|cart[oõ]es|\bcards?\b|booking|amarel|vermelh|remate|shot|falta|foul|fora de jogo|offside|substitu|marcador|scorer|jogador|player|minuto|minute|pr[oó]xim|\bnext\b|[uú]ltim|\blast\b|primeir[oa] a |first to|corrida|race|\baces?\b|break|tie.?break|posse|possession|assist|kills?\b|wicket|180|checkout|exat|exact|correct|margem|margin|ambas as partes|both halves|vence (ambas|as duas|todos)|win (both|all)|a zero|to nil|clean sheet|inviolad|resto|rest of|remaining|tempo de|quando|when|qual |which|maior|highest|menor|lowest|mais alt|método|metodo|method|intervalo de|from|desde|duplo|double result|intervalo ?\/|\/ ?final|win by|(primeir[oa]s|first) \d|sequ[eê]ncia|streak|seguid|in a row|consecutiv|pontos? (de|no) servi|serve|deuce|\b40\b|super ?over|power ?play)/i;
+const INCL_OT = /(prolongamento|overtime|incl|extra|penalt|super over|inc\.)/i;
+const INCL_OT_IDS = new Set(['219', '223', '225', '227', '228', '251', '340', '406']);
+
+const plainName = (v) => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+/** The part of the match a market's name is about: { kind: 'set' | 'half' | 'period', n }, or null. */
+export function partOfName(group) {
+  const g = String(group || '');
+  const ord = '\\s*\\.?\\s*(?:[ªºo°a]|st|nd|rd|th)?\\s*';
+  const set = new RegExp(`(?:^|[^\\d])(\\d)${ord}set\\b|\\bset\\s*(\\d)\\b`, 'i').exec(g);
+  if (set) return { kind: 'set', n: Number(set[1] || set[2]) };
+  const half = new RegExp(`(?:^|[^\\d])(\\d)${ord}(?:parte|tempo|half|metade)\\b`, 'i').exec(g);
+  if (half) return { kind: 'half', n: Number(half[1]) };
+  const word = /\b(primeira|primeiro|segunda|segundo|first|second)\s+(parte|tempo|half|metade)\b/i.exec(g);
+  if (word) return { kind: 'half', n: /^(primeir|first)/i.test(word[1]) ? 1 : 2 };
+  if (/\bintervalo\b|half.?time/i.test(g)) return { kind: 'half', n: 1 };
+  const per = new RegExp(`(?:^|[^\\d])(\\d)${ord}(?:quarto|quarter|per[ií]odo|period|entrada|inning)\\b`, 'i').exec(g);
+  return per ? { kind: 'period', n: Number(per[1]) } : null;
+}
+
+const okPair = (x) => Array.isArray(x) && Number.isInteger(x[0]) && Number.isInteger(x[1]);
+const tennisSetOver = (x) => {
+  if (!okPair(x)) return false;
+  const hi = Math.max(x[0], x[1]); const lo = Math.min(x[0], x[1]);
+  return (hi >= 6 && hi - lo >= 2) || (hi === 7 && lo === 6);
+};
+
+/** The score a BETBY market is about ({ home, away }), or null when it cannot be read (yet). */
+function scopeScore(r, sp, group, marketId) {
+  const sport = r.sport;
+  const periods = Array.isArray(r.periods) ? r.periods : [];
+  const final = r.status === 'finished';
+  const name = plainName(group);
+  const spec = ['setnr', 'quarternr', 'periodnr', 'inningnr'].find((k) => sp[k] !== undefined);
+  const byName = partOfName(group);
+  let kind = null; let n = 0;
+  if (sp.halfnr !== undefined) { kind = 'half'; n = Number(sp.halfnr); }
+  else if (spec) { kind = 'period'; n = Number(sp[spec]); }
+  else if (byName) {
+    if (byName.kind === 'half' && SET_SPORTS.has(sport)) return null;
+    kind = byName.kind === 'set' ? 'period' : byName.kind; n = byName.n;
+  }
+  if (kind && !(n >= 1 && n <= 9)) return null;
+  if (kind === 'period') {
+    const x = periods[n - 1];
+    // Over once a later part began, or the game ended (a tennis set also has to be a finished set).
+    if (!okPair(x) || !(periods.length > n || final)) return null;
+    if (sport === 'tenis' && !tennisSetOver(x)) return null;
+    if (r.retired && periods.length === n) return null;
+    return { home: x[0], away: x[1] };
+  }
+  if (kind === 'half') {
+    if (QUARTERS.has(sport)) {
+      const a = periods[2 * n - 2]; const b = periods[2 * n - 1];
+      if (!okPair(a) || !okPair(b) || !(periods.length > 2 * n || final)) return null;
+      return { home: a[0] + b[0], away: a[1] + b[1] };
+    }
+    const x = periods[n - 1];
+    if (!okPair(x) || !(periods.length > n || final)) return null;
+    return { home: x[0], away: x[1] };
+  }
+  // The whole match: only once it ended.
+  if (!final || r.retired || !r.final) return null;
+  if (SET_SPORTS.has(sport)) {
+    // Games / points of the whole match: every part over, adding up to the final score in sets.
+    if (/\b(jogos|games|pontos|points)\b/.test(name)) {
+      if (!periods.length || !periods.every(okPair)) return null;
+      if (sport === 'tenis' && !periods.every(tennisSetOver)) return null;
+      const won = periods.filter(([h, a]) => h > a).length;
+      if (won !== r.final.home || periods.length - won !== r.final.away) return null;
+      return periods.reduce((acc, [h, a]) => ({ home: acc.home + h, away: acc.away + a }), { home: 0, away: 0 });
+    }
+    return r.final;
+  }
+  if (INCL_OT.test(name) || INCL_OT_IDS.has(String(marketId))) return r.final;
+  // Regular time: the regulation score when known; with no overtime, the final one.
+  const overtime = r.overtime || (QUARTERS.has(sport) && periods.length > 4);
+  if (!overtime) return r.regular || r.final;
+  if (r.football || sport === 'hoquei' || sport === 'andebol' || sport === 'futsal') return r.regular && r.regular !== r.final ? r.regular : null;
+  if (QUARTERS.has(sport) && periods.length >= 4 && periods.slice(0, 4).every(okPair)) {
+    return periods.slice(0, 4).reduce((acc, [h, a]) => ({ home: acc.home + h, away: acc.away + a }), { home: 0, away: 0 });
+  }
+  return null;
+}
+
+/** Any sport, any part: decided from the outcome id, the line and the score (null: the operator). */
+export function betbyGeneric(leg, r) {
+  if (!r || r.status === 'cancelled') return null;
+  if (NO_GENERIC.has(r.sport)) return null;
+  const m = String(leg.marketId);
+  const o = String(leg.outcomeId);
+  const sp = specs(leg.variant);
+  if (Object.keys(sp).some((k) => !SCORE_SPECS.has(k))) return null;
+  const group = String(leg.group || '');
+  const name = plainName(group);
+  if (NOT_SCORE.test(name) || name.includes('&')) return null;
+  const sc = scopeScore(r, sp, group, m);
+  if (!sc) return null;
+  // One side's own total ("{$competitor1} total"): the team / player named in the market.
+  const named = (team) => {
+    const t = plainName(team).trim();
+    return t.length >= 3 && new RegExp(`(^|[^a-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`).test(name);
+  };
+  const one = named(r.home) || /\b(casa|home|equipa 1|team 1|competidor 1)\b/.test(name);
+  const two = named(r.away) || /\b(fora|away|visitante|equipa 2|team 2|competidor 2)\b/.test(name);
+  if (one && two) return null;
+
+  if ((o === '12' || o === '13') && sp.total !== undefined) {
+    const line = Number(sp.total);
+    if (!Number.isFinite(line) || line < 0) return null;
+    const v = one ? sc.home : two ? sc.away : sc.home + sc.away;
+    return lineResult(line, (l) => (o === '12' ? v - l : l - v));
+  }
+  if (one || two) return null; // a side's own market of another kind: not read here
+  if ((o === '1714' || o === '1715') && sp.hcp !== undefined && !String(sp.hcp).includes(':')) {
+    const h = Number(sp.hcp);
+    if (!Number.isFinite(h)) return null;
+    const margin = sc.home - sc.away;
+    return o === '1714' ? lineResult(h, (l) => margin + l) : lineResult(-h, (l) => -margin + l);
+  }
+  if (['1711', '1712', '1713'].includes(o) && /^-?\d+:-?\d+$/.test(String(sp.hcp || ''))) {
+    const [a, b] = String(sp.hcp).split(':').map(Number);
+    return winner3({ home: sc.home + a, away: sc.away + b }, { 1711: '1', 1712: '2', 1713: '3' }[o]);
+  }
+  if (sp.total !== undefined || sp.hcp !== undefined) return null;
+  if (['1', '2', '3'].includes(o)) return winner3(sc, o);
+  if (o === '4' || o === '5') {
+    // A two-way winner: a draw is void only when the market says "draw no bet"; otherwise the operator.
+    if (sc.home === sc.away) return /(empate anula|draw no bet|\bdnb\b)/.test(name) ? 'void' : null;
+    const homeWins = sc.home > sc.away;
+    return (o === '4') === homeWins ? 'won' : 'lost';
+  }
+  if (['9', '10', '11'].includes(o)) {
+    const res = sc.home > sc.away ? '1' : sc.home < sc.away ? '3' : '2';
+    return { 9: ['1', '2'], 10: ['1', '3'], 11: ['2', '3'] }[o].includes(res) ? 'won' : 'lost';
+  }
+  if ((o === '70' || o === '72') && /([ií]mpar|impar|\bpar\b|odd|even)/.test(name)) {
+    const odd = (sc.home + sc.away) % 2 === 1;
+    return (o === '70') === odd ? 'won' : 'lost';
+  }
+  if ((o === '74' || o === '76') && /(ambas|both)/.test(name)) {
+    const both = sc.home > 0 && sc.away > 0;
+    return (o === '74') === both ? 'won' : 'lost';
   }
   return null;
 }

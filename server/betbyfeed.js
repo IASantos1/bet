@@ -794,7 +794,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       try { tx(db, () => settleEvent(db, id, { source: 'feed', note: 'Resultado da BETBY' })); } catch (err) { log(`BETBY liquidação ${id}: ${err.message}`); }
     }
     toSettle.clear();
-    const live = db.prepare(`SELECT DISTINCT e.id, e.external_id, e.sport, e.status, e.home_score, e.away_score, e.reg_home_score, e.reg_away_score,
+    const live = db.prepare(`SELECT DISTINCT e.id, e.external_id, e.sport, e.home, e.away, e.retired, e.status, e.home_score, e.away_score, e.reg_home_score, e.reg_away_score,
         e.period_scores, e.wh_overtime, e.score_at FROM events e JOIN bet_legs l ON l.event_id = e.id AND l.status = 'open' AND l.market = 'x'
         WHERE e.source = ? AND e.status = 'live'`).all(SOURCE);
     for (const ev of live) {

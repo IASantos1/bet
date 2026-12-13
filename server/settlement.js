@@ -29,6 +29,9 @@ export function createSettlementEngine(db, {
   postponedVoidHours = 48, stuckLiveHours = 4, overdueHours = 3, noResultVoidHours = 72, specialVoidHours = 2, inPlayVarSeconds = 60, log = () => {},
 } = {}) {
   const state = { lastRun: null, lastResult: null, lastError: null };
+  // BETBY games already over with market legs still open: read once more (per run of the server) with
+  // the current rules, so legs the rules now decide are paid without waiting for the operator.
+  const betbyReread = new Set();
 
   function runOnce() {
     const now = Date.now();
@@ -41,6 +44,16 @@ export function createSettlementEngine(db, {
     ).all();
     for (const { id } of pending) {
       settled += tx(db, () => settleEvent(db, id, { source: 'engine', note: 'Liquidação de segurança (apostas em aberto)' })) > 0 ? 1 : 0;
+    }
+
+    const bbOpen = db.prepare(
+      `SELECT DISTINCT e.id FROM events e JOIN bet_legs l ON l.event_id = e.id AND l.status = 'open' AND l.market = 'x'
+        WHERE e.source = 'betby' AND e.status = 'finished' AND e.updated_at >= ?`
+    ).all(new Date(now - 14 * 24 * H).toISOString());
+    for (const { id } of bbOpen) {
+      if (betbyReread.has(id)) continue;
+      betbyReread.add(id);
+      settled += tx(db, () => settleEvent(db, id, { source: 'engine', note: 'Mercados BETBY lidos de novo' })) > 0 ? 1 : 0;
     }
 
     // In-play: goal-total legs already decided for good (an "over" passed, an "under" passed, both
