@@ -565,3 +565,10 @@ test('every real BETBY sport comes in (by its name for the less common ones); e-
   assert.equal(sportSlug('135', d), 'gaelico');
   for (const id of ['109', '200', '201', '202', '203', '999']) assert.equal(sportSlug(id, d), null);
 });
+
+test('basketball market 1 (regular-time 1X2, a draw possible) comes in as an extra market; football keeps it as the main one', () => {
+  const named = { name: '1x2 (tempo regulamentar)', player: false, outcome: (o) => ({ 1: 'Casa', 2: 'Empate', 3: 'Fora' })[o] };
+  const outcomes = { 1: { k: '1.5' }, 2: { k: '12' }, 3: { k: '2.6' } };
+  assert.equal(specialMarket('1', '', outcomes, named, 'basquetebol').length, 3);
+  assert.deepEqual(specialMarket('1', '', outcomes, named, 'futebol'), []);
+});

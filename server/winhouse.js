@@ -641,7 +641,7 @@ export const LEAGUE_TREES = {
   formula1: [], motogp: [], bowling: [], rugbyunion: [], floorball: [],
   // Sports only BETBY lists.
   voleipraia: [], futpraia: [], bandy: [], gaelico: [], hurling: [], netball: [], pesapallo: [], kabaddi: [], curling: [], xadrez: [],
-  esqui: [], motorismo: [], softbol: [], cavalos: [], atletismo: [], surf: [], sumo: [], vela: [], basquete3x3: [],
+  esqui: [], motorismo: [], softbol: [], cavalos: [], atletismo: [], surf: [], sumo: [], vela: [], basquete3x3: [], padel: [],
 };
 /** A competition name compared loosely: case, accents, dots and spaces ignored. */
 export const leagueKey = (name) => String(name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');

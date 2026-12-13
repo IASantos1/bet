@@ -40,7 +40,7 @@ const SPORT_BY_NAME = [
   [/^netball$/i, 'netball'], [/pes[aä]pallo/i, 'pesapallo'], [/^kabaddi$/i, 'kabaddi'], [/^curling$/i, 'curling'], [/^chess$/i, 'xadrez'],
   [/alpine|ski jumping|biathlon|cross.country|nordic|freestyle ski|snowboard/i, 'esqui'], [/motorsport|nascar|indycar|stock car|touring car|rally/i, 'motorismo'],
   [/^softball$/i, 'softbol'], [/trotting|horse racing/i, 'cavalos'], [/^rugby league$/i, 'raguebi'], [/^athletics$/i, 'atletismo'],
-  [/^surfing$/i, 'surf'], [/^sumo$/i, 'sumo'], [/^sailing$/i, 'vela'], [/^basketball 3x3$/i, 'basquete3x3'],
+  [/^surfing$/i, 'surf'], [/^sumo$/i, 'sumo'], [/^sailing$/i, 'vela'], [/^basketball 3x3$/i, 'basquete3x3'], [/^padel/i, 'padel'],
 ];
 const ESPORT = /e-?sports?|counter.?strike|dota|league of legends|valorant|overwatch|rainbow|call of duty|starcraft|warcraft|king of glory|mobile legends|rocket league|halo|apex|pubg|tekken|mortal kombat|street fighter|\bfc ?\d{2}\b|fifa|2k\d{2}|efootball|ebasket|cyber|slot|virtual|simulat/i;
 /** Our sport for a BETBY sport id (its name in the feed for the less common ones), or null (e-sports, unknown). */
@@ -155,7 +155,9 @@ export function shortWindow(variant) {
 }
 export function specialMarket(marketId, variant, outcomes, named, sport) {
   const id = String(marketId);
-  if (MAPPED.has(id) || !/^\d{1,6}$/.test(id) || !named) return [];
+  // Market 1 in basketball / American football / baseball is the regular-time 1X2 (a draw possible): an extra market there.
+  const regular1x2 = id === '1' && ['basquetebol', 'futamericano', 'basebol'].includes(sport);
+  if ((MAPPED.has(id) && !regular1x2) || !/^\d{1,6}$/.test(id) || !named) return [];
   if (id === '60255' || shortWindow(variant)) return [];
   if (sport === 'futebol' && named.player && named.kind) return [];
   const group = clean(named.name);
