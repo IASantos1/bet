@@ -82,6 +82,15 @@ function nameTemplate(descEntry, entry, variant) {
   return [...mine].some((k) => !theirs.has(k)) ? own : desc;
 }
 
+// Market names the catalog leaves half in English (cricket): "innings 1.º - Pakistan total" →
+// "1.ª entrada - total de corridas de Pakistan".
+function ptMarketName(name) {
+  return String(name || '')
+    .replace(/\binnings (\d+)\.º/gi, '$1.ª entrada')
+    .replace(/^(\d+\.ª entrada) - (.+) total$/i, '$1 - total de corridas de $2')
+    .replace(/^(\d+\.ª entrada) total$/i, '$1 - total de corridas');
+}
+
 // The specifiers of a feed variant ("total=2.5|hcp=-1") as a map.
 function specifiersOf(variant) {
   const out = {};
@@ -475,7 +484,7 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
       return [own, ...Object.values(vs)].filter(Array.isArray).flatMap((g) => g.flatMap((x) => (Array.isArray(x?.outcomes) ? x.outcomes : [])));
     };
     const names = [...outcomesOf(descEntry), ...outcomesOf(entry)];
-    const name = fillTemplate(nameTemplate(descEntry, entry, variant), vals);
+    const name = ptMarketName(fillTemplate(nameTemplate(descEntry, entry, variant), vals));
     const player = isPlayerType(entry.market_type);
     return {
       name, template: nameTemplate(descEntry, entry, variant), type: entry.market_type || null, player, kind: player ? kindOf(marketId, name, variant) : null,
@@ -918,5 +927,5 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     };
   }
 
-  return { on, poll, diagnose, sample, status, raw, futureProbe, wsProbe, marketInfo, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { kindOf, nameTemplate, applyDeltas, rebuild, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
+  return { on, poll, diagnose, sample, status, raw, futureProbe, wsProbe, marketInfo, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { kindOf, nameTemplate, ptMarketName, applyDeltas, rebuild, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
 }

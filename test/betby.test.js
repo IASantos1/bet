@@ -168,3 +168,10 @@ test('a team Nth scorer market is not the match first scorer (kind) and keeps it
   assert.equal(nameTemplate({ name: 'Total de cantos' }, { name: 'Total de cantos' }, 'total=8.5'), 'Total de cantos');
   assert.equal(nameTemplate({ name: 'Jogador a marcar 2+' }, { name: 'Jogador a marcar 2+' }, ''), 'Jogador a marcar 2+');
 });
+
+test('cricket innings market names read in Portuguese', () => {
+  const { ptMarketName } = make()._internal;
+  assert.equal(ptMarketName('innings 1.º - IAS Invincibles total'), '1.ª entrada - total de corridas de IAS Invincibles');
+  assert.equal(ptMarketName('innings 2.º total'), '2.ª entrada - total de corridas');
+  assert.equal(ptMarketName('Total de cantos'), 'Total de cantos');
+});
