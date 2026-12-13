@@ -333,7 +333,7 @@ export const config = {
     // nomes, para oferecermos e liquidarmos nós os mercados de jogador que a WinHouse não tem. Opt-in
     // (BETBY_COLLECT=1), pois só funciona se a BETBY tiver autorizado o IP do servidor (senão: 503 bc).
     collect: env.BETBY_COLLECT === '1' && !!unquote(env.BETBY_BRAND_ID),
-    pollMs: Math.max(5000, int(env.BETBY_POLL_MS, 15000)),
+    pollMs: Math.max(5000, int(env.BETBY_POLL_MS, 5000)),
     // Idioma do catálogo de mercados (nomes de mercado e de jogador), servido em qualquer idioma
     // independentemente do feed (ex.: pt). Separado do locale do feed (en-gb).
     marketLocale: unquote(env.BETBY_MARKET_LOCALE) || 'pt',

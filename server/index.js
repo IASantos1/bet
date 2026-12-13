@@ -296,10 +296,19 @@ if (betbyCollector.on) {
   // BETBY is asked nothing while WinHouse is the source in use (only while its open bets need their results).
   const runPoll = () => (sourceModes().betby === 'off' ? Promise.resolve() : betbyCollector.poll().then(() => { try { betbyLink.run(); } catch (err) { console.warn(`[betby-link] ${err.message}`); } })
     .then(() => betbyLink.bridge().catch((err) => console.warn(`[betby-link] GOAL API: ${err.message}`))).then(() => betbyFeed.sync())
-    .then(() => betbyFeed.enrich()).then((n) => { if (n) betbyFeed.sync(); })
+    // The full lists per game at most every 15 s (that endpoint is the one BETBY limits most).
+    .then(() => (Date.now() - lastEnrich >= 15_000 ? (lastEnrich = Date.now(), betbyFeed.enrich()) : 0)).then((n) => { if (n) betbyFeed.sync(); })
     .catch((err) => console.warn(`[betby] ${err.message}`)));
-  setTimeout(runPoll, 15_000).unref();
-  setInterval(runPoll, config.betby.pollMs).unref();
+  let lastEnrich = 0;
+  // The live feed every BETBY_POLL_MS (5 s by default), one round after the other; when BETBY refuses
+  // (HTTP 503 / rate limit) the rounds slow to 15 s for 10 minutes.
+  let slowUntil = 0;
+  const loop = () => runPoll().finally(() => {
+    const err = String(betbyCollector.status?.().lastError || '');
+    if (/\b503\b|rl-|access blocked/i.test(err)) slowUntil = Date.now() + 10 * 60_000;
+    setTimeout(loop, Date.now() < slowUntil ? Math.max(15_000, config.betby.pollMs) : config.betby.pollMs).unref();
+  });
+  setTimeout(loop, 15_000).unref();
 }
 // BETBY player bets we settle ourselves from GOAL API when the game ends (opt-in with the collector).
 const betbyBets = createBetbyBets(db, { goalApi, betby: betbyCollector, limits: config.limits, log: (m) => console.log(`[betby-bets] ${m}`) });
