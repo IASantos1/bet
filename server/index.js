@@ -16,6 +16,7 @@ import { createWinHouseTracker } from './whtracker.js';
 import { createWinHouseOddsPush, sioUrl } from './whpush.js';
 import { createWinHouseLive } from './whlive.js';
 import { createRapidStream } from './rapidstream.js';
+import { createStreamFetch } from './proxyfetch.js';
 import { createStreamedLive } from './streamedlive.js';
 import { createSportScore } from './sportscore.js';
 import { createTheSportsLive } from './thesportslive.js';
@@ -158,7 +159,9 @@ const winhouseLive = winhouse.enabled && config.winhouse.hls
 
 // Trial video source (RapidAPI), beside WinHouse's TV and independent of it.
 // With only the key the admin route tool still works (to find a new API's routes); video needs the list route too.
-const rapidStream = config.rapidStream.apiKey ? createRapidStream({ ...config.rapidStream, log: (msg) => console.warn(`[rapidapi] ${msg}`) }) : null;
+// The stream hosts go through STREAM_PROXY_URL when set (a datacentre/region block); everything else direct.
+const streamFetch = createStreamFetch(config.streamProxy);
+const rapidStream = config.rapidStream.apiKey ? createRapidStream({ ...config.rapidStream, fetchImpl: streamFetch, log: (msg) => console.warn(`[rapidapi] ${msg}`) }) : null;
 
 // Streamed.pk is a read-only live-video lookup used by the Admin test panel.
 const streamedLive = createStreamedLive();
@@ -319,7 +322,7 @@ if (betbyCollector.on && goalApi.enabled) {
   ]);
   setInterval(runSettle, 3 * 60_000).unref();
 }
-const app = createApp(db, { feed, tennis, tennisLive, sports, casino, liveSocket, settlement, propline, winhouse, winhouseFeed, winhouseTracker, winhouseLive, rapidStream, streamedLive, sportscore, thesportsLive, stripe, eupago, revolutPay, bigbang, telegram, revolut, brevo, teamLogos, goalApi, backups, sanctions, push, betbyCollector, betbyBets, betbyFeed, betbyLink, boardCacheMs: 2000, blockReservedEmails: true, adminAlerts: true });
+const app = createApp(db, { feed, tennis, tennisLive, sports, casino, liveSocket, settlement, propline, winhouse, winhouseFeed, winhouseTracker, winhouseLive, rapidStream, streamFetch, streamedLive, sportscore, thesportsLive, stripe, eupago, revolutPay, bigbang, telegram, revolut, brevo, teamLogos, goalApi, backups, sanctions, push, betbyCollector, betbyBets, betbyFeed, betbyLink, boardCacheMs: 2000, blockReservedEmails: true, adminAlerts: true });
 // Free spins played on the Palace casino that ran out of time: their money there is taken back first.
 setInterval(() => app.locals.expirePalaceSpins().catch((err) => console.warn(`free spins palace: ${err.message}`)), 5 * 60_000).unref();
 // A Palace game closed without leaving it (tab closed): its balance comes back to the wallet.

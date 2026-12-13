@@ -311,7 +311,7 @@ const parseJson = (v) => { try { return v ? JSON.parse(v) : null; } catch { retu
 // ---------- app ----------
 
 export function createApp(db, {
-  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, streamedLive = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, betbyFeed = null, betbyLink = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
+  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, streamFetch = globalThis.fetch, streamedLive = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, betbyFeed = null, betbyLink = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -1735,14 +1735,14 @@ export function createApp(db, {
   // The proxy itself: only addresses we signed, only for a player allowed to watch.
   // Our server keeps each watched stream a few seconds ahead (the host's slow moments do not reach
   // the player, and many viewers of one game cost one fetch per segment).
-  const streamRelay = rapidStream?.enabled ? createStreamRelay() : null;
+  const streamRelay = rapidStream?.enabled ? createStreamRelay({ fetchImpl: streamFetch }) : null;
   // The signing key is kept in the database: video addresses handed out before a restart / deploy still open.
   const videoSecret = (() => {
     let k = getSetting(db, 'video.proxySecret', null);
     if (typeof k !== 'string' || k.length < 32) { k = randomBytes(32).toString('hex'); setSetting(db, 'video.proxySecret', k); }
     return Buffer.from(k, 'hex');
   })();
-  const videoProxy = createVideoProxy({ relay: streamRelay, secret: videoSecret });
+  const videoProxy = createVideoProxy({ relay: streamRelay, secret: videoSecret, fetchImpl: streamFetch });
   app.get('/api/tv/p', (req, res, next) => {
     if (!rapidStream?.enabled) return res.status(404).end();
     const gate = videoGate(req);
