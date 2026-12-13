@@ -594,6 +594,9 @@ export function createRapidStream({
   const status = () => ({
     enabled, host, cachedAt: cache.at ? new Date(cache.at).toISOString() : null, matches: cache.matches.length,
     pages: cache.pages, error: cache.error, requestsToday: usage.requests, cacheSeconds,
+    // A masked fingerprint of the key in use (first 4 + last 4 + length), to compare with the RapidAPI
+    // key without ever printing the secret: a mismatched RAPIDAPI_KEY is then obvious at a glance.
+    keyHint: apiKey ? `${apiKey.slice(0, 4)}…${apiKey.slice(-4)} (${apiKey.length})` : null,
   });
 
   return { enabled, liveMatches, findMatch, streamsFor, status, raw, rank: (servers) => rankServers(servers, { fetchImpl }), probe: (server) => probeStream(server, { fetchImpl }) };
