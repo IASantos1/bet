@@ -100,3 +100,44 @@ test('football corners and cards from the statistics: an over passed in play is 
   const noFinal = betbyResult({ ...base, status: 'finished', home_score: 1, away_score: 1, match_stats: JSON.stringify({ corners: [5, 4] }), red_home: 0, red_away: 0 });
   assert.equal(d(noFinal, 166, 'total=9.5', '13', 'Total de cantos'), null);
 });
+
+test('football timeline: markets by minute, the Nth goal / corner, races, corners 1x2 / handicap / halves', () => {
+  const z = { y: [0, 0], r: [0, 0] };
+  const ticks = [
+    { t: 0, p: 1, s: [0, 0], c: [0, 0], ...z, u: 600 },
+    { t: 610, p: 1, s: [1, 0], c: [0, 0], ...z, u: 1200 }, // goal Benfica 10:10
+    { t: 1210, p: 1, s: [1, 0], c: [1, 0], ...z, u: 2000 }, // corner Benfica
+    { t: 2010, p: 1, s: [1, 0], c: [1, 1], ...z, u: 2760 }, // corner Porto (1st half stoppage seen)
+    { t: 2700, p: 1.5, s: [1, 0], c: [1, 1], ...z },
+    { t: 2700, p: 2, s: [1, 0], c: [1, 1], ...z, u: 3700 },
+    { t: 3710, p: 2, s: [1, 1], c: [1, 1], ...z, u: 4200 }, // goal Porto 61:50
+    { t: 4210, p: 2, s: [1, 1], c: [2, 1], ...z, u: 5500 }, // corner Benfica 70:10
+  ];
+  const r = betbyResult({ sport: 'futebol', home: 'Benfica', away: 'Porto', status: 'finished', home_score: 1, away_score: 1,
+    match_stats: JSON.stringify({ corners: [2, 1], yellow: [0, 0], final: true }), red_home: 0, red_away: 0, bb_ticks: JSON.stringify(ticks) });
+  const L = (marketId, variant, outcomeId, group, label = '') => betbyDecide({ marketId, variant, outcomeId, group, label }, r);
+  assert.equal(L(999, 'total=0.5|from=1|to=15', '12', 'Total de golos 1-15 min'), 'won');
+  assert.equal(L(999, 'total=0.5|from=16|to=30', '12', 'Total de golos 16-30 min'), 'lost');
+  assert.equal(L(999, 'total=0.5|from=60|to=69.59', '12', '10 min - total de golos 60-69.59'), 'won');
+  assert.equal(L(592, 'total=0.5|from=60|to=69.59', '13', '10 min - total de cantos 60-69.59'), 'won'); // the corner came at 70:10
+  assert.equal(L(8, 'goalnr=1', '6', '1.º golo', 'Benfica'), 'won');
+  assert.equal(L(8, 'goalnr=2', '8', '2.º golo', 'Porto'), 'won');
+  assert.equal(L(8, 'goalnr=3', '7', '3.º golo', 'nenhum'), 'won');
+  assert.equal(L(8, 'goalnr=3', '6', '3.º golo', 'Benfica'), 'lost');
+  assert.equal(L(162, 'cornernr=1', '6', '1.º canto', 'Benfica'), 'won');
+  assert.equal(L(999, 'cornernr=2', '6', 'Corrida para 2 cantos', 'Benfica'), 'won');
+  assert.equal(L(999, '', '1', 'Cantos 1x2'), 'won');
+  assert.equal(L(999, 'hcp=-0.5', '1714', 'Handicap de cantos'), 'won');
+  assert.equal(L(999, 'total=1.5', '12', '1.ª parte - total de cantos'), 'won');
+  assert.equal(L(999, 'total=0.5', '13', '2.ª parte - total de cantos'), 'lost');
+});
+
+test('football timeline: a gap in our reads across the window, or a game first seen under way, waits', () => {
+  const z = { y: [0, 0], r: [0, 0], c: [0, 0] };
+  const gap = [{ t: 0, p: 1, s: [0, 0], ...z, u: 600 }, { t: 1500, p: 1, s: [1, 0], ...z, u: 2700 }]; // goal somewhere 10:00–25:00
+  const r = betbyResult({ sport: 'futebol', home: 'A1', away: 'B1', status: 'finished', home_score: 1, away_score: 0, bb_ticks: JSON.stringify(gap) });
+  assert.equal(betbyDecide({ marketId: 999, variant: 'total=0.5|from=1|to=15', outcomeId: '12', group: 'Total de golos 1-15 min', label: '' }, r), null);
+  const late = [{ t: 1800, p: 1, s: [1, 0], ...z, u: 2700 }];
+  const r2 = betbyResult({ sport: 'futebol', home: 'A1', away: 'B1', status: 'finished', home_score: 1, away_score: 0, bb_ticks: JSON.stringify(late) });
+  assert.equal(betbyDecide({ marketId: 8, variant: 'goalnr=1', outcomeId: '6', group: '1.º golo', label: 'A1' }, r2), null);
+});

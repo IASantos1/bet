@@ -40,6 +40,10 @@ const TOTALS = {
 };
 
 const int = (v) => (Number.isInteger(v) ? v : null);
+function ticksOfRaw(raw) {
+  if (Array.isArray(raw)) return raw;
+  try { const v = JSON.parse(raw || 'null'); return Array.isArray(v) ? v : null; } catch { return null; }
+}
 /** The game's statistics as kept in events.match_stats ({ corners: [h, a], yellow: [h, a], final }), or null. */
 function statsOf(raw) {
   let st = raw;
@@ -71,6 +75,7 @@ export function betbyResult(ev, matchStatus = null) {
     overtime: !!reg || !!ev.wh_overtime || matchStatus === 110 || matchStatus === 120,
     sport: ev.sport || null, periods, home: ev.home || '', away: ev.away || '', retired: !!ev.retired,
     stats: statsOf(ev.match_stats),
+    ticks: ticksOfRaw(ev.bb_ticks),
     red: Number.isInteger(ev.red_home) && Number.isInteger(ev.red_away) ? [ev.red_home, ev.red_away] : null,
   };
 }
@@ -319,9 +324,187 @@ function statDecide(leg, r) {
   return null;
 }
 
+// ---------- Football by the game's timeline (events.bb_ticks, recorded in play) ----------
+// Each tick: { t: clock seconds, u?: last seen so, p: 1 | 1.5 (half time) | 2 | 3 (extra time), s / c / y / r:
+// [home, away] goals / corners / yellows / reds }. Read for: markets by minute ("from=1|to=15",
+// "from=60|to=69.59"), the Nth goal / corner / card, races to N, and corners / cards 1x2, handicap
+// and halves. A count is only used where the timeline saw it happen (a gap in our reads across the
+// moment that matters, or a game first seen already under way, leaves the market to the operator).
+const H1_END = 45 * 60 - 1; const H2_END = 90 * 60 - 1;
+const effOf = (k, t) => (k.p <= 1.5 ? Math.min(t, H1_END) : k.p === 2 ? Math.min(Math.max(t, 45 * 60), H2_END) : null);
+const keyOfName = (name) => (/\bcantos?\b|corner/.test(name) ? 'c' : /cartao|cartoes|booking|\bcards?\b/.test(name) ? 'k' : /golo|golos|goal|marca|score/.test(name) ? 's' : null);
+const valOf = (k, key) => {
+  if (key === 'k') { const y = k.y; const rr = k.r || [0, 0]; return Array.isArray(y) ? [y[0] + rr[0], y[1] + rr[1]] : null; }
+  const v = k[key]; return Array.isArray(v) && Number.isInteger(v[0]) && Number.isInteger(v[1]) ? v : null;
+};
+/** The [home, away] count at clock second `sec` of regular time, or null when not known for sure. */
+export function countAt(ticks, key, sec) {
+  const list = (ticks || []).filter((k) => k.p <= 2 && valOf(k, key));
+  if (!list.length) return null;
+  let prev = null; let next = null;
+  for (const k of list) { if (effOf(k, k.t) <= sec) prev = k; else { next = k; break; } }
+  if (!prev) {
+    // Before the first read: known only when the first read still had nothing.
+    const v = valOf(list[0], key);
+    return v[0] === 0 && v[1] === 0 ? [0, 0] : null;
+  }
+  const v = valOf(prev, key);
+  if (!next) {
+    // After the last read: only up to where it was last seen so (or the game is over).
+    return effOf(prev, prev.u ?? prev.t) >= sec || prev.done ? v : null;
+  }
+  const nv = valOf(next, key);
+  if (nv[0] === v[0] && nv[1] === v[1]) return v;
+  // It changed between the two reads: fine when they were close (it happened right at the next one).
+  const seen = effOf(prev, prev.u ?? prev.t);
+  return seen >= sec || effOf(next, next.t) - seen <= 90 ? v : null;
+}
+/** The regular-time events of a kind in order: 'home' / 'away' per event, or null where two came in one read. */
+function orderOf(ticks, key) {
+  const list = (ticks || []).filter((k) => k.p <= 2 && valOf(k, key));
+  if (!list.length) return null;
+  const first = valOf(list[0], key);
+  if (first[0] !== 0 || first[1] !== 0) return null;
+  const out = []; let last = first;
+  for (const k of list.slice(1)) {
+    const v = valOf(k, key);
+    const dh = v[0] - last[0]; const da = v[1] - last[1];
+    if (dh < 0 || da < 0) return null; // taken back (VAR): the order is not sure
+    if (dh + da === 1) out.push(dh ? 'home' : 'away');
+    else if (dh + da > 1) for (let i = 0; i < dh + da; i += 1) out.push(null);
+    last = v;
+  }
+  return out;
+}
+/** A selection naming a side: 'home' | 'away' | 'none' | null. */
+function sideOfLabel(label, r) {
+  const l = plainName(label).trim();
+  if (!l) return null;
+  if (/^(nenhum|nenhuma|none|sem golo|no goal|ninguem|neither)/.test(l)) return 'none';
+  if (namedIn(l, r.home) || /^(1|casa|home)$/.test(l)) return 'home';
+  if (namedIn(l, r.away) || /^(2|fora|away)$/.test(l)) return 'away';
+  return null;
+}
+function windowOf(sp) {
+  if (sp.from === undefined || sp.to === undefined) return null;
+  const f = Number(sp.from); const to = String(sp.to);
+  if (!Number.isFinite(f)) return null;
+  if (to.includes('.')) { const [m, ss] = to.split('.').map(Number); return { start: f * 60, end: m * 60 + Math.min(59, ss || 0) }; }
+  const tm = Number(to); return Number.isFinite(tm) ? { start: Math.max(0, (f - 1) * 60), end: tm * 60 - 1 } : null;
+}
+function timelineDecide(leg, r) {
+  if (r.sport !== 'futebol' && r.sport !== 'futsal') return undefined;
+  const sp = specs(leg.variant);
+  const name = plainName(leg.group);
+  const o = String(leg.outcomeId);
+  const win = windowOf(sp);
+  const nthKey = Object.keys(sp).find((k) => /^(goal|corner|booking|card)nr$/.test(k));
+  const race = /corrida|race to|primeir[oa] a chegar/.test(name);
+  const statWord = /\bcantos?\b|corner|cartao|cartoes|booking|\bcards?\b/.test(name);
+  const statShape = statWord && (/(1x2|handicap)/.test(name) || (partOfName(leg.group)?.kind === 'half'));
+  if (!win && !nthKey && !race && !statShape) return undefined;
+  if (/prolongamento|overtime|extra|penalt|incl/.test(name)) return null;
+  const ticks = r.ticks;
+  // No timeline: corners / cards shapes fall back to the statistics (statDecide); the rest waits.
+  if (!Array.isArray(ticks) || !ticks.length) return !win && !nthKey && !race ? undefined : null;
+  const key = keyOfName(name) || (nthKey === 'goalnr' ? 's' : nthKey === 'cornernr' ? 'c' : nthKey ? 'k' : 's');
+  const finalReg = r.status === 'finished' && !r.overtime;
+  const lastSeen = Math.max(...ticks.filter((k) => k.p <= 2).map((k) => effOf(k, k.u ?? k.t)), -1);
+  const doneAt = (sec) => finalReg || lastSeen >= sec || (r.status === 'finished' && r.overtime);
+  const at = (sec) => (finalReg && sec >= H2_END ? (countAt(ticks, key, H2_END) || countAt(ticks.map((k, i) => (i === ticks.length - 1 ? { ...k, done: true } : k)), key, sec)) : countAt(ticks, key, sec));
+  const one = namedIn(name, r.home); const two = namedIn(name, r.away);
+  if (one && two) return null;
+
+  // By minute: the count inside the window.
+  if (win) {
+    if (Object.keys(sp).some((k) => !['from', 'to', 'total'].includes(k))) return null;
+    const before = win.start > 0 ? at(win.start - 1) : [0, 0];
+    if (!before) return null;
+    const nowSec = Math.min(win.end, lastSeen);
+    const upto = at(nowSec);
+    if (!upto) return null;
+    const inW = [upto[0] - before[0], upto[1] - before[1]];
+    const v = one ? inW[0] : two ? inW[1] : inW[0] + inW[1];
+    const over = doneAt(win.end);
+    if ((o === '12' || o === '13') && sp.total !== undefined) {
+      const line = Number(sp.total);
+      if (!Number.isFinite(line)) return null;
+      if (v > line) return o === '12' ? 'won' : 'lost';
+      return over && key !== 'k' ? lineResult(line, (l) => (o === '12' ? v - l : l - v)) : null;
+    }
+    if (['1', '2', '3'].includes(o) && sp.total === undefined && over && !one && !two) return winner3({ home: inW[0], away: inW[1] }, o);
+    return null;
+  }
+
+  // The Nth goal / corner / card: who got it (or none).
+  if (nthKey && !race) {
+    const n = Number(sp[nthKey]);
+    const order = orderOf(ticks, key);
+    if (!order || !(n >= 1)) return null;
+    const side = sideOfLabel(leg.label, r);
+    if (!side) return null;
+    if (order.length >= n) {
+      const who = order[n - 1];
+      if (!who) return null;
+      return side === who ? 'won' : 'lost';
+    }
+    if (finalReg) return side === 'none' ? 'won' : 'lost';
+    return null;
+  }
+
+  // Race to N: who reaches N first (or none).
+  if (race) {
+    const n = Number(sp.total ?? Object.entries(sp).find(([k]) => /nr$/.test(k))?.[1]);
+    const order = orderOf(ticks, key);
+    const side = sideOfLabel(leg.label, r);
+    if (!order || !(n >= 1) || !side) return null;
+    let h = 0; let a = 0;
+    for (const who of order) {
+      if (!who) return null;
+      if (who === 'home') h += 1; else a += 1;
+      if (h >= n || a >= n) return side === (h >= n ? 'home' : 'away') ? 'won' : 'lost';
+    }
+    return finalReg ? (side === 'none' ? 'won' : 'lost') : null;
+  }
+
+  // Corners / cards: 1x2, handicap, halves (regular time).
+  const part = partOfName(leg.group);
+  let sc = null;
+  if (part?.kind === 'half') {
+    const ht = doneAt(H1_END + 1) ? at(H1_END) : null;
+    if (part.n === 1) sc = ht;
+    else if (part.n === 2 && finalReg) { const ft = at(H2_END); sc = ht && ft ? [ft[0] - ht[0], ft[1] - ht[1]] : null; }
+  } else if (finalReg) sc = at(H2_END);
+  if (!sc) {
+    // A half's total already passed in play.
+    if (part?.kind === 'half' && (o === '12' || o === '13') && sp.total !== undefined && r.status === 'live') {
+      const base = part.n === 2 ? at(H1_END) : [0, 0];
+      const cur = at(lastSeen);
+      if (!base || !cur || (part.n === 1 && lastSeen > H1_END) || (part.n === 2 && lastSeen <= H1_END)) return null;
+      const v = one ? cur[0] - base[0] : two ? cur[1] - base[1] : cur[0] + cur[1] - base[0] - base[1];
+      return v > Number(sp.total) ? (o === '12' ? 'won' : 'lost') : undefined;
+    }
+    return undefined;
+  }
+  const score = { home: sc[0], away: sc[1] };
+  if (key === 'k' && Array.isArray(r.red) && r.red[0] + r.red[1] > 0) return null; // a red counts 2: the operator
+  if ((o === '12' || o === '13') && sp.total !== undefined) {
+    const v = one ? sc[0] : two ? sc[1] : sc[0] + sc[1];
+    return lineResult(Number(sp.total), (l) => (o === '12' ? v - l : l - v));
+  }
+  if ((o === '1714' || o === '1715') && sp.hcp !== undefined && !String(sp.hcp).includes(':')) {
+    const hh = Number(sp.hcp); const margin = sc[0] - sc[1];
+    return o === '1714' ? lineResult(hh, (l) => margin + l) : lineResult(-hh, (l) => -margin + l);
+  }
+  if (['1', '2', '3'].includes(o)) return winner3(score, o);
+  return null;
+}
+
 /** Any sport, any part: decided from the outcome id, the line and the score (null: the operator). */
 export function betbyGeneric(leg, r) {
   if (!r || r.status === 'cancelled') return null;
+  const tl = timelineDecide(leg, r);
+  if (tl !== undefined) return tl;
   const stat = statDecide(leg, r);
   if (stat !== undefined) return stat;
   if (NO_GENERIC.has(r.sport)) return null;

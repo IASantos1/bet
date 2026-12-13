@@ -307,6 +307,18 @@ export function statusOf(state) {
   return null; // 8 postponed: kept as it was (the settlement engine voids it after its wait)
 }
 
+// Sports whose games keep a timeline (betbysettle.js reads it for markets by minute, Nth goal, races…).
+const TIMELINE_SPORTS = new Set(['futebol', 'futsal']);
+/** The match clock in seconds (BETBY's match_time plus the time run since its stamp), or null. */
+export function clockSecs(state, now = Date.now()) {
+  const c = state?.clock;
+  const m = /^(\d+):(\d{2})$/.exec(String(c?.match_time || ''));
+  if (!m) return null;
+  let secs = Number(m[1]) * 60 + Number(m[2]);
+  if (!c.stopped && Number.isFinite(Number(c.timestamp))) secs += Math.max(0, Math.min(600, (now - Number(c.timestamp)) / 1000));
+  return secs;
+}
+
 /** The clock shown, from the match status and the running clock: "63'", "45+2'", "Intervalo", "Prol. 98'", "Pénaltis". */
 export function clockOf(sport, state, now = Date.now()) {
   const ms = Number(state?.match_status);
@@ -537,6 +549,31 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   const goneSel = new Map(); // our event id → Set of 'market|code'
   const closedSince = new Map(); // our event id → Map('market|code' → since when it is closed)
 
+  // The game's timeline (football / futsal in play): one tick per change of the score, corners, cards or
+  // half, with the clock in seconds — { t, p (1, 1.5 half time, 2, 3 extra time), s, c, y, r }.
+  const ticksOf = new Map(); // our event id → ticks
+  const readTicks = db.prepare('SELECT bb_ticks FROM events WHERE id = ?');
+  const writeTicks = db.prepare('UPDATE events SET bb_ticks = ? WHERE id = ?');
+  function recordTick(id, st, sc, t) {
+    let list = ticksOf.get(id);
+    if (!list) { try { list = JSON.parse(readTicks.get(id)?.bb_ticks || '[]'); } catch { list = []; } ticksOf.set(id, list); }
+    const secs = clockSecs(st, t);
+    if (secs === null || !Number.isInteger(sc.home) || !Number.isInteger(sc.away)) return;
+    const ms = Number(st?.match_status);
+    const p = ms === 6 ? 1 : ms === 31 ? 1.5 : ms === 7 ? 2 : [32, 33, 34, 41, 42, 50].includes(ms) ? 3 : secs < 45 * 60 ? 1 : 2;
+    const tick = { t: Math.round(secs), p, s: [sc.home, sc.away], c: sc.stats?.corners || null, y: sc.stats?.yellow || null, r: sc.red || null };
+    const last = list[list.length - 1];
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (last && last.p === tick.p && same(last.s, tick.s) && same(last.c, tick.c) && same(last.y, tick.y) && same(last.r, tick.r)) {
+      // Nothing new: the last tick only says "still so at this time" (kept as `u`, the clock last seen).
+      if (tick.t > (last.u || last.t)) { last.u = tick.t; if (tick.t - (last.w || last.t) >= 60) { last.w = tick.t; writeTicks.run(JSON.stringify(list), id); } }
+      return;
+    }
+    if (list.length >= 600) return;
+    list.push(tick);
+    writeTicks.run(JSON.stringify(list), id);
+  }
+
   /** Writes one feed event (when it changed since the last sync). Returns 'skip' | 'ok' | 'finished'. */
   function writeOne(ev, info, t) {
     // BETBY can leave an ended game "in play" with its match status at Ended / AET / AP (100 / 110 / 120).
@@ -687,10 +724,11 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       for (const key of since.keys()) if (!cur.has(key)) since.delete(key);
       goneSel.set(id, gone);
     } else { goneSel.delete(id); closedSince.delete(id); knownIds.delete(id); }
-    if (status === 'finished') { written.delete(id); mcache.delete(ev.id); }
+    if (status === 'finished') { written.delete(id); mcache.delete(ev.id); ticksOf.delete(id); }
     // For the in-play settlement (settlement.js / betbysettle.js): when the score last moved (VAR delay),
     // the half-time score once the 1st half is over, and whether the game went to overtime.
     if (!row || row.home_score !== sc.home || row.away_score !== sc.away) setScoreAt.run(new Date(t).toISOString(), id);
+    if (live && st !== 'ended' && TIMELINE_SPORTS.has(info.sport)) recordTick(id, ev.state, sc, t);
     const htDone = ms === 31 || ms === 7 || (sc.periods?.length || 0) >= 2 || status === 'finished';
     if (REG_SPORTS.has(info.sport) && htDone && sc.periods?.[0] && row?.ht_home == null) setHalfTime.run(sc.periods[0][0], sc.periods[0][1], id);
     if (sc.overtime) setOvertime.run(id);
@@ -807,7 +845,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     }
     toSettle.clear();
     const live = db.prepare(`SELECT DISTINCT e.id, e.external_id, e.sport, e.home, e.away, e.retired, e.status, e.home_score, e.away_score, e.reg_home_score, e.reg_away_score,
-        e.period_scores, e.wh_overtime, e.score_at, e.match_stats, e.red_home, e.red_away FROM events e JOIN bet_legs l ON l.event_id = e.id AND l.status = 'open' AND l.market = 'x'
+        e.period_scores, e.wh_overtime, e.score_at, e.match_stats, e.red_home, e.red_away, e.bb_ticks FROM events e JOIN bet_legs l ON l.event_id = e.id AND l.status = 'open' AND l.market = 'x'
         WHERE e.source = ? AND e.status = 'live'`).all(SOURCE);
     for (const ev of live) {
       const held = ev.score_at && t - Date.parse(ev.score_at) >= VAR_MS;

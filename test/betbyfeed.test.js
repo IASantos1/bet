@@ -631,3 +631,23 @@ test('admin game report: per market, open prices and why the rest are padlocked'
   assert.ok(Array.isArray(r.markets));
   assert.equal(feed.gameReport('nope').error.length > 0, true);
 });
+
+test('a football game in play keeps its timeline: one tick per change of score, corners or cards', () => {
+  const db = bbDb();
+  let t = NOW;
+  const a = structuredClone(liverpool);
+  const feed = createBetbyFeed(db, { betby: fakeBetby([a]), now: () => t });
+  feed.sync();
+  const ticks = () => JSON.parse(db.prepare("SELECT bb_ticks FROM events WHERE source = 'betby' AND external_id = ?").get(a.id).bb_ticks || '[]');
+  assert.equal(ticks().length, 1);
+  assert.deepEqual(ticks()[0].c, [1, 5]);
+  assert.equal(ticks()[0].p, 2);
+  // A corner for Liverpool a minute later.
+  t += 60_000;
+  a.state = { ...a.state, clock: { match_time: '64:53', stopped: false, timestamp: t } };
+  a.score = { ...a.score, statistics: { ...a.score.statistics, corners: { home: 2, away: 5 } } }; a.updatedAt = 2;
+  feed.sync();
+  assert.equal(ticks().length, 2);
+  assert.deepEqual(ticks()[1].c, [2, 5]);
+  assert.equal(ticks()[1].t, 64 * 60 + 53);
+});

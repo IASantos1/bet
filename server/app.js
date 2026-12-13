@@ -3870,6 +3870,24 @@ export function createApp(db, {
     }
     catch (err) { next(err); }
   });
+  // BETBY legs still open on games that are over, by market: what the automatic rules have not decided.
+  admin.get('/betby/unsettled', (req, res) => {
+    const rows = db.prepare(`SELECT l.code, e.sport, e.id AS event_id, e.home, e.away, e.updated_at, o.market_id, o.variant
+      FROM bet_legs l JOIN events e ON e.id = l.event_id LEFT JOIN betby_outcomes o ON o.event_id = l.event_id AND o.code = l.code
+      WHERE l.status = 'open' AND l.market = 'x' AND e.source = 'betby' AND e.status IN ('finished', 'cancelled') ORDER BY e.updated_at DESC LIMIT 2000`).all();
+    const groups = new Map();
+    for (const r of rows) {
+      const [, group = '?', label = ''] = String(r.code).split('~');
+      const key = `${r.sport}|${r.market_id || '?'}|${group.replace(/\d+(\.\d+)?/g, 'N')}`;
+      const g = groups.get(key) || { sport: r.sport, marketId: r.market_id || '?', name: group, legs: 0, example: null };
+      g.legs += 1;
+      if (!g.example) g.example = { game: `${r.home} - ${r.away}`, id: r.event_id, variant: r.variant || '', label };
+      groups.set(key, g);
+    }
+    const players = db.prepare(`SELECT bl.market_kind AS kind, COUNT(*) AS n FROM betby_legs bl JOIN events e ON e.id = bl.event_id
+      WHERE bl.status = 'open' AND e.status IN ('finished', 'cancelled') GROUP BY bl.market_kind`).all();
+    res.json({ legs: rows.length, markets: [...groups.values()].sort((a, b) => b.legs - a.legs).slice(0, 80), players });
+  });
   admin.get('/betby/game/:id', (req, res) => {
     res.json(betbyFeed?.gameReport ? betbyFeed.gameReport(str(req.params.id, 40)) : { error: 'Importador BETBY não iniciado.' });
   });

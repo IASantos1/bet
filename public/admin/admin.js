@@ -1959,7 +1959,8 @@ function adminFeed(f) {
     <div class="form-actions"><input id="bbMarketId" placeholder="Nº do mercado (ex.: 60255)" maxlength="8" autocomplete="off" inputmode="numeric">
       <button class="primary-btn btn-sm" data-action="bb-market">Ver mercado no catálogo BETBY</button></div>
     <div class="form-actions"><input id="bbGameId" placeholder="Nº do jogo (URL #/jogo/N)" maxlength="30" autocomplete="off">
-      <button class="primary-btn btn-sm" data-action="bb-game">Porque estão bloqueados os mercados deste jogo?</button></div>
+      <button class="primary-btn btn-sm" data-action="bb-game">Porque estão bloqueados os mercados deste jogo?</button>
+      <button class="primary-btn btn-sm" data-action="bb-unsettled">Bilhetes BETBY por liquidar (por mercado)</button></div>
     <pre id="bbRawOut" class="raw-odds hidden"></pre></div>
   <div class="panel"><h3>Transmissões Streamed.pk (teste) <span class="pill">Só diagnóstico</span></h3>
     <p class="muted">Consulta os jogos que estão ao vivo no Streamed.pk e compara equipas e desporto com os jogos que já existem no site. Não importa nem cria eventos e não altera odds, mercados, apostas ou liquidação. O teste detalhado pede também os links de incorporação dos servidores encontrados.</p>
@@ -3049,6 +3050,20 @@ document.addEventListener('click', async (e) => {
         `Nas listas completas por jogo: ${(r.full || []).length} amostra(s)`,
         ...(r.full || []).map((x) => `  jogo ${x.game} · linhas ${x.variants.join(', ')}\n    cru: ${x.raw}\n    nome: ${x.named ? `${x.named.name} · ${x.named.outcomes.join(' · ')}` : '∅ (sem nome)'}\n    no site: ${x.result.length ? x.result.join(' | ') : x.kind && x.sport === 'futebol' ? `na lista de marcadores (${x.kind})` : '∅ (nada)'}`),
       ].join('\n');
+    } catch (err) { if (out) out.textContent = err.message; }
+    return;
+  }
+  if (action === 'bb-unsettled') {
+    const out = $('#bbRawOut');
+    if (out) { out.textContent = 'A procurar…'; out.classList.remove('hidden'); }
+    try {
+      const r = await api('/api/admin/betby/unsettled');
+      if (out) out.textContent = [
+        `Seleções BETBY em aberto em jogos já terminados: ${r.legs}`,
+        r.players.length ? `Jogadores (GOAL API): ${r.players.map((p) => `${p.kind}: ${p.n}`).join(' · ')}` : 'Jogadores (GOAL API): nenhum em aberto',
+        '',
+        ...r.markets.map((m) => `${m.legs}× ${m.sport} · mercado ${m.marketId} "${m.name}"\n    ex.: ${m.example.game} (jogo ${m.example.id}) · linha ${m.example.variant || '—'} · seleção ${m.example.label}`),
+      ].join('\n') || 'Nada em aberto.';
     } catch (err) { if (out) out.textContent = err.message; }
     return;
   }

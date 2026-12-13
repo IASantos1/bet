@@ -661,7 +661,10 @@ function migrate(db) {
     // Red cards of each side in play (from the match tracker), for the event cards.
     ['red_home', 'INTEGER'], ['red_away', 'INTEGER'], ['cards_at', 'TEXT'],
     // The tracker's corners, yellow cards and shots on target ({ corners: [h, a], …, minute, final }): they settle those markets.
-    ['match_stats', 'TEXT']]) {
+    ['match_stats', 'TEXT'],
+    // BETBY football in play: the game's timeline (score, corners, cards at each change, with the clock),
+    // so markets by minute, the Nth goal / corner, races and halves settle by themselves.
+    ['bb_ticks', 'TEXT']]) {
     if (!cols.has(c)) db.exec(`ALTER TABLE events ADD COLUMN ${c} ${type}`);
   }
 
