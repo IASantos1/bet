@@ -3862,6 +3862,14 @@ export function createApp(db, {
   // learn which routes exist and the shape of their data. Diagnostic/admin only; host is the configured
   // BETBY feed (the admin supplies a path, not a URL).
   // Games far ahead: how far BETBY's pre-match goes and which routes carry games 120 / 180 days ahead.
+  // BETBY demo websockets (odds 'ws_new', play tracker): connect a few seconds and show what comes.
+  admin.post('/betby/ws-probe', async (req, res, next) => {
+    try {
+      if (!betbyCollector?.wsProbe) return res.json({ error: 'Coletor BETBY não iniciado.' });
+      const send = Array.isArray(req.body?.send) ? req.body.send.map((x) => str(x, 2000)).filter(Boolean) : [];
+      res.json(await betbyCollector.wsProbe({ path: str(req.body?.path, 400), send, ms: Number(req.body?.ms) || 12_000 }));
+    } catch (err) { next(err); }
+  });
   admin.post('/betby/future-probe', async (_req, res, next) => {
     try {
       if (!betbyCollector?.futureProbe) return res.json({ error: 'Coletor BETBY não iniciado.' });

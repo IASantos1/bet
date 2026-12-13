@@ -1953,6 +1953,9 @@ function adminFeed(f) {
       <button class="primary-btn btn-sm" data-action="bb-sample">Amostra de jogos BETBY</button>
       <button class="primary-btn btn-sm" data-action="bb-future">Procurar jogos 120–180 dias à frente</button>
     </div>
+    <div class="form-actions"><input id="bbWsPath" value="/api/v1/ws_new?brand_id={brand}&lang=en-GB" maxlength="400" autocomplete="off">
+      <input id="bbWsSend" placeholder="mensagem a enviar ao abrir (opcional)" maxlength="2000" autocomplete="off">
+      <button class="primary-btn btn-sm" data-action="bb-ws">Ouvir websocket (12 s)</button></div>
     <pre id="bbRawOut" class="raw-odds hidden"></pre></div>
   <div class="panel"><h3>Transmissões Streamed.pk (teste) <span class="pill">Só diagnóstico</span></h3>
     <p class="muted">Consulta os jogos que estão ao vivo no Streamed.pk e compara equipas e desporto com os jogos que já existem no site. Não importa nem cria eventos e não altera odds, mercados, apostas ou liquidação. O teste detalhado pede também os links de incorporação dos servidores encontrados.</p>
@@ -3026,6 +3029,24 @@ document.addEventListener('click', async (e) => {
       if (msg) msg.textContent = 'Guardado.';
       toast('Minicampo guardado', `${sp}: ${v}%`);
     } catch (err) { if (msg) msg.textContent = err.message; toast('Erro', err.message, 'error'); }
+    return;
+  }
+  if (action === 'bb-ws') {
+    const out = $('#bbRawOut');
+    actionEl.disabled = true;
+    if (out) { out.textContent = 'A ouvir o websocket da BETBY durante 12 s…'; out.classList.remove('hidden'); }
+    try {
+      const send = ($('#bbWsSend')?.value || '').trim();
+      const r = await api('/api/admin/betby/ws-probe', { method: 'POST', body: { path: $('#bbWsPath')?.value || '', send: send ? [send] : [], ms: 12_000 } });
+      if (out) out.textContent = r.error && !r.url ? `❌ ${r.error}` : [
+        `${r.url}`,
+        `ligado: ${r.opened ? 'sim' : 'não'} · ${r.seconds} s${r.closed ? ` · fechado (código ${r.closed.code}${r.closed.reason ? `: ${r.closed.reason}` : ''})` : ''}${r.error ? ` · erro: ${r.error}` : ''}`,
+        `tipos de mensagem: ${JSON.stringify(r.types)}`,
+        '',
+        ...(r.frames || []).map((f) => `[${(f.at / 1000).toFixed(1)} s] ${f.dir}${f.bytes ? ` (${f.bytes} B)` : ''}: ${f.text}`),
+      ].join('\n');
+    } catch (err) { if (out) out.textContent = err.message; }
+    actionEl.disabled = false;
     return;
   }
   if (action === 'bb-future') {

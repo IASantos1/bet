@@ -762,6 +762,45 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     return { held, index: { status: index?.status ?? null, keys: indexKeys, statusSample }, v3: v3info, statusTries, routes };
   }
 
+  /**
+   * Admin diagnostic: opens one of the BETBY demo websockets (on the configured feed host only) for a few
+   * seconds and records what comes — to learn its message format before using it. Optional messages
+   * to send once open (e.g. a subscribe). Read only; nothing is applied.
+   */
+  async function wsProbe({ path = '', send = [], ms = 12_000, WebSocketImpl = globalThis.WebSocket } = {}) {
+    let p = String(path || '').trim().replaceAll('{brand}', brandId).replaceAll('{locale}', locale);
+    if (!p.startsWith('/')) p = `/${p}`;
+    if (p.startsWith('//') || p.includes('..') || p.length > 400 || !/^\/[A-Za-z0-9/_.\-?=&%:@{}]*$/.test(p)) return { error: 'Caminho inválido (só o caminho, /api/…).' };
+    if (!WebSocketImpl) return { error: 'WebSocket indisponível neste Node.' };
+    const url = `${baseUrl.replace(/^http/, 'ws')}${p}`;
+    const frames = []; const types = {};
+    let opened = false; let closed = null; let error = null;
+    const started = Date.now();
+    await new Promise((resolve) => {
+      let ws;
+      try { ws = new WebSocketImpl(url); } catch (e) { error = String(e?.message || e); return resolve(); }
+      const stop = setTimeout(() => { try { ws.close(); } catch { /* gone */ } resolve(); }, Math.min(30_000, Math.max(3_000, ms)));
+      ws.onopen = () => {
+        opened = true;
+        for (const m of (Array.isArray(send) ? send : []).slice(0, 5)) { try { ws.send(String(m).slice(0, 2000)); frames.push({ at: Date.now() - started, dir: 'enviado', text: String(m).slice(0, 300) }); } catch { /* ignore */ } }
+      };
+      ws.onmessage = async (ev) => {
+        let text = typeof ev.data === 'string' ? ev.data : '';
+        if (!text && ev.data && typeof ev.data.text === 'function') text = await ev.data.text().catch(() => '');
+        if (!text && ev.data) text = `[binário ${ev.data.byteLength ?? ev.data.size ?? '?'} bytes]`;
+        // socket.io keep-alive: answer the ping so the server keeps talking.
+        if (text === '2') { try { ws.send('3'); } catch { /* ignore */ } }
+        let type = text.slice(0, 2);
+        try { const j = JSON.parse(text.replace(/^\d+/, '')); type = Array.isArray(j) ? String(j[0]) : String(j?.type ?? j?.event ?? j?.t ?? type); } catch { /* not JSON */ }
+        types[type] = (types[type] || 0) + 1;
+        if (frames.length < 40) frames.push({ at: Date.now() - started, dir: 'recebido', bytes: text.length, text: text.slice(0, 900) });
+      };
+      ws.onerror = (e) => { error = String(e?.message || e?.error?.message || 'erro'); };
+      ws.onclose = (e) => { closed = { code: e?.code ?? null, reason: String(e?.reason || '').slice(0, 200) }; clearTimeout(stop); resolve(); };
+    });
+    return { url, opened, closed, error, seconds: Math.round((Date.now() - started) / 1000), types, frames };
+  }
+
   async function raw(path) {
     let p = String(path || '').trim().replaceAll('{brand}', brandId).replaceAll('{locale}', locale).replaceAll('{marketLocale}', marketLocale);
     if (!p.startsWith('/')) p = `/${p}`;
@@ -825,5 +864,5 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     };
   }
 
-  return { on, poll, diagnose, sample, status, raw, futureProbe, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, rebuild, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
+  return { on, poll, diagnose, sample, status, raw, futureProbe, wsProbe, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, rebuild, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
 }
