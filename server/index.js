@@ -320,7 +320,8 @@ if (betbyCollector.on && goalApi.enabled) {
     settleBetbyLegs(db, { goalApi, grade: gradePlayerMarket }).catch((err) => console.warn(`[betby-bets] legs: ${err.message}`)),
     betbyBets.settleOpen().catch((err) => console.warn(`[betby-bets] ${err.message}`)), // legacy single bets
   ]);
-  setInterval(runSettle, 3 * 60_000).unref();
+  // Every minute: player legs already won in play are paid (after a 90 s VAR check), the rest at full time.
+  setInterval(runSettle, 60_000).unref();
 }
 const app = createApp(db, { feed, tennis, tennisLive, sports, casino, liveSocket, settlement, propline, winhouse, winhouseFeed, winhouseTracker, winhouseLive, rapidStream, streamFetch, streamedLive, sportscore, thesportsLive, stripe, eupago, revolutPay, bigbang, telegram, revolut, brevo, teamLogos, goalApi, backups, sanctions, push, betbyCollector, betbyBets, betbyFeed, betbyLink, boardCacheMs: 2000, blockReservedEmails: true, adminAlerts: true });
 // Free spins played on the Palace casino that ran out of time: their money there is taken back first.

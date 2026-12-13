@@ -40,6 +40,12 @@ const TOTALS = {
 };
 
 const int = (v) => (Number.isInteger(v) ? v : null);
+/** The game's statistics as kept in events.match_stats ({ corners: [h, a], yellow: [h, a], final }), or null. */
+function statsOf(raw) {
+  let st = raw;
+  if (typeof raw === 'string') { try { st = JSON.parse(raw); } catch { return null; } }
+  return st && typeof st === 'object' ? st : null;
+}
 const pair = (h, a) => (int(h) !== null && int(a) !== null ? { home: h, away: a } : null);
 
 /**
@@ -64,6 +70,8 @@ export function betbyResult(ev, matchStatus = null) {
     halves: periods.length,
     overtime: !!reg || !!ev.wh_overtime || matchStatus === 110 || matchStatus === 120,
     sport: ev.sport || null, periods, home: ev.home || '', away: ev.away || '', retired: !!ev.retired,
+    stats: statsOf(ev.match_stats),
+    red: Number.isInteger(ev.red_home) && Number.isInteger(ev.red_away) ? [ev.red_home, ev.red_away] : null,
   };
 }
 
@@ -260,9 +268,62 @@ function scopeScore(r, sp, group, marketId) {
   return null;
 }
 
+/** Is this team / player named in the market's (plain) name, as whole words? */
+function namedIn(name, team) {
+  const t = plainName(team).trim();
+  return t.length >= 3 && new RegExp(`(^|[^a-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`).test(name);
+}
+
+// ---------- Football corners and cards, from the game's statistics (BETBY's live score) ----------
+// Totals only ("Total de cantos", "<team> total de cantos", "Total de cartões", "1.ª parte - total de
+// cantos"), over / under (12 / 13) on a "total=" line. In play, an over already passed is won (an under
+// lost) — counts only go up — during regular time; the rest once the game ended in regular time with
+// BETBY's final statistics. Cards (Betradar "bookings"): a yellow counts 1 and a red 2, so with a red
+// card the exact count is the operator's (only an over passed on the yellow + red count is read).
+// Anything else about corners / cards (1x2, handicaps, races, first / last, minutes…): the operator.
+const PAST_REGULAR_MS = new Set([32, 33, 34, 40, 41, 42, 50, 110, 120]);
+const STAT_OTHER = /(1x2|handicap|corrida|race|primeir|first|ultim|last|exat|exact|impar|\bpar\b|odd|even|minuto|minute|intervalo de|vermelh|\bred\b|vence|mais cantos|most|qual|which|metade|resto|rest of|&|\/)/;
+function statDecide(leg, r) {
+  if (r.sport !== 'futebol' && r.sport !== 'futsal') return undefined;
+  const group = String(leg.group || '');
+  const name = plainName(group);
+  const corners = /\bcantos?\b|corner/.test(name);
+  const cards = !corners && /cartao|cartoes|booking|\bcards?\b/.test(name);
+  if (!corners && !cards) return undefined;
+  const o = String(leg.outcomeId);
+  const sp = specs(leg.variant);
+  if ((o !== '12' && o !== '13') || sp.total === undefined || Object.keys(sp).some((k) => k !== 'total') || STAT_OTHER.test(name)) return null;
+  const line = Number(sp.total);
+  if (!Number.isFinite(line) || line < 0) return null;
+  const st = r.stats || {};
+  const yellowOnly = cards && /amarel|yellow/.test(name);
+  const pair = corners ? st.corners : st.yellow;
+  if (!Array.isArray(pair) || !Number.isInteger(pair[0]) || !Number.isInteger(pair[1])) return null;
+  const red = cards && !yellowOnly ? (Array.isArray(r.red) ? r.red : null) : [0, 0];
+  const one = namedIn(name, r.home) || /\b(casa|home)\b/.test(name);
+  const two = namedIn(name, r.away) || /\b(fora|away|visitante)\b/.test(name);
+  if (one && two) return null;
+  const pick = (p) => (one ? p[0] : two ? p[1] : p[0] + p[1]);
+  // Cards: yellows + reds is the least it can be (a red counts 2); exact only with no red card.
+  const v = pick(pair) + (cards && !yellowOnly && red ? pick(red) : 0);
+  const exact = !cards || yellowOnly || (red && pick(red) === 0);
+  const part = partOfName(group);
+  const inPlay = r.status === 'live' && !r.overtime && !PAST_REGULAR_MS.has(Number(r.matchStatus));
+  if (part) {
+    // The 1st half only, while it is still being played (the counts so far are the half's).
+    if (part.kind !== 'half' || part.n !== 1 || r.status !== 'live' || Number(r.matchStatus) !== 6) return null;
+    return v > line ? (o === '12' ? 'won' : 'lost') : null;
+  }
+  if (v > line && (inPlay || (r.status === 'finished' && !r.overtime))) return o === '12' ? 'won' : 'lost';
+  if (r.status === 'finished' && !r.overtime && st.final && exact && red !== null) return lineResult(line, (l) => (o === '12' ? v - l : l - v));
+  return null;
+}
+
 /** Any sport, any part: decided from the outcome id, the line and the score (null: the operator). */
 export function betbyGeneric(leg, r) {
   if (!r || r.status === 'cancelled') return null;
+  const stat = statDecide(leg, r);
+  if (stat !== undefined) return stat;
   if (NO_GENERIC.has(r.sport)) return null;
   const m = String(leg.marketId);
   const o = String(leg.outcomeId);
@@ -284,10 +345,7 @@ export function betbyGeneric(leg, r) {
   const sc = scopeScore(r, sp, group, m);
   if (!sc) return null;
   // One side's own total ("{$competitor1} total"): the team / player named in the market.
-  const named = (team) => {
-    const t = plainName(team).trim();
-    return t.length >= 3 && new RegExp(`(^|[^a-z0-9])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`).test(name);
-  };
+  const named = (team) => namedIn(name, team);
   const one = named(r.home) || /\b(casa|home|equipa 1|team 1|competidor 1)\b/.test(name);
   const two = named(r.away) || /\b(fora|away|visitante|equipa 2|team 2|competidor 2)\b/.test(name);
   if (one && two) return null;

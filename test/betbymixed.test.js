@@ -65,3 +65,43 @@ test('mixed multiple: a losing BETBY leg loses the whole ticket', async () => {
   assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(betId).status, 'lost');
   assert.equal(balance(), 99000); // stake kept, no payout
 });
+
+test('in play: a player leg already won is paid after the 90 s VAR check; a miss waits for the end', async () => {
+  const { db, user, evBb } = setup();
+  const betId = tx(db, () => placeBets(db, user(), {
+    mode: 'single', stakeCents: 1000,
+    picks: [{ betby: { eventId: evBb, kind: 'anytime_scorer', player: 'Di María', marketId: '40', side: 'home' }, odds: 3 }],
+  }))[0];
+  const id = typeof betId === 'object' ? betId.id : betId;
+  db.prepare("UPDATE events SET status='live' WHERE id=?").run(evBb);
+  let t = 1_000_000;
+  const scored = goalApi([{ id: 'p1', name: 'Di María', team: 'home', goals: 1, assists: 0, yellow: 0, red: 0 }]);
+  const leg = () => db.prepare('SELECT status FROM betby_legs WHERE bet_id = ?').get(id).status;
+  // Nobody scored yet: waits (no loss in play).
+  await settleBetbyLegs(db, { goalApi: goalApi([]), grade: gradePlayerMarket, now: () => t });
+  assert.equal(leg(), 'open');
+  // He scores: seen once, then confirmed 90 s later.
+  await settleBetbyLegs(db, { goalApi: scored, grade: gradePlayerMarket, now: () => t });
+  assert.equal(leg(), 'open');
+  t += 91_000;
+  await settleBetbyLegs(db, { goalApi: scored, grade: gradePlayerMarket, now: () => t });
+  assert.equal(leg(), 'won');
+  assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(id).status, 'won');
+});
+
+test('in play: a goal taken back by the VAR before the check is not paid', async () => {
+  const { db, user, evBb } = setup();
+  const betId = tx(db, () => placeBets(db, user(), {
+    mode: 'single', stakeCents: 1000,
+    picks: [{ betby: { eventId: evBb, kind: 'anytime_scorer', player: 'Di María', marketId: '40', side: 'home' }, odds: 3 }],
+  }))[0];
+  const id = typeof betId === 'object' ? betId.id : betId;
+  db.prepare("UPDATE events SET status='live' WHERE id=?").run(evBb);
+  let t = 5_000_000;
+  await settleBetbyLegs(db, { goalApi: goalApi([{ id: 'p1', name: 'Di María', team: 'home', goals: 1, assists: 0, yellow: 0, red: 0 }]), grade: gradePlayerMarket, now: () => t });
+  t += 30_000;
+  await settleBetbyLegs(db, { goalApi: goalApi([{ id: 'p1', name: 'Di María', team: 'home', goals: 0, assists: 0, yellow: 0, red: 0 }]), grade: gradePlayerMarket, now: () => t });
+  t += 91_000;
+  await settleBetbyLegs(db, { goalApi: goalApi([{ id: 'p1', name: 'Di María', team: 'home', goals: 0, assists: 0, yellow: 0, red: 0 }]), grade: gradePlayerMarket, now: () => t });
+  assert.equal(db.prepare('SELECT status FROM betby_legs WHERE bet_id = ?').get(id).status, 'open');
+});

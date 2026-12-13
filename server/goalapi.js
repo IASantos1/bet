@@ -570,7 +570,8 @@ export function createGoalApi(db, { key = '', baseUrl = 'https://api.goal-api.co
     return { linked };
   }
 
-  const matchEvents = (fxid) => cached(`events:${fxid}`, TTL.events, async () => (await request(`/fixtures/${encodeURIComponent(fxid)}/events`)).data);
+  // A game in play (player bets to settle as they happen): its events kept 1 minute instead of 5.
+  const matchEvents = (fxid, ttl = TTL.events) => cached(`events:${fxid}${ttl < TTL.events ? ':live' : ''}`, ttl, async () => (await request(`/fixtures/${encodeURIComponent(fxid)}/events`)).data);
 
   /**
    * What happened in a football match, from GOAL API: per-player goals, assists and cards, so we can
@@ -581,7 +582,7 @@ export function createGoalApi(db, { key = '', baseUrl = 'https://api.goal-api.co
     if (!enabled || ev?.sport !== 'futebol') return null;
     const fx = await link(ev).catch(() => null);
     if (!fx) return null;
-    const raw = await matchEvents(fx.id).catch(() => null);
+    const raw = await matchEvents(fx.id, ev.status === 'live' ? 60_000 : TTL.events).catch(() => null);
     return {
       fixtureId: fx.id,
       home: { id: fx.home?.id || null, name: fx.home?.name || ev.home },

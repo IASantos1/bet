@@ -181,16 +181,35 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
  * each affected ticket (settleBet waits for the WinHouse legs too). Safety: no GOAL data within the grace
  * voids the leg (the ticket refunds it). `grade(kind, player, side, report, finished)` returns the verdict.
  */
-export async function settleBetbyLegs(db, { goalApi, grade, graceMs = 3 * 3600_000 }) {
+// In play, a player leg already won (scored, assisted, booked…) is paid once GOAL API has shown it for this
+// long on two reads (a goal the VAR takes back disappears in between). legId → first seen won.
+const LIVE_CONFIRM_MS = 90_000;
+const liveWon = new Map();
+export async function settleBetbyLegs(db, { goalApi, grade, graceMs = 3 * 3600_000, now = Date.now }) {
   const open = db.prepare(`SELECT bl.*, e.sport, e.home, e.away, e.status AS event_status, e.updated_at
     FROM betby_legs bl JOIN events e ON e.id = bl.event_id
-    WHERE bl.status = 'open' AND e.status IN ('finished', 'cancelled')`).all();
+    WHERE bl.status = 'open' AND e.status IN ('finished', 'cancelled', 'live')`).all();
   const tally = { won: 0, lost: 0, void: 0, wait: 0 };
+  const reports = new Map(); // one GOAL API report per game per run
+  const reportOf = (leg) => {
+    if (!goalApi) return Promise.resolve(null);
+    if (!reports.has(leg.event_id)) reports.set(leg.event_id, goalApi.matchReport({ id: leg.event_id, sport: leg.sport, home: leg.home, away: leg.away, status: leg.event_status }).catch(() => null));
+    return reports.get(leg.event_id);
+  };
+  for (const id of [...liveWon.keys()]) if (!open.some((l) => l.id === id)) liveWon.delete(id);
   for (const leg of open) {
     let status = null; let note = null;
-    if (leg.event_status === 'cancelled') { status = 'void'; note = 'Jogo cancelado'; }
+    if (leg.event_status === 'live') {
+      // In play: only what has already happened for good (it can still happen otherwise: no loss yet).
+      const g = grade({ kind: leg.market_kind, player: leg.player, side: leg.side }, await reportOf(leg), { finished: false });
+      if (g.result !== 'WON') { liveWon.delete(leg.id); tally.wait += 1; continue; }
+      if (!liveWon.has(leg.id)) liveWon.set(leg.id, now());
+      if (now() - liveWon.get(leg.id) < LIVE_CONFIRM_MS) { tally.wait += 1; continue; }
+      liveWon.delete(leg.id);
+      status = 'won'; note = `${g.reason} (ao vivo)`;
+    } else if (leg.event_status === 'cancelled') { status = 'void'; note = 'Jogo cancelado'; }
     else {
-      const report = goalApi ? await goalApi.matchReport({ id: leg.event_id, sport: leg.sport, home: leg.home, away: leg.away }).catch(() => null) : null;
+      const report = await reportOf(leg);
       const g = grade({ kind: leg.market_kind, player: leg.player, side: leg.side }, report, { finished: true });
       if (g.result === 'WON' || g.result === 'LOST') { status = g.result.toLowerCase(); note = g.reason; }
       else if (g.result === 'VOID') { status = 'void'; note = g.reason; }
@@ -428,7 +447,7 @@ export function settleLiveHalves(db, eventId, { varDelayMs = 60_000 } = {}) {
 }
 
 export function settleEvent(db, eventId, { source = 'engine', userId = null, note = null } = {}) {
-  const ev = db.prepare('SELECT sport, home, away, status, home_score, away_score, reg_home_score, reg_away_score, home_games, away_games, retired, period_scores, live_detail, match_stats, source, wh_overtime FROM events WHERE id = ?').get(eventId);
+  const ev = db.prepare('SELECT sport, home, away, status, home_score, away_score, reg_home_score, reg_away_score, home_games, away_games, retired, period_scores, live_detail, match_stats, red_home, red_away, source, wh_overtime FROM events WHERE id = ?').get(eventId);
   if (!ev || (ev.status !== 'finished' && ev.status !== 'cancelled')) return 0;
   const legs = db.prepare("SELECT id, bet_id, market, code FROM bet_legs WHERE event_id = ? AND status = 'open'").all(eventId);
   const setLeg = db.prepare('UPDATE bet_legs SET status = ? WHERE id = ?');

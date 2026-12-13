@@ -75,3 +75,28 @@ test('tennis in play: total sets decided once the deciding set starts; a 2-0 end
   assert.equal(d(end, 999, 'total=2.5', '12', 'Total de sets'), 'lost');
   assert.equal(d(end, 999, 'total=2.5', '13', 'Total de sets'), 'won');
 });
+
+test('football corners and cards from the statistics: an over passed in play is won; the rest at the end', () => {
+  const base = { sport: 'futebol', home: 'Benfica', away: 'Porto' };
+  // 1st half (6): 5 corners so far.
+  const h1 = betbyResult({ ...base, status: 'live', home_score: 0, away_score: 0, match_stats: JSON.stringify({ corners: [3, 2], yellow: [1, 0] }), red_home: 0, red_away: 0 }, 6);
+  assert.equal(d(h1, 166, 'total=4.5', '12', 'Total de cantos'), 'won');
+  assert.equal(d(h1, 166, 'total=4.5', '13', 'Total de cantos'), 'lost');
+  assert.equal(d(h1, 166, 'total=8.5', '12', 'Total de cantos'), null); // not yet
+  assert.equal(d(h1, 999, 'total=2.5', '12', 'Benfica total de cantos'), 'won');
+  assert.equal(d(h1, 999, 'total=2.5', '12', 'Porto total de cantos'), null);
+  assert.equal(d(h1, 999, 'total=4.5', '12', '1.ª parte - total de cantos'), 'won');
+  assert.equal(d(h1, 999, '', '1', 'Cantos 1x2'), null);
+  // Full time, regular time, final statistics: 9 corners, 3 yellows, no red.
+  const ft = betbyResult({ ...base, status: 'finished', home_score: 1, away_score: 1, match_stats: JSON.stringify({ corners: [5, 4], yellow: [2, 1], final: true }), red_home: 0, red_away: 0 });
+  assert.equal(d(ft, 166, 'total=9.5', '13', 'Total de cantos'), 'won');
+  assert.equal(d(ft, 166, 'total=9.5', '12', 'Total de cantos'), 'lost');
+  assert.equal(d(ft, 139, 'total=3.5', '13', 'Total de cartões'), 'won');
+  // A red card: the exact count is the operator's; an over passed still pays.
+  const red = betbyResult({ ...base, status: 'finished', home_score: 1, away_score: 1, match_stats: JSON.stringify({ corners: [5, 4], yellow: [2, 1], final: true }), red_home: 1, red_away: 0 });
+  assert.equal(d(red, 139, 'total=4.5', '13', 'Total de cartões'), null);
+  assert.equal(d(red, 139, 'total=3.5', '12', 'Total de cartões'), 'won');
+  // Final statistics missing: an under waits.
+  const noFinal = betbyResult({ ...base, status: 'finished', home_score: 1, away_score: 1, match_stats: JSON.stringify({ corners: [5, 4] }), red_home: 0, red_away: 0 });
+  assert.equal(d(noFinal, 166, 'total=9.5', '13', 'Total de cantos'), null);
+});

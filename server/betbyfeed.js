@@ -273,7 +273,7 @@ export function decidedBy(sport, sc, matchStatus) {
   const sets = Array.isArray(sc.periods) ? sc.periods : [];
   const games = sets.reduce((a, g) => a + g[0] + g[1], 0);
   const r = betbyResult({ sport, status: 'live', home_score: sc.home, away_score: sc.away, reg_home_score: sc.reg?.[0] ?? null, reg_away_score: sc.reg?.[1] ?? null,
-    period_scores: JSON.stringify(sets), wh_overtime: sc.overtime ? 1 : 0 }, matchStatus);
+    period_scores: JSON.stringify(sets), wh_overtime: sc.overtime ? 1 : 0, match_stats: sc.stats || null, red_home: sc.red?.[0] ?? null, red_away: sc.red?.[1] ?? null }, matchStatus);
   return (p) => {
     // Tennis / volleyball… total of sets: the sets already started (over 2.5 is decided once the 3rd begins).
     if (p.market === 'ou' && ['tenis', 'voleibol', 'voleipraia', 'tenismesa', 'badminton'].includes(sport) && (lineOfCode(p.code)?.line ?? 99) < 7) {
@@ -807,7 +807,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     }
     toSettle.clear();
     const live = db.prepare(`SELECT DISTINCT e.id, e.external_id, e.sport, e.home, e.away, e.retired, e.status, e.home_score, e.away_score, e.reg_home_score, e.reg_away_score,
-        e.period_scores, e.wh_overtime, e.score_at FROM events e JOIN bet_legs l ON l.event_id = e.id AND l.status = 'open' AND l.market = 'x'
+        e.period_scores, e.wh_overtime, e.score_at, e.match_stats, e.red_home, e.red_away FROM events e JOIN bet_legs l ON l.event_id = e.id AND l.status = 'open' AND l.market = 'x'
         WHERE e.source = ? AND e.status = 'live'`).all(SOURCE);
     for (const ev of live) {
       const held = ev.score_at && t - Date.parse(ev.score_at) >= VAR_MS;
