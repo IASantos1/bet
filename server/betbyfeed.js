@@ -454,15 +454,21 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   // the games someone is looking at first, then the live ones, then the next pre-match ones.
   const full = new Map(); // BETBY id → { at, markets }
   const viewed = new Map(); // BETBY id → when its page was last opened
-  const FULL_FRESH_LIVE = 90_000; // a live game's full markets older than this are closed
+  // A live game's full markets older than this are closed — the admin's setting (Fonte principal), 30 s–10 min.
+  const FULL_FRESH_LIVE_DEFAULT = 600_000; // default: follow BETBY (its own suspensions), not ours by age
+  const fullFreshLive = () => {
+    const s = Number(getSetting(db, 'betby.liveMaxAge', FULL_FRESH_LIVE_DEFAULT / 1000));
+    return Number.isFinite(s) ? Math.max(30, Math.min(600, s)) * 1000 : FULL_FRESH_LIVE_DEFAULT;
+  };
   const FULL_FRESH_PRE = 30 * 60_000;
   let enriching = false;
   // A game's full markets while they still hold: in play, fetched after the last score change (a goal
   // makes the lines move or go) and not older than FULL_FRESH_LIVE.
   const GOAL_SPORTS = new Set(['futebol', 'futsal', 'hoquei']);
+  let liveAge = FULL_FRESH_LIVE_DEFAULT;
   const fullOf = (id, live, t, sport = null) => {
     const f = full.get(id);
-    if (!f?.markets || t - f.at >= (live ? FULL_FRESH_LIVE : FULL_FRESH_PRE)) return null;
+    if (!f?.markets || t - f.at >= (live ? liveAge : FULL_FRESH_PRE)) return null;
     const ev = betby.stores.live.get(id);
     if (live && GOAL_SPORTS.has(sport) && ev?.scoreChangedAt && f.at < ev.scoreChangedAt) return null;
     return f.markets;
@@ -599,6 +605,21 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         if (!since.has(key)) since.set(key, t);
         else if (t - since.get(key) >= HIDE_CLOSED_MS) gone.add(key);
       }
+      // A market with lines open shows only those: its closed alternative lines (other totals / handicaps,
+      // the full list's old copy) leave at once; a market with every line closed keeps them, padlocked.
+      const groupOf = (key) => {
+        const market = key.slice(0, key.indexOf('|')); const code = key.slice(key.indexOf('|') + 1);
+        if (market === 'x') { const i = code.indexOf('~'); const j = code.indexOf('~', i + 1); return `x|${j > 0 ? code.slice(0, j) : code}`; }
+        const per = /^(\d+):/.exec(code);
+        return `${market}|${per ? per[1] : ''}`;
+      };
+      const openGroups = new Set();
+      for (const [key, val] of cur) if (val.endsWith('|1') && !gone.has(key)) openGroups.add(groupOf(key));
+      for (const [key, val] of cur) {
+        const market = key.slice(0, key.indexOf('|'));
+        if (market === '1x2' || market === 'ml' || val.endsWith('|1')) continue;
+        if (openGroups.has(groupOf(key))) gone.add(key);
+      }
       for (const key of since.keys()) if (!cur.has(key)) since.delete(key);
       goneSel.set(id, gone);
     } else { goneSel.delete(id); closedSince.delete(id); knownIds.delete(id); }
@@ -635,6 +656,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   function sync({ force = false } = {}) {
     if (!on || (!force && !needed())) return state;
     const t = now();
+    liveAge = fullFreshLive();
     let events = 0; let finished = 0; let skipped = 0;
     state.selections = 0;
     // Per sport, the games written this round: markets seen, left unnamed, prices, with the full list.
@@ -873,5 +895,5 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   const marketCount = (eventId) => openCount.get(eventId);
   /** In play, the prices that left the page for one of our BETBY games (Set of 'market|code'), or undefined. */
   const goneOf = (eventId) => goneSel.get(eventId);
-  return { on, sync, enrich, touch, trackerOf, hides, marketCount, goneOf, status };
+  return { on, sync, enrich, touch, trackerOf, hides, marketCount, goneOf, status, liveMaxAge: () => fullFreshLive() / 1000 };
 }

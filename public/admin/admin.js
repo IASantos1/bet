@@ -2327,6 +2327,10 @@ const handlers = {
     toast('Guardado', 'Regras do cash out atualizadas.');
     loadTab();
   },
+  async 'bb-live-age'(form) {
+    const r = await api('/api/admin/feed/betby-live-age', { method: 'PUT', body: { seconds: Number(formData(form).seconds) } });
+    toast('Guardado', `Mercados extra ao vivo abertos até ${r.liveMaxAge} s.`);
+  },
   async 'aff-config'(form) {
     const d = formData(form);
     // Revenue Share only: the first-deposit model stays off, new affiliates are NGR ones.
@@ -2899,6 +2903,8 @@ document.addEventListener('click', async (e) => {
       const games = (b.games || []).map((g) => `${g.status}: ${g.n}`).join(' · ') || 'nenhum';
       $('#fpOut').innerHTML = `<div class="table-wrap"><table><tbody>
         ${r.primary ? `<tr><td>Fonte principal</td><td><b>${r.primary === 'betby' ? 'BETBY' : 'WinHouse'}</b></td></tr>` : ''}
+        ${r.liveMaxAge ? `<tr><td>Validade dos mercados extra ao vivo</td><td><form class="form-actions" data-form="bb-live-age"><input type="number" name="seconds" min="30" max="600" step="10" value="${Number(r.liveMaxAge)}"> segundos <button class="primary-btn btn-sm">Guardar</button></form>
+          <small class="muted">Quanto tempo as odds extra (linhas alternativas, cantos, resultado exato…) ficam abertas com a última lista completa da BETBY. Mais tempo = menos cadeados, mas odds mais antigas. No futebol, futsal e hóquei um golo fecha-as na mesma até chegar lista nova.</small></td></tr>` : ''}
         ${r.modes ? ['winhouse', 'betby'].map((k) => `<tr><td>Dados ${k === 'betby' ? 'BETBY' : 'WinHouse'}</td><td>${FEED_MODE[r.modes[k]] || esc(r.modes[k])}</td></tr>`).join('') : ''}
         <tr><td>Importador BETBY</td><td>${b.on ? '✅ ligado' : '❌ desligado (BETBY_COLLECT=1 + BETBY_BRAND_ID)'}</td></tr>
         <tr><td>Última importação</td><td>${esc(b.lastSyncAt || 'nunca')}${b.error ? ` · ❌ ${esc(b.error)}` : ''}</td></tr>

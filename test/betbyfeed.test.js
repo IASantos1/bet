@@ -544,10 +544,16 @@ test('in play, a decided line leaves the page at once; a line BETBY keeps suspen
   const feed = createBetbyFeed(db, { betby, now: () => t });
   feed.sync();
   const ev = db.prepare("SELECT id FROM events WHERE external_id = 'g3'").get();
-  assert.deepEqual([...feed.goneOf(ev.id)].sort(), ['ou|O2.5', 'ou|U2.5']); // 3 goals: the 2.5 line is decided
-  t += 95_000; game.updatedAt = 2;
-  feed.sync();
+  // 3 goals: the 2.5 line is decided; the suspended 6.5 line goes too, the market has the 3.5 line open.
   assert.deepEqual([...feed.goneOf(ev.id)].sort(), ['ou|O2.5', 'ou|O6.5', 'ou|U2.5', 'ou|U6.5']);
+  // Every line of the market suspended: shown padlocked, then gone after 90 s.
+  game.markets = { ...game.markets, 18: { ...game.markets[18], 'total=3.5': { 12: { k: '4.1', b: 1 }, 13: { k: '1.2', b: 1 } } } }; // a new picture, as the feed sends
+  t += 5_000; game.updatedAt = 2;
+  feed.sync();
+  assert.ok(!feed.goneOf(ev.id).has('ou|O3.5'));
+  t += 95_000; game.updatedAt = 3;
+  feed.sync();
+  assert.ok(feed.goneOf(ev.id).has('ou|O3.5'));
   assert.ok(![...feed.goneOf(ev.id)].some((k) => k.startsWith('1x2|'))); // suspended main market: kept, padlocked
 });
 

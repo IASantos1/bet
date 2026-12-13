@@ -3882,7 +3882,14 @@ export function createApp(db, {
     } catch (err) { next(err); }
   });
   // The site's main source of games (WinHouse or BETBY) and the BETBY importer's state.
-  admin.get('/feed/primary', (_req, res) => res.json({ primary: primarySource(db), modes: feedModes(db), betby: betbyFeed?.status() || null }));
+  admin.get('/feed/primary', (_req, res) => res.json({ primary: primarySource(db), modes: feedModes(db), liveMaxAge: betbyFeed?.liveMaxAge?.() ?? 600, betby: betbyFeed?.status() || null }));
+  // How long a BETBY live game's extra markets stay open on their last full list (30 s – 10 min).
+  admin.put('/feed/betby-live-age', (req, res) => {
+    const s = Math.round(Number(req.body?.seconds));
+    if (!Number.isFinite(s) || s < 30 || s > 600) throw new HttpError(400, 'Entre 30 e 600 segundos.');
+    setSetting(db, 'betby.liveMaxAge', s);
+    res.json({ liveMaxAge: s });
+  });
   admin.put('/feed/primary', (req, res) => {
     const primary = req.body?.primary === 'betby' ? 'betby' : 'winhouse';
     if (primary === 'betby' && !betbyFeed?.on) throw new HttpError(409, 'O coletor BETBY está desligado (BETBY_COLLECT=1 e BETBY_BRAND_ID).');
