@@ -1956,6 +1956,8 @@ function adminFeed(f) {
     <div class="form-actions"><input id="bbWsPath" value="/api/v1/ws_new?brand_id={brand}&lang=en-GB" maxlength="400" autocomplete="off">
       <input id="bbWsSend" placeholder="mensagem a enviar ao abrir (opcional)" maxlength="2000" autocomplete="off">
       <button class="primary-btn btn-sm" data-action="bb-ws">Ouvir websocket (12 s)</button></div>
+    <div class="form-actions"><input id="bbMarketId" placeholder="Nº do mercado (ex.: 60255)" maxlength="8" autocomplete="off" inputmode="numeric">
+      <button class="primary-btn btn-sm" data-action="bb-market">Ver mercado no catálogo BETBY</button></div>
     <pre id="bbRawOut" class="raw-odds hidden"></pre></div>
   <div class="panel"><h3>Transmissões Streamed.pk (teste) <span class="pill">Só diagnóstico</span></h3>
     <p class="muted">Consulta os jogos que estão ao vivo no Streamed.pk e compara equipas e desporto com os jogos que já existem no site. Não importa nem cria eventos e não altera odds, mercados, apostas ou liquidação. O teste detalhado pede também os links de incorporação dos servidores encontrados.</p>
@@ -3029,6 +3031,21 @@ document.addEventListener('click', async (e) => {
       if (msg) msg.textContent = 'Guardado.';
       toast('Minicampo guardado', `${sp}: ${v}%`);
     } catch (err) { if (msg) msg.textContent = err.message; toast('Erro', err.message, 'error'); }
+    return;
+  }
+  if (action === 'bb-market') {
+    const out = $('#bbRawOut');
+    const id = ($('#bbMarketId')?.value || '').trim();
+    if (out) { out.textContent = 'A procurar no catálogo…'; out.classList.remove('hidden'); }
+    try {
+      const r = await api(`/api/admin/betby/market/${encodeURIComponent(id)}`);
+      if (out) out.textContent = r.error ? `❌ ${r.error}` : [
+        `Mercado ${r.id}: ${r.inCatalog ? `"${r.name}"${r.type ? ` (tipo ${r.type})` : ''}` : 'não está no catálogo'}`,
+        r.outcomes.length ? `Opções: ${r.outcomes.join(' · ')}` : 'Opções: —',
+        `No feed agora: ${r.inFeed.live} jogos ao vivo · ${r.inFeed.prematch} pré-jogo`,
+        ...r.inFeed.samples.map((x) => `  ${x.game} → linhas ${x.lines.join(', ')}\n    ${x.sample}`),
+      ].join('\n');
+    } catch (err) { if (out) out.textContent = err.message; }
     return;
   }
   if (action === 'bb-ws') {

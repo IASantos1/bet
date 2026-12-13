@@ -817,6 +817,29 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     return { url, opened, closed, error, seconds: Math.round((Date.now() - started) / 1000), types, frames };
   }
 
+  /**
+   * Admin: one market of the BETBY catalog by its id — its name, type and outcomes as the catalog gives them,
+   * plus how it shows in the live / pre-match feeds right now (games, lines, prices).
+   */
+  async function marketInfo(marketId) {
+    const id = String(marketId || '').replace(/\D/g, '').slice(0, 8);
+    if (!id) return { error: 'Indique o número do mercado.' };
+    if (!catalog || Date.now() - catalog.at > 30 * 60_000) await fetchCatalog().catch(() => {});
+    const entry = catalog?.markets?.get(id) || null;
+    const outcomes = [];
+    for (const g of Object.values(entry?.variants || {})) for (const x of (Array.isArray(g) ? g : [])) for (const o of (x?.outcomes || [])) if (outcomes.length < 30) outcomes.push(`${o.id} = ${o.name}`);
+    const inFeed = { live: 0, prematch: 0, samples: [] };
+    for (const feed of ['live', 'prematch']) {
+      for (const ev of stores[feed].values()) {
+        const m = ev?.markets?.[id];
+        if (!m) continue;
+        inFeed[feed] += 1;
+        if (inFeed.samples.length < 4) inFeed.samples.push({ game: (teamsOf(ev) || []).join(' - ') || ev.id, lines: Object.keys(m).slice(0, 5), sample: JSON.stringify(m).slice(0, 300) });
+      }
+    }
+    return { id, inCatalog: !!entry, name: entry?.name || null, type: entry?.market_type || null, outcomes, inFeed };
+  }
+
   async function raw(path) {
     let p = String(path || '').trim().replaceAll('{brand}', brandId).replaceAll('{locale}', locale).replaceAll('{marketLocale}', marketLocale);
     if (!p.startsWith('/')) p = `/${p}`;
@@ -880,5 +903,5 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     };
   }
 
-  return { on, poll, diagnose, sample, status, raw, futureProbe, wsProbe, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, rebuild, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
+  return { on, poll, diagnose, sample, status, raw, futureProbe, wsProbe, marketInfo, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, rebuild, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
 }
