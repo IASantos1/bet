@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, nowIso, setSetting } from '../server/db.js';
-import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource, specialMarket, tennisOf, currentPeriod, periodOver, sportSlug } from '../server/betbyfeed.js';
+import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource, specialMarket, tennisOf, currentPeriod, currentHalf, periodOfName, periodOver, sportSlug } from '../server/betbyfeed.js';
 import { createBetby } from '../server/betby.js';
 
 // A database with BETBY as the main source (the importer is idle otherwise).
@@ -571,4 +571,31 @@ test('basketball market 1 (regular-time 1X2, a draw possible) comes in as an ext
   const outcomes = { 1: { k: '1.5' }, 2: { k: '12' }, 3: { k: '2.6' } };
   assert.equal(specialMarket('1', '', outcomes, named, 'basquetebol').length, 3);
   assert.deepEqual(specialMarket('1', '', outcomes, named, 'futebol'), []);
+});
+
+test('in play, a half\'s markets leave once that half is over (football, basketball, handball…)', () => {
+  const x = (group, variant = '') => ({ market: 'x', code: `60~${group}~1`, ids: ['60', variant, '1'] });
+  // Football: 1st half (6) keeps them; half time (31) and the 2nd half (7) drop the 1st half's; extra time drops the 2nd half's.
+  assert.equal(currentHalf('futebol', 6, [[0, 0]]), 1);
+  assert.equal(currentHalf('futebol', 31, [[1, 0]]), 2);
+  assert.equal(currentHalf('futebol', 41, [[1, 0], [0, 1]]), 3);
+  assert.equal(periodOver(x('1.ª parte - Total'), 1, 'futebol', [], 1), false);
+  assert.equal(periodOver(x('1.ª parte - Total'), 2, 'futebol', [], 2), true);
+  assert.equal(periodOver(x('1st half - 1x2'), 2, 'futebol', [], 2), true);
+  assert.equal(periodOver(x('Resultado ao intervalo'), 2, 'futebol', [], 2), true);
+  assert.equal(periodOver(x('2.ª parte - Total'), 2, 'futebol', [], 2), false);
+  assert.equal(periodOver(x('2.ª parte - Total'), 3, 'futebol', [], 3), true);
+  assert.equal(periodOver(x('Intervalo/Final'), 2, 'futebol', [], 2), false); // the whole match
+  assert.equal(periodOver(x('Total', 'halfnr=1'), 2, 'andebol', [], 2), true);
+  // Basketball: the 2nd quarter is still the 1st half; the break after it (302) and the 3rd quarter are the 2nd.
+  assert.equal(currentHalf('basquetebol', 14, []), 1);
+  assert.equal(currentHalf('basquetebol', 302, []), 2);
+  assert.equal(periodOver(x('1.ª parte - Handicap'), currentPeriod(14, []), 'basquetebol', [], 1), false);
+  assert.equal(periodOver(x('1.ª parte - Handicap'), currentPeriod(15, []), 'basquetebol', [], 2), true);
+  assert.equal(periodOver(x('1.º quarto - Vencedor'), currentPeriod(14, []), 'basquetebol', [], 1), true);
+  assert.equal(periodOver(x('2.º quarto - Vencedor'), currentPeriod(14, []), 'basquetebol', [], 1), false);
+  // Ice hockey periods by name.
+  assert.equal(periodOver(x('1.º período - Total'), currentPeriod(2, []), 'hoquei', [], 0), true);
+  assert.equal(periodOfName('Total de cantos'), null);
+  assert.equal(periodOfName('Tempo do 1.º golo'), null);
 });

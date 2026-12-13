@@ -199,12 +199,53 @@ const MS_PERIOD = { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 1, 7: 2, 8: 1, 9: 2, 10: 3,
 export function currentPeriod(matchStatus, periods) {
   return Math.max(MS_PERIOD[Number(matchStatus)] || 0, Array.isArray(periods) ? periods.length : 0);
 }
-const PERIOD_SPEC = /(?:^|[|&])(setnr|quarternr|periodnr|inningnr|mapnr|framenr|halfnr)=(\d+)/;
+const PERIOD_SPEC = /(?:^|[|&])(setnr|quarternr|periodnr|inningnr|mapnr|framenr)=(\d+)/;
+// Sports played in quarters (their half time is the break after the 2nd quarter).
+const QUARTER_SPORTS = new Set(['basquetebol', 'futamericano', 'netball']);
+// Betradar statuses past regular time (extra time, overtime, penalties, after them): both halves are over.
+const PAST_REGULAR = new Set([32, 33, 34, 40, 41, 42, 50, 110, 120]);
+/**
+ * The half in play: 1, 2, or 3 once both are over (extra time / overtime). Football, futsal, handball,
+ * rugby… from the half statuses (6 / 7, half time 31); basketball and American football from the quarters
+ * (the break after the 2nd quarter, 302, is half time). 0 when not known.
+ */
+export function currentHalf(sport, matchStatus, periods) {
+  const ms = Number(matchStatus);
+  if (PAST_REGULAR.has(ms)) return 3;
+  if (ms === 6 || ms === 13 || ms === 14 || ms === 301) return 1;
+  if (ms === 7 || ms === 31 || ms === 302 || ms === 15 || ms === 16 || ms === 303) return 2;
+  const n = Array.isArray(periods) ? periods.length : 0;
+  if (QUARTER_SPORTS.has(sport)) return n >= 3 ? 2 : n ? 1 : 0;
+  return n >= 3 ? 3 : n;
+}
+// A market's period read from its name ("1.ª parte - Total", "2nd half 1x2", "Resultado ao intervalo",
+// "1.º quarto - Vencedor", "3.º período"): { kind: 'half' | 'period', n }, or null. Half time / full time
+// ("Intervalo/Final") is about the whole match: not a period market.
+const HALF_RE = /(?:^|[^\d])(\d)\s*\.?\s*(?:[ªºo°a]|st|nd|rd|th)?\s*(?:parte|tempo|half|metade)\b|\b(primeira|primeiro|segunda|segundo|first|second)\s+(?:parte|tempo|half|metade)\b/i;
+const PER_RE = /(?:^|[^\d])(\d)\s*\.?\s*(?:[ªºo°a]|st|nd|rd|th)?\s*(?:quarto|quarter|per[ií]odo|period)\b/i;
+export function periodOfName(group) {
+  const g = String(group || '');
+  if (!g || g.includes('/') || /\bfinal\b|full.?time|\bft\b/i.test(g)) return null;
+  const h = HALF_RE.exec(g);
+  if (h) return { kind: 'half', n: h[1] ? Number(h[1]) : /^(primeir|first)/i.test(h[2]) ? 1 : 2 };
+  if (/\bintervalo\b|half.?time/i.test(g)) return { kind: 'half', n: 1 };
+  const q = PER_RE.exec(g);
+  return q ? { kind: 'period', n: Number(q[1]) } : null;
+}
 /**
  * In play, is this price for a period that is already over (the 1st set's correct score once the 2nd set
  * has started, a finished quarter, a game of tennis already played)? Those markets leave the page.
  */
-export function periodOver(p, cur, sport, periods) {
+export function periodOver(p, cur, sport, periods, half = 0) {
+  // A half's markets (by the half number in the line, or in the market's name): gone once that half is over.
+  if (p.market === 'x' && sport !== 'tenis') {
+    const hn = /(?:^|[|&])halfnr=(\d+)/.exec(String(p.ids?.[1] || ''));
+    const code = String(p.code || ''); const i = code.indexOf('~'); const j = code.indexOf('~', i + 1);
+    const named = i > 0 && j > i ? periodOfName(code.slice(i + 1, j)) : null;
+    if (hn) return half > Number(hn[1]);
+    if (named?.kind === 'half') return half > named.n;
+    if (named?.kind === 'period' && cur > named.n && !PERIOD_SPEC.test(String(p.ids?.[1] || ''))) return true;
+  }
   if (!(cur > 1) && sport !== 'tenis') return false;
   if (['pw', 'pou', 'phcp', 'poe'].includes(p.market)) {
     const m = /^(\d+):/.exec(p.code);
@@ -581,7 +622,8 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     // score once both have scored, a finished set's winner, the 1st half after half time…).
     const decidedLine = live ? decidedBy(info.sport, sc, Number.isFinite(ms) ? ms : null) : null;
     const period = live ? currentPeriod(Number.isFinite(ms) ? ms : null, sc.periods) : 0;
-    const decided = live ? (q) => periodOver(q, period, info.sport, sc.periods) || !!decidedLine?.(q) : null;
+    const half = live ? currentHalf(info.sport, Number.isFinite(ms) ? ms : null, sc.periods) : 0;
+    const decided = live ? (q) => periodOver(q, period, info.sport, sc.periods, half) || !!decidedLine?.(q) : null;
     for (const [key, p0] of priced) {
       const p = p0.open && decided?.(p0) ? { ...p0, open: false } : p0;
       if (!(p.odds > 100)) continue;
