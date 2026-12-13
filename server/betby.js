@@ -834,7 +834,7 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
         const m = ev?.markets?.[id];
         if (!m) continue;
         inFeed[feed] += 1;
-        if (inFeed.samples.length < 4) inFeed.samples.push({ game: (teamsOf(ev) || []).join(' - ') || ev.id, lines: Object.keys(m).slice(0, 5), sample: JSON.stringify(m).slice(0, 300) });
+        if (inFeed.samples.length < 4) inFeed.samples.push({ game: (() => { const t = teamsOf(ev); return t?.home ? `${t.home} - ${t.away}` : ev.id; })(), lines: Object.keys(m).slice(0, 5), sample: JSON.stringify(m).slice(0, 300) });
       }
     }
     return { id, inCatalog: !!entry, name: entry?.name || null, type: entry?.market_type || null, outcomes, inFeed };
