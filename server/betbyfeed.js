@@ -514,7 +514,8 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     const s = Number(getSetting(db, 'betby.liveMaxAge', FULL_FRESH_LIVE_DEFAULT / 1000));
     return Number.isFinite(s) ? Math.max(30, Math.min(600, s)) * 1000 : FULL_FRESH_LIVE_DEFAULT;
   };
-  const FULL_FRESH_PRE = 30 * 60_000;
+  // Before the game: its full list (asked again every 30 min) stays good 3 h — pre-match prices move slowly.
+  const FULL_FRESH_PRE = 3 * 3600_000;
   let enriching = false;
   // A game's full markets while they still hold: in play, fetched after the last score change (a goal
   // makes the lines move or go) and not older than FULL_FRESH_LIVE.
@@ -979,7 +980,52 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     }
     return out;
   }
+  /**
+   * Admin: why one of our BETBY games' market prices are open or padlocked. `ref`: our event id or BETBY's.
+   * Per 'Mais mercados' price: where it comes from (the feed / the full list), BETBY's own block (b:1),
+   * missing from the data, or our copy of the full list too old.
+   */
+  function gameReport(ref) {
+    const key = String(ref || '').trim();
+    const row = db.prepare("SELECT id, external_id, sport, home, away, status FROM events WHERE source = ? AND (external_id = ? OR id = ?)").get(SOURCE, key, Number(key) || -1);
+    if (!row) return { error: 'Jogo BETBY não encontrado (use o número do URL #/jogo/N).' };
+    const ev = betby.stores.live.get(row.external_id) || betby.stores.prematch.get(row.external_id) || null;
+    const t = now();
+    const live = row.status === 'live';
+    const f = full.get(row.external_id);
+    const fresh = fullOf(row.external_id, live, t, row.sport);
+    const gone = goneSel.get(row.id) || new Set();
+    const out = { game: `${row.home} - ${row.away}`, id: row.id, betbyId: row.external_id, sport: row.sport, status: row.status,
+      inFeed: ev ? (betby.stores.live.has(row.external_id) ? 'ao vivo' : 'pré-jogo') : 'não está no feed', betbyStatus: ev?.state ? `${ev.state.status}/${ev.state.match_status ?? '-'}` : null,
+      feedMarkets: Object.keys(ev?.markets || {}).length,
+      full: f ? { markets: f.markets ? Object.keys(f.markets).length : 0, ageS: f.at ? Math.round((t - f.at) / 1000) : null, triedS: f.tried ? Math.round((t - f.tried) / 1000) : null,
+        fresh: !!fresh, maxS: Math.round((live ? liveAge : FULL_FRESH_PRE) / 1000) } : null,
+      pace: state.enrich || null, markets: [] };
+    const byMarket = new Map();
+    for (const s of selsOf.all(row.id)) {
+      if (s.market !== 'x') continue;
+      const ids = idsOfCode.get(row.id, s.code);
+      const mid = ids?.market_id || '?';
+      const a = ev?.markets?.[mid]; const b = f?.markets?.[mid];
+      const src = a ? 'feed' : b ? (fresh ? 'lista completa' : 'lista completa (velha)') : '—';
+      const cell = ids ? (a || (fresh ? b : null))?.[ids.variant]?.[ids.outcome_id] : null;
+      const why = gone.has(`x|${s.code}`) ? 'saiu (decidido / período acabado)'
+        : s.active ? 'aberto'
+          : cell?.b === 1 ? 'BETBY bloqueou (b:1)'
+            : cell && !(Number(cell.k) > 1) ? 'BETBY sem odd'
+              : !a && b && !fresh ? 'cadeado nosso: a lista completa é velha'
+                : !a && !b ? 'cadeado: a BETBY já não envia este mercado'
+                  : 'cadeado: esta linha já não vem';
+      const [, group = ''] = s.code.split('~');
+      const m = byMarket.get(mid) || { id: mid, name: group, source: src, n: 0, open: 0, reasons: {} };
+      m.n += 1; if (s.active) m.open += 1;
+      m.reasons[why] = (m.reasons[why] || 0) + 1;
+      byMarket.set(mid, m);
+    }
+    out.markets = [...byMarket.values()].sort((x, y) => x.open - y.open).slice(0, 60);
+    return out;
+  }
   /** In play, the prices that left the page for one of our BETBY games (Set of 'market|code'), or undefined. */
   const goneOf = (eventId) => goneSel.get(eventId);
-  return { on, sync, enrich, touch, trackerOf, hides, marketCount, goneOf, status, fullSample, liveMaxAge: () => fullFreshLive() / 1000 };
+  return { on, sync, enrich, touch, trackerOf, hides, marketCount, goneOf, status, fullSample, gameReport, liveMaxAge: () => fullFreshLive() / 1000 };
 }

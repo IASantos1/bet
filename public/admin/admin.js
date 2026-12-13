@@ -1958,6 +1958,8 @@ function adminFeed(f) {
       <button class="primary-btn btn-sm" data-action="bb-ws">Ouvir websocket (12 s)</button></div>
     <div class="form-actions"><input id="bbMarketId" placeholder="Nº do mercado (ex.: 60255)" maxlength="8" autocomplete="off" inputmode="numeric">
       <button class="primary-btn btn-sm" data-action="bb-market">Ver mercado no catálogo BETBY</button></div>
+    <div class="form-actions"><input id="bbGameId" placeholder="Nº do jogo (URL #/jogo/N)" maxlength="30" autocomplete="off">
+      <button class="primary-btn btn-sm" data-action="bb-game">Porque estão bloqueados os mercados deste jogo?</button></div>
     <pre id="bbRawOut" class="raw-odds hidden"></pre></div>
   <div class="panel"><h3>Transmissões Streamed.pk (teste) <span class="pill">Só diagnóstico</span></h3>
     <p class="muted">Consulta os jogos que estão ao vivo no Streamed.pk e compara equipas e desporto com os jogos que já existem no site. Não importa nem cria eventos e não altera odds, mercados, apostas ou liquidação. O teste detalhado pede também os links de incorporação dos servidores encontrados.</p>
@@ -3047,6 +3049,22 @@ document.addEventListener('click', async (e) => {
         `Nas listas completas por jogo: ${(r.full || []).length} amostra(s)`,
         ...(r.full || []).map((x) => `  jogo ${x.game} · linhas ${x.variants.join(', ')}\n    cru: ${x.raw}\n    nome: ${x.named ? `${x.named.name} · ${x.named.outcomes.join(' · ')}` : '∅ (sem nome)'}\n    no site: ${x.result.length ? x.result.join(' | ') : x.kind && x.sport === 'futebol' ? `na lista de marcadores (${x.kind})` : '∅ (nada)'}`),
       ].join('\n');
+    } catch (err) { if (out) out.textContent = err.message; }
+    return;
+  }
+  if (action === 'bb-game') {
+    const out = $('#bbRawOut');
+    const id = ($('#bbGameId')?.value || '').trim().replace(/^.*jogo\//, '');
+    if (out) { out.textContent = 'A ver o jogo…'; out.classList.remove('hidden'); }
+    try {
+      const r = await api(`/api/admin/betby/game/${encodeURIComponent(id)}`);
+      if (out) out.textContent = r.error ? `❌ ${r.error}` : [
+        `${r.game} (${r.sport}) · nosso ${r.id} · BETBY ${r.betbyId} · ${r.status} · feed: ${r.inFeed}${r.betbyStatus ? ` (estado ${r.betbyStatus})` : ''} · ${r.feedMarkets} mercados no feed`,
+        r.full ? `Lista completa: ${r.full.markets} mercados · recebida há ${r.full.ageS ?? '—'} s · último pedido há ${r.full.triedS ?? '—'} s · ${r.full.fresh ? 'válida' : `VELHA (máx. ${r.full.maxS} s)`}` : 'Lista completa: ainda não pedida',
+        r.pace ? `Pedidos à BETBY: último ciclo ${r.pace.got}/${r.pace.asked} responderam${r.pace.pausedUntil ? ` · em pausa até ${r.pace.pausedUntil}` : ''}` : '',
+        '',
+        ...r.markets.map((m) => `${m.id} ${m.name} [${m.source}] ${m.open}/${m.n} abertas · ${Object.entries(m.reasons).map(([k, v]) => `${k}: ${v}`).join(' · ')}`),
+      ].filter((x) => x !== '').join('\n');
     } catch (err) { if (out) out.textContent = err.message; }
     return;
   }

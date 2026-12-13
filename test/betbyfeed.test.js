@@ -619,3 +619,15 @@ test('an ended game leaves the live list at once, its prices close, and it settl
   feed.sync();
   assert.equal(row().status, 'finished');
 });
+
+test('admin game report: per market, open prices and why the rest are padlocked', () => {
+  const db = bbDb();
+  const a = structuredClone(liverpool);
+  const feed = createBetbyFeed(db, { betby: fakeBetby([a]), now: () => NOW });
+  feed.sync();
+  const id = db.prepare("SELECT id FROM events WHERE source = 'betby' AND external_id = ?").get(a.id).id;
+  const r = feed.gameReport(String(id));
+  assert.equal(r.id, id);
+  assert.ok(Array.isArray(r.markets));
+  assert.equal(feed.gameReport('nope').error.length > 0, true);
+});

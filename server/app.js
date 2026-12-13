@@ -3870,6 +3870,9 @@ export function createApp(db, {
     }
     catch (err) { next(err); }
   });
+  admin.get('/betby/game/:id', (req, res) => {
+    res.json(betbyFeed?.gameReport ? betbyFeed.gameReport(str(req.params.id, 40)) : { error: 'Importador BETBY não iniciado.' });
+  });
   admin.post('/betby/ws-probe', async (req, res, next) => {
     try {
       if (!betbyCollector?.wsProbe) return res.json({ error: 'Coletor BETBY não iniciado.' });
