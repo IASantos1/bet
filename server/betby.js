@@ -174,7 +174,8 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     if (!index || typeof index !== 'object') return [];
     const list = [...(Array.isArray(index.top_events_versions) ? index.top_events_versions : []),
       ...(Array.isArray(index.rest_events_versions) ? index.rest_events_versions : [])];
-    return [...new Set(list.map(String).filter((v) => /^\d+$/.test(v)))];
+    // Oldest first: the pages are applied in this order (a later one changes an earlier one).
+    return [...new Set(list.map(String).filter((v) => /^\d+$/.test(v)))].sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : BigInt(x) > BigInt(y) ? 1 : 0));
   };
 
   // BETBY's feed comes as SNAPSHOTS (as the BET62APOSTASESPORTIVAS reader found): the index lists a few
@@ -188,36 +189,51 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
   const readAt = { live: 0, prematch: 0 };
   const READ_EVERY = { live: 0, prematch: 60_000 }; // the pre-match picture is big: once a minute
   function rebuild(store, payloads, now = Date.now()) {
-    const next = new Map();
+    // The pages are applied in order (oldest version first) and JOINED: a game in two pages keeps what the
+    // first gave unless the second changes it — a page with only the game's clock (state) never wipes its
+    // markets — and a null removes (a game, a market, a line). Then each game is compared with what we had.
+    const merged = new Map();
     for (const payload of payloads) {
       const events = payload?.events;
       if (!events || typeof events !== 'object' || Array.isArray(events)) continue;
       for (const [id, raw] of Object.entries(events)) {
-        if (raw === null) { next.delete(id); continue; }
+        if (raw === null) { merged.delete(id); continue; }
         if (!raw || typeof raw !== 'object') continue;
-        const old = store.get(id);
-        const markets = {};
-        let changed = !old;
+        const cur = merged.get(id) || { markets: {} };
         for (const [m, variants] of Object.entries(raw.markets || {})) {
+          if (variants === null) { delete cur.markets[m]; continue; }
           if (!variants || typeof variants !== 'object') continue;
-          const clean = {};
-          for (const [v, outcomes] of Object.entries(variants)) if (outcomes && typeof outcomes === 'object') clean[v] = outcomes;
-          if (!Object.keys(clean).length) continue;
-          const prev = old?.markets?.[m];
-          if (prev && JSON.stringify(prev) === JSON.stringify(clean)) markets[m] = prev; else { markets[m] = clean; changed = true; }
+          const mk = { ...(cur.markets[m] || {}) };
+          for (const [v, outcomes] of Object.entries(variants)) {
+            if (outcomes === null) delete mk[v];
+            else if (outcomes && typeof outcomes === 'object') mk[v] = outcomes;
+          }
+          if (Object.keys(mk).length) cur.markets[m] = mk; else delete cur.markets[m];
         }
-        if (old && Object.keys(old.markets || {}).some((m) => !(m in markets))) changed = true;
-        const ev = { ...(old || {}), id, markets };
-        for (const k of Object.keys(raw)) if (k !== 'markets') ev[k] = raw[k];
-        if (!raw.desc && old?.desc) ev.desc = old.desc;
-        if (!raw.state && old?.state) ev.state = old.state;
-        if (!raw.score && old?.score) ev.score = old.score;
-        const sc = (x) => `${x?.home_score ?? ''}-${x?.away_score ?? ''}`;
-        if (old && sc(old.score) !== sc(ev.score)) { ev.scoreChangedAt = now; changed = true; }
-        if (old && (JSON.stringify(old.state) !== JSON.stringify(ev.state) || JSON.stringify(old.score) !== JSON.stringify(ev.score))) changed = true;
-        ev.updatedAt = changed ? now : old.updatedAt;
-        next.set(id, ev);
+        for (const k of Object.keys(raw)) if (k !== 'markets' && raw[k] != null) cur[k] = raw[k];
+        merged.set(id, cur);
       }
+    }
+    const next = new Map();
+    for (const [id, raw] of merged) {
+      const old = store.get(id);
+      const markets = {};
+      let changed = !old;
+      for (const [m, clean] of Object.entries(raw.markets)) {
+        const prev = old?.markets?.[m];
+        if (prev && JSON.stringify(prev) === JSON.stringify(clean)) markets[m] = prev; else { markets[m] = clean; changed = true; }
+      }
+      if (old && Object.keys(old.markets || {}).some((m) => !(m in markets))) changed = true;
+      const ev = { ...(old || {}), id, markets };
+      for (const k of Object.keys(raw)) if (k !== 'markets') ev[k] = raw[k];
+      if (!raw.desc && old?.desc) ev.desc = old.desc;
+      if (!raw.state && old?.state) ev.state = old.state;
+      if (!raw.score && old?.score) ev.score = old.score;
+      const sc = (x) => `${x?.home_score ?? ''}-${x?.away_score ?? ''}`;
+      if (old && sc(old.score) !== sc(ev.score)) { ev.scoreChangedAt = now; changed = true; }
+      if (old && (JSON.stringify(old.state) !== JSON.stringify(ev.state) || JSON.stringify(old.score) !== JSON.stringify(ev.score))) changed = true;
+      ev.updatedAt = changed ? now : old.updatedAt;
+      next.set(id, ev);
     }
     // In place (the importer holds this Map): games gone leave, the rest take their new picture.
     for (const id of [...store.keys()]) if (!next.has(id)) store.delete(id);

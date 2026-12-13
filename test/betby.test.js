@@ -140,3 +140,19 @@ test('raw: discovery is pinned to the configured BETBY host (anti-SSRF) and reje
   await b.raw('https://evil.example.com/x');
   assert.ok(calls.every((u) => u.startsWith('https://demoapi.betby.com/')), 'every fetch stays on the pinned host');
 });
+
+test('feed pages are joined in version order: a page with only the clock keeps the markets; a null removes a market, a line, a game', async () => {
+  const { createBetby } = await import('../server/betby.js');
+  const c = createBetby({ collect: true, brandId: 'b1' }, { fetchImpl: async () => { throw new Error('offline'); } });
+  const store = new Map();
+  const full = { events: { g1: { state: { status: 1 }, markets: { 1: { '': { 1: { k: '2.0' }, 2: { k: '3.0' } } }, 18: { 'total=2.5': { 12: { k: '1.9' } }, 'total=3.5': { 12: { k: '2.9' } } } } }, g2: { state: { status: 1 } } } };
+  const later = { events: { g1: { state: { status: 1, clock: { match_time: '10:00' } } } } };
+  c._internal.rebuild(store, [full, later], 1);
+  assert.deepEqual(Object.keys(store.get('g1').markets).sort(), ['1', '18']);
+  assert.equal(store.get('g1').state.clock.match_time, '10:00');
+  const removing = { events: { g1: { markets: { 1: null, 18: { 'total=3.5': null } } }, g2: null } };
+  c._internal.rebuild(store, [full, later, removing], 2);
+  assert.deepEqual(Object.keys(store.get('g1').markets), ['18']);
+  assert.deepEqual(Object.keys(store.get('g1').markets[18]), ['total=2.5']);
+  assert.equal(store.has('g2'), false);
+});
