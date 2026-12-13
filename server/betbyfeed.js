@@ -145,9 +145,18 @@ const clean = (v) => String(v || '').replace(/[~|\n\r]+/g, ' ').replace(/\s+/g, 
  * the collector's namedMarket(ev, marketId, variant). Football player markets we settle ourselves
  * (scorers: the player-market path) stay out, so they are not offered twice.
  */
+// BETBY's flash bets: a time window shorter than 5 minutes ("from=58:05|to=58:19" — the 14-second "spin"
+// 60255, the next-minute 60100). Read every few seconds at best, they would be over before they show: never offered.
+export function shortWindow(variant) {
+  const m = /(?:^|\|)from=(\d+):(\d+)\|to=(\d+):(\d+)/.exec(String(variant || ''));
+  if (!m) return false;
+  const from = Number(m[1]) * 60 + Number(m[2]); const to = Number(m[3]) * 60 + Number(m[4]);
+  return to - from < 300;
+}
 export function specialMarket(marketId, variant, outcomes, named, sport) {
   const id = String(marketId);
   if (MAPPED.has(id) || !/^\d{1,6}$/.test(id) || !named) return [];
+  if (id === '60255' || shortWindow(variant)) return [];
   if (sport === 'futebol' && named.player && named.kind) return [];
   const group = clean(named.name);
   if (!group) return [];
