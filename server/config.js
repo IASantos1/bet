@@ -311,12 +311,15 @@ export const config = {
     listPath: unquote(env.RAPIDAPI_STREAM_LIST_PATH),
     streamPath: unquote(env.RAPIDAPI_STREAM_PATH),
   },
-  // Outbound HTTP(S) proxy for the stream hosts only (the video proxy, the stream relay and the
-  // RapidAPI stream routes): some hosts refuse our server's datacentre/region address. Empty = no
-  // proxy (every fetch goes direct). STREAM_PROXY_HOSTS = host suffixes that go through the proxy.
+  // Outbound HTTP(S) proxy for the stream hosts (the video proxy, the stream relay and the RapidAPI
+  // stream routes): the video CDN hosts change often and refuse our server's datacentre/region
+  // address. Empty URL = no proxy (every fetch goes direct). With no STREAM_PROXY_HOSTS, every host
+  // goes through the proxy except the streaming API's own host (which stays direct and is not spent
+  // on the proxy); setting STREAM_PROXY_HOSTS restricts the proxy to those host suffixes.
   streamProxy: {
     url: unquote(env.STREAM_PROXY_URL),
-    hosts: (unquote(env.STREAM_PROXY_HOSTS) || 'ebaclofen.org,losartang.org,football-live-stream.online').split(',').map((h) => h.trim()).filter(Boolean),
+    hosts: (unquote(env.STREAM_PROXY_HOSTS) || '').split(',').map((h) => h.trim()).filter(Boolean),
+    direct: [unquote(env.RAPIDAPI_STREAM_HOST) || 'football-live-stream-api.p.rapidapi.com'],
   },
   // BETBY tracker (minicampo) — ONLY the live mini-field, read in the visitor's browser from the BETBY
   // public per-brand feeds; it never touches our odds, markets, bets or settlement (those stay 100%
