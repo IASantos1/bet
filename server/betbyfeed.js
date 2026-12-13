@@ -541,8 +541,11 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
           else {
             const named = betby.namedMarket?.(ev, mid, variant);
             sels = (info.sport === 'tenis' && gamesMarket(mid, variant, outcomes, named)) || specialMarket(mid, variant, outcomes, named, info.sport);
-            markets += 1;
-            if (!sels.length) unnamed += 1;
+            // "Sem nome" counts a market with prices we could not name: not an empty line, and not a football
+            // player market the scorer list offers (those leave 'x' on purpose).
+            const handled = info.sport === 'futebol' && named?.player && named?.kind;
+            const hasPrices = Object.keys(outcomes).length > 0;
+            if (hasPrices && !handled) { markets += 1; if (!sels.length) unnamed += 1; }
           }
           for (const x of sels) {
             const cell = outcomes[x.outcome] || {};
@@ -915,11 +918,14 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       const m = f?.markets?.[id];
       if (!m) continue;
       const ev = betby.stores.live.get(evId) || betby.stores.prematch.get(evId) || { id: evId };
-      const [variant, outcomes] = Object.entries(m)[0] || [];
+      // The first line with prices (an empty line says nothing about the naming).
+      const [variant, outcomes] = Object.entries(m).find(([, o]) => o && typeof o === 'object' && Object.keys(o).length) || Object.entries(m)[0] || [];
       const named = betby.namedMarket?.(ev, id, variant);
+      const sport = ev.desc ? sportSlug(ev.desc.sport, betby.dict) : null;
       out.push({ game: evId, variants: Object.keys(m).slice(0, 4), raw: JSON.stringify(m).slice(0, 400),
         named: named ? { name: named.name, outcomes: Object.keys(outcomes || {}).slice(0, 6).map((o) => `${o} → ${named.outcome(o) ?? '∅'}`) } : null,
-        result: specialMarket(id, variant, outcomes || {}, named, null).map((x) => x.code).slice(0, 6) });
+        sport, kind: named?.kind || null,
+        result: specialMarket(id, variant, outcomes || {}, named, sport).map((x) => x.code).slice(0, 6) });
       if (out.length >= 3) break;
     }
     return out;

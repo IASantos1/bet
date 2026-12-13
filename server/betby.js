@@ -33,6 +33,10 @@ const TRACKER_PROVIDERS = new Set(['statscore', 'oddin', 'betgenius']);
 const MARKET_KIND_BY_ID = { 40: 'anytime_scorer', 898: 'scorer_2plus', 899: 'hattrick', 39: 'last_scorer' };
 function kindOf(marketId, marketName = '', variant = '') {
   const id = Number(marketId);
+  // A team's Nth scorer (50804/50805 "{$competitor1} {!goalnr} marcador") or any other market by goal number
+  // is not the match's first / anytime scorer: none of our graders decides it (the operator settles it).
+  if (id === 50804 || id === 50805) return null;
+  if (id !== 38 && specifiersOf(variant).goalnr !== undefined) return null;
   // Market 38 is the Nth goalscorer (variant goalnr): only the FIRST goalscorer is one we settle.
   if (id === 38) return specifiersOf(variant).goalnr === '1' ? 'first_scorer' : null;
   const byId = MARKET_KIND_BY_ID[id];
@@ -65,6 +69,17 @@ function fillTemplate(template, values) {
     if ((mark === '+' || mark === '-') && Number.isFinite(n)) { const x = mark === '-' ? -n : n; return `${x > 0 ? '+' : ''}${x}`; }
     return String(v);
   }).replace(/\s+/g, ' ').trim();
+}
+
+// The name template of a market: the per-event description's, unless the catalog's own template uses a
+// specifier of this variant ({!goalnr}, {total}…) the description has already filled in for another line.
+function nameTemplate(descEntry, entry, variant) {
+  const own = String(entry?.name || ''); const desc = String(descEntry?.name || '');
+  if (!desc) return own;
+  const keys = Object.keys(specifiersOf(variant));
+  const used = (t) => new Set((t.match(/\{[^}]+\}/g) || []).map((tok) => tok.slice(1, -1).replace(/^[!%$+-]/, '').trim().toLowerCase()).filter((k) => keys.includes(k)));
+  const mine = used(own); const theirs = used(desc);
+  return [...mine].some((k) => !theirs.has(k)) ? own : desc;
 }
 
 // The specifiers of a feed variant ("total=2.5|hcp=-1") as a map.
@@ -382,7 +397,7 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
           const named = names?.find((x) => String(x.id) === String(outcomeId))?.name;
           list.push({ id: String(outcomeId), name: named ? fillTemplate(named, tmpl(variant)) : null, odd: cell?.k != null ? Number(cell.k) : null, blocked: cell?.b === 1 });
         }
-        const marketName = fillTemplate(descEntry?.name || entry.name, tmpl(variant)) || `Mercado ${marketId}`;
+        const marketName = fillTemplate(nameTemplate(descEntry, entry, variant), tmpl(variant)) || `Mercado ${marketId}`;
         if (list.length) out.push({ marketId: String(marketId), marketType: entry.market_type, marketName, variant, kind: kindOf(marketId, marketName, variant), outcomes: list });
       }
     }
@@ -460,10 +475,10 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
       return [own, ...Object.values(vs)].filter(Array.isArray).flatMap((g) => g.flatMap((x) => (Array.isArray(x?.outcomes) ? x.outcomes : [])));
     };
     const names = [...outcomesOf(descEntry), ...outcomesOf(entry)];
-    const name = fillTemplate(descEntry?.name || entry.name, vals);
+    const name = fillTemplate(nameTemplate(descEntry, entry, variant), vals);
     const player = isPlayerType(entry.market_type);
     return {
-      name, template: String(descEntry?.name || entry.name || ''), type: entry.market_type || null, player, kind: player ? kindOf(marketId, name, variant) : null,
+      name, template: nameTemplate(descEntry, entry, variant), type: entry.market_type || null, player, kind: player ? kindOf(marketId, name, variant) : null,
       outcome: (oid) => {
         const n = names.find((x) => String(x?.id) === String(oid))?.name;
         if (n) return fillTemplate(n, vals);
@@ -903,5 +918,5 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     };
   }
 
-  return { on, poll, diagnose, sample, status, raw, futureProbe, wsProbe, marketInfo, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { applyDeltas, rebuild, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
+  return { on, poll, diagnose, sample, status, raw, futureProbe, wsProbe, marketInfo, sideItems, stores, dict, namedMarket, trackerFor, trackerReport, refreshSide, eventPlayerMarkets, footballPlayerMarkets, matchEvent, teamsOf, fetchEventDescriptions, fetchEventMarkets, _internal: { kindOf, nameTemplate, applyDeltas, rebuild, versionsOf, fillTemplate, isPlayerType, catalogOutcomes, setCatalog: (c) => { catalog = c; }, setEventDesc: (id, markets) => eventDescs.set(id, { at: Date.now(), markets }), applySide } };
 }

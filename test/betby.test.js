@@ -156,3 +156,15 @@ test('feed pages are joined in version order: a page with only the clock keeps t
   assert.deepEqual(Object.keys(store.get('g1').markets[18]), ['total=2.5']);
   assert.equal(store.has('g2'), false);
 });
+
+test('a team Nth scorer market is not the match first scorer (kind) and keeps its own goal number in the name', () => {
+  const { kindOf, nameTemplate } = make()._internal;
+  assert.equal(kindOf(50804, 'Korona O primeiro marcador', 'goalnr=2'), null);
+  assert.equal(kindOf(50805, 'Roma 1.º marcador', 'goalnr=1'), null);
+  assert.equal(kindOf(38, 'Marcador', 'goalnr=1'), 'first_scorer');
+  assert.equal(kindOf(38, 'Marcador', 'goalnr=2'), null);
+  assert.equal(kindOf(40, 'Marcador a qualquer momento', ''), 'anytime_scorer');
+  assert.equal(nameTemplate({ name: '{$competitor1} O primeiro marcador' }, { name: '{$competitor1} {!goalnr} marcador' }, 'goalnr=2'), '{$competitor1} {!goalnr} marcador');
+  assert.equal(nameTemplate({ name: 'Total de cantos' }, { name: 'Total de cantos' }, 'total=8.5'), 'Total de cantos');
+  assert.equal(nameTemplate({ name: 'Jogador a marcar 2+' }, { name: 'Jogador a marcar 2+' }, ''), 'Jogador a marcar 2+');
+});
