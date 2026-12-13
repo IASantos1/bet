@@ -79,8 +79,10 @@ const PRELOAD_DAYS = 7;
 const FULL_AHEAD_DAYS = 2;
 // A game in play gone from both feeds: hidden at once (its score would freeze); finished when BETBY last
 // said it had ended, else left for the operator / the WinHouse confirmation.
-// An ended match (status 3) waits this long for BETBY's confirmation (4) before it settles anyway.
-const ENDED_GRACE_MS = 10 * 60_000;
+// An ended match (status 3, or match status 100+): it leaves the live list at once, its prices close, and
+// it settles once BETBY confirms the result (4) or after this short wait (the score had a minute to be
+// corrected). A wrong result can still be reopened by the operator (Liquidação).
+const ENDED_GRACE_MS = 60_000;
 
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const lineOf = (variant, key) => { const m = new RegExp(`(?:^|\\|)${key}=(-?\\d+(?:\\.\\d+)?)`).exec(String(variant || '')); return m ? Number(m[1]) : null; };
@@ -489,7 +491,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   const insertEvent = db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, home_score, away_score, clock, source, external_id, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const updateEvent = db.prepare(`UPDATE events SET sport = ?, competition = ?, home = ?, away = ?, start_time = ?, status = ?, home_score = ?, away_score = ?, clock = ?,
-      reg_home_score = ?, reg_away_score = ?, period_scores = ?, match_stats = COALESCE(?, match_stats), red_home = ?, red_away = ?, live_odds_at = ?, wh_missing_since = NULL, updated_at = ? WHERE id = ?`);
+      reg_home_score = ?, reg_away_score = ?, period_scores = ?, match_stats = COALESCE(?, match_stats), red_home = ?, red_away = ?, live_odds_at = ?, wh_missing_since = ?, updated_at = ? WHERE id = ?`);
   const upsertSel = db.prepare(`INSERT INTO selections (event_id, market, code, odds_x100, active) VALUES (?, ?, ?, ?, ?)
       ON CONFLICT(event_id, market, code) DO UPDATE SET odds_x100 = excluded.odds_x100, active = excluded.active`);
   const selsOf = db.prepare('SELECT market, code, odds_x100, active FROM selections WHERE event_id = ?');
@@ -549,7 +551,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     if (row && (row.status === 'finished' || row.status === 'cancelled')) return 'skip';
     if (!status) status = row?.status || 'scheduled';
     const live = status === 'live';
-    const clock = live ? clockOf(info.sport, ev.state, t) : status === 'finished' ? 'Final' : null;
+    const clock = st === 'ended' || status === 'finished' ? 'Final' : live ? clockOf(info.sport, ev.state, t) : null;
     const at = nowIso();
     let id = row?.id;
     if (!id) id = Number(insertEvent.run(info.sport, info.competition, info.home, info.away, info.start, status, sc.home, sc.away, clock, SOURCE, ev.id, at, at).lastInsertRowid);
@@ -563,7 +565,8 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     const fullM = fullNow || {};
     const fullFresh = !!fullNow;
     const feedM = ev.markets || {};
-    const ended = status === 'finished' || status === 'cancelled';
+    // Ended (also while it waits for BETBY's confirmation): nothing stays open.
+    const ended = status === 'finished' || status === 'cancelled' || st === 'ended';
     let mc = mcache.get(ev.id);
     if (!mc) { mc = new Map(); mcache.set(ev.id, mc); }
     const mids = new Set([...Object.keys(fullM), ...Object.keys(feedM)]);
@@ -696,7 +699,9 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     updateEvent.run(info.sport, info.competition, info.home, info.away, info.start, status, sc.home, sc.away, clock,
       sc.reg?.[0] ?? null, sc.reg?.[1] ?? null, sc.periods ? JSON.stringify(sc.periods) : null,
       sc.stats ? JSON.stringify({ ...sc.stats, at }) : null, sc.red?.[0] ?? null, sc.red?.[1] ?? null,
-      live && priced.size ? at : null, at, id);
+      live && priced.size && st !== 'ended' ? at : null,
+      // Ended, waiting for the confirmation: marked gone, so the live lists drop it at once (its page stays).
+      live && st === 'ended' ? new Date(endedSince.get(ev.id) - 60_000).toISOString() : null, at, id);
     state.selections += priced.size;
     if (partial) return 'partial';
     return status === 'finished' ? 'finished' : 'ok';
@@ -757,8 +762,10 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         }
         // Games in play no longer in either feed (also those left from before a restart).
         const stamp = nowIso();
-        for (const row of db.prepare("SELECT id, external_id FROM events WHERE source = ? AND status = 'live' AND wh_missing_since IS NULL").all(SOURCE)) {
+        for (const row of db.prepare("SELECT id, external_id, wh_missing_since FROM events WHERE source = ? AND status = 'live'").all(SOURCE)) {
           if (betby.stores.live.has(row.external_id) || betby.stores.prematch.has(row.external_id)) continue;
+          // Already marked gone, unless it had ended (then it is finished now).
+          if (row.wh_missing_since && !['ended', 'cancelled'].includes(lastStatus.get(row.external_id))) continue;
           db.prepare('UPDATE selections SET active = 0 WHERE event_id = ?').run(row.id);
           written.delete(row.id); openCount.set(row.id, 0);
           if (lastStatus.get(row.external_id) === 'ended') {

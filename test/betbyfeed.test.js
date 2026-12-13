@@ -599,3 +599,23 @@ test('in play, a half\'s markets leave once that half is over (football, basketb
   assert.equal(periodOfName('Total de cantos'), null);
   assert.equal(periodOfName('Tempo do 1.º golo'), null);
 });
+
+test('an ended game leaves the live list at once, its prices close, and it settles a minute later', () => {
+  const db = bbDb();
+  let t = NOW;
+  const a = structuredClone(liverpool);
+  const betby = fakeBetby([a]);
+  const feed = createBetbyFeed(db, { betby, now: () => t });
+  feed.sync();
+  a.state = { ...a.state, status: 3, match_status: 100 }; a.updatedAt = 9;
+  feed.sync();
+  const row = () => db.prepare("SELECT status, clock, wh_missing_since, live_odds_at FROM events WHERE source = 'betby' AND external_id = ?").get(a.id);
+  assert.equal(row().status, 'live');
+  assert.equal(row().clock, 'Final');
+  assert.ok(Date.parse(row().wh_missing_since) < t - 20_000); // the lists drop it (20 s rule)
+  assert.equal(row().live_odds_at, null);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM selections s JOIN events e ON e.id = s.event_id WHERE e.external_id = ? AND s.active = 1").get(a.id).n, 0);
+  t += 61_000; a.updatedAt = 10;
+  feed.sync();
+  assert.equal(row().status, 'finished');
+});
