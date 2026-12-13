@@ -452,3 +452,25 @@ test('in-play: a first-half winner does not settle mid-half (only an over locks 
   assert.equal(statusOf(h1o05), 'won');
   db.close();
 });
+
+test('tennis in play: over / under 2.5 sets is decided as soon as the 3rd set starts', async () => {
+  const { settleLiveGoals } = await import('../server/betting.js');
+  const { db, event, bet } = setup();
+  const id = event();
+  db.prepare("UPDATE events SET sport = 'tenis' WHERE id = ?").run(id);
+  db.prepare("INSERT INTO selections (event_id, market, code, odds_x100) VALUES (?, 'ou', 'U2.5', 190)").run(id);
+  const over = bet(id, 'ou', 'O2.5', 1.9);
+  const under = bet(id, 'ou', 'U2.5', 1.9);
+  const legOf = (b) => db.prepare('SELECT status FROM bet_legs WHERE bet_id = ?').get(b.id ?? b.betId ?? b).status;
+  const old = new Date(Date.now() - 120_000).toISOString();
+  // 1-1 in sets, 2nd set just over: nothing yet.
+  db.prepare("UPDATE events SET status = 'live', home_score = 1, away_score = 1, period_scores = ?, score_at = ? WHERE id = ?").run(JSON.stringify([[6, 4], [3, 6]]), old, id);
+  tx(db, () => settleLiveGoals(db, id, { varDelayMs: 60_000 }));
+  assert.equal(legOf(over), 'open');
+  // The 3rd set starts.
+  db.prepare('UPDATE events SET period_scores = ? WHERE id = ?').run(JSON.stringify([[6, 4], [3, 6], [0, 0]]), id);
+  tx(db, () => settleLiveGoals(db, id, { varDelayMs: 60_000 }));
+  assert.equal(legOf(over), 'won');
+  assert.equal(legOf(under), 'lost');
+  db.close();
+});

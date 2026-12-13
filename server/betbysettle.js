@@ -271,6 +271,16 @@ export function betbyGeneric(leg, r) {
   const group = String(leg.group || '');
   const name = plainName(group);
   if (NOT_SCORE.test(name) || name.includes('&')) return null;
+  // In play, a total of sets of the whole match: the sets already started ("Mais de 2.5 sets" won once the
+  // 3rd set begins). Decided only that way; the rest waits for the end.
+  if (SET_SPORTS.has(r.sport) && r.status === 'live' && (o === '12' || o === '13') && sp.total !== undefined
+    && !partOfName(group) && !['setnr', 'quarternr', 'periodnr', 'halfnr', 'inningnr'].some((k) => sp[k] !== undefined)
+    && !/\b(jogos|games|pontos|points)\b/.test(name) && /\bsets?\b/.test(name) && r.final) {
+    const started = Math.max(Array.isArray(r.periods) ? r.periods.length : 0, r.final.home + r.final.away);
+    const line = Number(sp.total);
+    if (!Number.isFinite(line) || started <= line) return null;
+    return o === '12' ? 'won' : 'lost';
+  }
   const sc = scopeScore(r, sp, group, m);
   if (!sc) return null;
   // One side's own total ("{$competitor1} total"): the team / player named in the market.

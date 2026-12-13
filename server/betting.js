@@ -360,16 +360,23 @@ export function settleLiveStats(db, eventId) {
  * `varDelayMs` (events.score_at marks the last change; a disallowed goal moves the score back), so a
  * goal under review is not paid out early. The rest wait for the final score. Returns the tickets touched.
  */
+// Sports whose main total (low lines) counts sets.
+const SET_TOTAL_SPORTS = new Set(['tenis', 'voleibol', 'voleipraia', 'tenismesa', 'badminton']);
 export function settleLiveGoals(db, eventId, { varDelayMs = 60_000 } = {}) {
-  const ev = db.prepare('SELECT status, home_score, away_score, score_at FROM events WHERE id = ?').get(eventId);
+  const ev = db.prepare('SELECT sport, status, home_score, away_score, score_at, period_scores, live_detail FROM events WHERE id = ?').get(eventId);
   if (!ev || ev.status !== 'live' || !Number.isInteger(ev.home_score) || !Number.isInteger(ev.away_score)) return 0;
   // VAR guard: only once the score has held for the delay (score_at is bumped on every score change).
   if (!ev.score_at || Date.now() - Date.parse(ev.score_at) < varDelayMs) return 0;
   const legs = db.prepare("SELECT id, bet_id, market, code FROM bet_legs WHERE event_id = ? AND status = 'open' AND market IN ('ou','tou','btts')").all(eventId);
   const setLeg = db.prepare('UPDATE bet_legs SET status = ? WHERE id = ?');
   const bets = new Set();
+  // Sports scored in sets: a total of sets counts the sets already started ("Mais de 2.5 sets" is won as
+  // soon as the 3rd set begins, "Menos de 2.5" lost).
+  const setsStarted = SET_TOTAL_SPORTS.has(ev.sport) ? Math.max((periodsOf(ev) || []).length, ev.home_score + ev.away_score) : null;
   for (const leg of legs) {
-    const out = lockedGoalOutcome(leg.market, leg.code, ev.home_score, ev.away_score);
+    const line = leg.market === 'ou' ? Number(String(leg.code).slice(1)) : NaN;
+    const setTotal = setsStarted !== null && Number.isFinite(line) && line < 7;
+    const out = setTotal ? lockedGoalOutcome('ou', leg.code, setsStarted, 0) : lockedGoalOutcome(leg.market, leg.code, ev.home_score, ev.away_score);
     if (!out) continue;
     setLeg.run(out, leg.id);
     bets.add(leg.bet_id);

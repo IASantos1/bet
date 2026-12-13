@@ -64,3 +64,14 @@ test('markets not about the score and unknown specifiers wait for the operator',
   const dart = betbyResult(ev({ sport: 'dardos', home: 'A', away: 'B', home_score: 3, away_score: 1, period_scores: '[]' }));
   assert.equal(d(dart, 999, 'total=3.5', '12', 'Total de sets'), null);
 });
+
+test('tennis in play: total sets decided once the deciding set starts; a 2-0 ends it the other way', () => {
+  const live = betbyResult({ status: 'live', sport: 'tenis', home: 'A', away: 'B', home_score: 1, away_score: 1, period_scores: JSON.stringify([[6, 4], [3, 6], [1, 0]]) });
+  assert.equal(d(live, 999, 'total=2.5', '12', 'Total de sets'), 'won');
+  assert.equal(d(live, 999, 'total=2.5', '13', 'Total de sets'), 'lost');
+  const two = betbyResult({ status: 'live', sport: 'tenis', home: 'A', away: 'B', home_score: 1, away_score: 1, period_scores: JSON.stringify([[6, 4], [3, 6]]) });
+  assert.equal(d(two, 999, 'total=2.5', '12', 'Total de sets'), null);
+  const end = betbyResult(ev({ sport: 'tenis', home_score: 2, away_score: 0, period_scores: JSON.stringify([[6, 4], [6, 3]]) }));
+  assert.equal(d(end, 999, 'total=2.5', '12', 'Total de sets'), 'lost');
+  assert.equal(d(end, 999, 'total=2.5', '13', 'Total de sets'), 'won');
+});

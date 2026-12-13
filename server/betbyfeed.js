@@ -275,6 +275,10 @@ export function decidedBy(sport, sc, matchStatus) {
   const r = betbyResult({ sport, status: 'live', home_score: sc.home, away_score: sc.away, reg_home_score: sc.reg?.[0] ?? null, reg_away_score: sc.reg?.[1] ?? null,
     period_scores: JSON.stringify(sets), wh_overtime: sc.overtime ? 1 : 0 }, matchStatus);
   return (p) => {
+    // Tennis / volleyball… total of sets: the sets already started (over 2.5 is decided once the 3rd begins).
+    if (p.market === 'ou' && ['tenis', 'voleibol', 'voleipraia', 'tenismesa', 'badminton'].includes(sport) && (lineOfCode(p.code)?.line ?? 99) < 7) {
+      return passed(p.code, Math.max(sets.length, sc.home + sc.away));
+    }
     if (p.market === 'ou' || p.market === 'btts') return !!lockedGoalOutcome(p.market, p.code, sc.home, sc.away) || (p.market === 'ou' && passed(p.code, sc.home + sc.away));
     if (p.market === 'gou') return passed(p.code, games);
     if (p.market === 'pou' || p.market === 'pw') {
