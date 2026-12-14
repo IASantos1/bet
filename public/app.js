@@ -608,13 +608,21 @@ const SHORT_FAVOURITE = 1.05;
 
 function oddsButtons(e, { labels = 'code' } = {}) {
   const sels = e.selections;
+  const open = sels.filter((s) => s.active);
+  // The main market with an outcome missing (the feed priced only "2" of a moneyline — a lopsided game whose
+  // favourite it does not price): never a lone button; the game's other markets instead.
+  const incomplete = sels.length > 0 && !(sels.some((s) => s.code === '1') && sels.some((s) => s.code === '2'));
   if (e.status === 'live') {
-    const open = sels.filter((s) => s.active);
-    const mainGone = !open.length || open.length < sels.length || open.some((s) => s.odds <= SHORT_FAVOURITE);
+    const mainGone = !open.length || open.length < sels.length || incomplete || open.some((s) => s.odds <= SHORT_FAVOURITE);
     // Main market closed or not worth it (a big lead), other markets open: straight to them.
     if (mainGone && e.marketCount > 0) return `<a class="odds-state bet-now" href="#/jogo/${e.id}">Aposte já</a>`;
     // Nothing open (goal, penalty, card, VAR…): suspended until the book reopens.
     if (!open.length) return `<div class="odds-state suspended" aria-disabled="true">${isShootout(e) ? 'Penáltis' : 'Suspenso'}</div>`;
+  } else if (sels.length && (incomplete || !open.length)) {
+    // Before the game, the same: a main market missing an outcome or all closed → the other markets, else a note.
+    if (e.marketCount > 0 && isOpen(e)) return `<a class="odds-state bet-now" href="#/jogo/${e.id}">Aposte já</a>`;
+    if (incomplete) return '<div class="odds-off">Apostas indisponíveis neste jogo</div>';
+    return '<div class="odds-state suspended" aria-disabled="true">Suspenso</div>';
   }
   // No main market but others to bet on (pre-match too): straight to them, as in play.
   if (!sels.length && e.marketCount > 0 && isOpen(e)) return `<a class="odds-state bet-now" href="#/jogo/${e.id}">Aposte já</a>`;
