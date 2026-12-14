@@ -24,6 +24,7 @@ import { SPORT_ID } from './betby-match.js';
 import { blockReason, allowedLeagues, leagueTerms, LEAGUE_TREES } from './winhouse.js';
 import { config } from './config.js';
 import { tourOf } from './tennistours.js';
+import { internationalOf } from './intlfootball.js';
 import { betbyDecide, betbyResult, cancelledStatus, endedStatus } from './betbysettle.js';
 import { settleEvent, settleBet } from './betting.js';
 import { lockedGoalOutcome } from './markets.js';
@@ -381,6 +382,10 @@ export function competitionOf(dict, desc) {
   if (!t) return c || 'BETBY';
   // The country is left out only for international competitions or when the tournament already starts
   // with it ("Portugal Cup"); "Liga Portugal 2" stays "Portugal. Liga Portugal 2" (as WinHouse names it).
+  // A big international competition under the name the sidebar knows ("UEFA Nations League, Knockout
+  // stage" → "UEFA Nations League"), whatever its category.
+  const intl = internationalOf(t);
+  if (intl && (!c || /international|world|internacional|europe|south america|africa|asia|north america|concacaf|conmebol|uefa|fifa/i.test(c))) return intl.name;
   if (!c || /international|world|internacional|^other/i.test(c) || t.toLowerCase().startsWith(c.toLowerCase())) return t;
   return `${c}. ${t}`;
 }
@@ -413,6 +418,10 @@ export function leagueBlock(lists = config.winhouse) {
   const leagues = Object.fromEntries(Object.entries(bySport).map(([sp, list]) => [sp, allowedLeagues(list ?? '', LEAGUE_TREES[sp], sp)]));
   // BETBY tennis: every ATP, WTA and Challenger tournament (Next Gen Finals, the Grand Slams, every
   // Challenger, singles and doubles) is always in, even when a tennis list is set for WinHouse.
+  // BETBY football: the big international competitions (Champions League, Nations League, World Cup and its
+  // qualifiers, Copa América…) under any stage or variant of their name (intlfootball.js).
+  const football = leagues.futebol;
+  if (football) leagues.futebol = Object.assign(Object.create(football), { has: (k) => football.has(k) || !!internationalOf(k) });
   const tennis = leagues.tenis;
   if (tennis) leagues.tenis = Object.assign(Object.create(tennis), { has: (k) => tennis.has(k) || !!tourOf(k) || GRAND_TENNIS.test(k) });
   return { women: lists.blockWomen !== false, youth: lists.blockYouth !== false, minor: lists.blockMinor !== false, extra: leagueTerms(lists.blockLeagues), leagues };
@@ -467,6 +476,27 @@ export function wanted(ev, dict, now = Date.now(), block = undefined, onSkip = n
   const why = blockReason({ sport, league: competition, name: `${h.name} - ${a.name}`, home_team: h.name, away_team: a.name }, rulesFor(block, sport, competition));
   if (why) { onSkip?.(sport, competition, why); return null; }
   return { sport, competition: competition.slice(0, 80), home: String(h.name).slice(0, 80), away: String(a.name).slice(0, 80), start: new Date(start).toISOString() };
+}
+
+/**
+ * Why a BETBY game stays off the site (the same checks as wanted(), in order), or null when it comes in.
+ * For the admin's search ("Procurar no feed BETBY").
+ */
+export function wantedWhy(ev, dict, now = Date.now(), block = undefined) {
+  const d = ev?.desc;
+  if (!d) return 'ainda sem descrição no feed';
+  if (d.virtual) return 'jogo virtual';
+  const sport = sportSlug(d.sport, dict);
+  if (!sport) return `desporto que não temos (${dict?.sports?.[String(d.sport)]?.name || d.sport})`;
+  if (d.type !== 'match') return wanted(ev, dict, now, block) ? null : 'vencedor de competição fora das regras';
+  const [h, a] = Array.isArray(d.competitors) ? d.competitors : [];
+  if (!h?.name || !a?.name) return 'sem as duas equipas';
+  const competition = competitionOf(dict, d);
+  if (FAKE.test(`${competition} ${h.name} ${a.name}`)) return 'nome de jogo virtual / e-sport';
+  const start = Number(d.scheduled) * 1000;
+  if (!Number.isFinite(start)) return 'sem data';
+  if (Number(ev.state?.status ?? 0) === 0 && start - now > PREMATCH_DAYS * 86_400_000) return 'mais de 180 dias à frente';
+  return blockReason({ sport, league: competition, name: `${h.name} - ${a.name}`, home_team: h.name, away_team: a.name }, rulesFor(block, sport, competition)) || null;
 }
 
 export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.now(), block = leagueBlock() } = {}) {
@@ -1011,7 +1041,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       return out;
     })(),
     // The 25 biggest, plus every tennis one (to see the exact name of a tournament that does not show up).
-    leaguesOut: [...skippedLeagues].sort((a, b) => b[1] - a[1]).filter(([k], i) => i < 25 || k.startsWith('tenis|')).slice(0, 80).map(([k, n]) => { const [sport, league, reason] = k.split('|'); return { sport, league, reason, n }; }),
+    leaguesOut: [...skippedLeagues].sort((a, b) => b[1] - a[1]).filter(([k], i) => i < 25 || k.startsWith('tenis|') || k.startsWith('futebol|')).slice(0, 150).map(([k, n]) => { const [sport, league, reason] = k.split('|'); return { sport, league, reason, n }; }),
     games: db.prepare("SELECT status, COUNT(*) AS n FROM events WHERE source = 'betby' GROUP BY status").all(),
     sportsAvailable: (() => {
       const out = new Map();
@@ -1122,5 +1152,37 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   }
   /** In play, the prices that left the page for one of our BETBY games (Set of 'market|code'), or undefined. */
   const goneOf = (eventId) => goneSel.get(eventId);
-  return { on, sync, enrich, touch, trackerOf, hides, marketCount, goneOf, status, fullSample, gameReport, liveMaxAge: () => fullFreshLive() / 1000 };
+  /**
+   * Admin: the BETBY games (live and pre-match) whose league, country or teams contain the text, with what
+   * we make of each — in or out (and why), our game and how many prices it has open.
+   */
+  const openSels = db.prepare('SELECT COUNT(*) AS n FROM selections WHERE event_id = ? AND active = 1');
+  function findInFeed(text) {
+    const q = tourKey(text);
+    if (q.length < 3) return [];
+    const dict = betby.dict || {}; const t = now(); const out = []; const seen = new Set();
+    for (const [feed, store] of [['ao vivo', betby.stores.live], ['pré-jogo', betby.stores.prematch]]) {
+      for (const ev of store.values()) {
+        const d = ev?.desc;
+        if (!d || seen.has(ev.id)) continue;
+        const competition = competitionOf(dict, d);
+        const teams = (Array.isArray(d.competitors) ? d.competitors : []).map((c) => c?.name).filter(Boolean);
+        const category = dict.categories?.[String(d.category)]?.name || '';
+        const tournament = dict.tournaments?.[String(d.tournament)]?.name || '';
+        if (!tourKey(`${competition} ${category} ${tournament} ${teams.join(' ')}`).includes(q)) continue;
+        seen.add(ev.id);
+        const row = findEvent.get(SOURCE, ev.id);
+        out.push({
+          betbyId: ev.id, feed, type: d.type, sport: dict.sports?.[String(d.sport)]?.name || String(d.sport), slug: sportSlug(d.sport, dict),
+          category, tournament, competition, game: teams.join(' - '), start: Number.isFinite(Number(d.scheduled)) ? new Date(Number(d.scheduled) * 1000).toISOString() : null,
+          feedMarkets: Object.keys(ev.markets || {}).length, why: wantedWhy(ev, dict, t, block),
+          ourId: row?.id || null, status: row?.status || null, open: row ? openSels.get(row.id).n : 0,
+        });
+        if (out.length >= 80) return out;
+      }
+    }
+    return out.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  }
+
+  return { on, sync, enrich, touch, trackerOf, hides, findInFeed, marketCount, goneOf, status, fullSample, gameReport, liveMaxAge: () => fullFreshLive() / 1000 };
 }

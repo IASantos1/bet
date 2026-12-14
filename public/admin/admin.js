@@ -1962,6 +1962,8 @@ function adminFeed(f) {
     <div class="form-actions"><input id="bbGameId" placeholder="Nº do jogo (URL #/jogo/N)" maxlength="30" autocomplete="off">
       <button class="primary-btn btn-sm" data-action="bb-game">Porque estão bloqueados os mercados deste jogo?</button>
       <button class="primary-btn btn-sm" data-action="bb-unsettled">Bilhetes BETBY por liquidar (por mercado)</button></div>
+    <div class="form-actions"><input id="bbFindQ" placeholder="Liga, país ou equipa (ex.: Nations League)" maxlength="80" autocomplete="off">
+      <button class="primary-btn btn-sm" data-action="bb-find">Procurar no feed BETBY (está no site? porquê não?)</button></div>
     <pre id="bbRawOut" class="raw-odds hidden"></pre></div>
   <div class="panel"><h3>Transmissões Streamed.pk (teste) <span class="pill">Só diagnóstico</span></h3>
     <p class="muted">Consulta os jogos que estão ao vivo no Streamed.pk e compara equipas e desporto com os jogos que já existem no site. Não importa nem cria eventos e não altera odds, mercados, apostas ou liquidação. O teste detalhado pede também os links de incorporação dos servidores encontrados.</p>
@@ -3065,6 +3067,22 @@ document.addEventListener('click', async (e) => {
         '',
         ...r.markets.map((m) => `${m.legs}× ${m.sport} · mercado ${m.marketId} "${m.name}"\n    ex.: ${m.example.game} (jogo ${m.example.id}) · linha ${m.example.variant || '—'} · seleção ${m.example.label}`),
       ].join('\n') || 'Nada em aberto.';
+    } catch (err) { if (out) out.textContent = err.message; }
+    return;
+  }
+  if (action === 'bb-find') {
+    const out = $('#bbRawOut');
+    const q = ($('#bbFindQ')?.value || '').trim();
+    if (out) { out.textContent = 'A procurar…'; out.classList.remove('hidden'); }
+    try {
+      const r = await api(`/api/admin/betby/find?q=${encodeURIComponent(q)}`);
+      const day = (iso) => (iso ? iso.slice(0, 16).replace('T', ' ') : '—');
+      if (out) out.textContent = r.error ? `❌ ${r.error}` : !r.games.length ? `Nada no feed da BETBY com "${q}" (mín. 3 letras).` : [
+        `${r.games.length} jogo(s) no feed da BETBY com "${q}":`, '',
+        ...r.games.map((g) => `${g.shown ? '✅ no site' : g.why ? `⛔ fora: ${g.why}` : g.ourId ? `⚠️ importado mas não visível (${g.status} · ${g.open} preços abertos)` : '⚠️ ainda não importado'}\n`
+          + `   ${day(g.start)} · ${g.sport} · ${g.game || '(sem equipas)'}${g.type !== 'match' ? ` [${g.type}]` : ''}\n`
+          + `   BETBY: ${g.category} › ${g.tournament} → nosso nome "${g.competition}" · ${g.feed} · ${g.feedMarkets} mercados no feed${g.ourId ? ` · nosso jogo ${g.ourId}` : ''}`),
+      ].join('\n');
     } catch (err) { if (out) out.textContent = err.message; }
     return;
   }

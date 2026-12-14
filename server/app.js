@@ -8,6 +8,7 @@ import { config } from './config.js';
 import { createVisits } from './visits.js';
 import { parseLivestream, sessionRefused } from './whlive.js';
 import { divisionOf } from './footballdivisions.js';
+import { internationalOf } from './intlfootball.js';
 import { COUNTRY_SPORTS, leagueCountry } from './countryleagues.js';
 import { TOUR_GROUPS, tourOf, tourLabel } from './tennistours.js';
 import { LEAGUE_TREES, leagueKey, skippedLeagues, SOURCE as WH_SOURCE, SPORT_MARKETS as WH_SPORT_MARKETS, namedWinnerMarket, eventsOf, liveGamesByRank, cappedClock, sameGame, teamKey, SPORTS as WH_SPORTS, outrightsSeen as whOutrightsSeen } from './winhouse.js';
@@ -1545,7 +1546,8 @@ export function createApp(db, {
         // country (first division first), whatever WinHouse calls the league. Basketball and ice
         // hockey: every league of the covered countries with games open.
         const listed = new Set(tree.flatMap(([, leagues]) => leagues.map(leagueKey)));
-        const classify = sport === 'futebol' ? divisionOf : (name) => { const country = leagueCountry(sport, name); return country && { country, division: 1 }; };
+        // Football: a country's division, or a big international competition under its region (BETBY names).
+        const classify = sport === 'futebol' ? (name) => divisionOf(name) || ((i) => i && { country: i.region, division: 1 })(internationalOf(name)) : (name) => { const country = leagueCountry(sport, name); return country && { country, division: 1 }; };
         const extra = new Map();
         for (const [k, name] of named) {
           const d = listed.has(k) ? null : classify(name);
@@ -3933,6 +3935,17 @@ export function createApp(db, {
     const players = db.prepare(`SELECT bl.market_kind AS kind, COUNT(*) AS n FROM betby_legs bl JOIN events e ON e.id = bl.event_id
       WHERE bl.status = 'open' AND e.status IN ('finished', 'cancelled') GROUP BY bl.market_kind`).all();
     res.json({ legs: rows.length, markets: [...groups.values()].sort((a, b) => b.legs - a.legs).slice(0, 80), players });
+  });
+  // Search the BETBY feed for a league / country / team: each game in or out (and why), and whether the site shows it.
+  admin.get('/betby/find', (req, res) => {
+    if (!betbyFeed?.findInFeed) return res.json({ error: 'Importador BETBY não iniciado.' });
+    const games = betbyFeed.findInFeed(str(req.query.q, 80));
+    const shown = new Map();
+    const isShown = (sport, id) => {
+      if (!shown.has(sport)) shown.set(sport, new Set(openFixtures(sport).map((e) => e.id)));
+      return shown.get(sport).has(id);
+    };
+    res.json({ games: games.map((g) => ({ ...g, shown: g.ourId && g.slug ? isShown(g.slug, g.ourId) : false })) });
   });
   admin.get('/betby/game/:id', (req, res) => {
     res.json(betbyFeed?.gameReport ? betbyFeed.gameReport(str(req.params.id, 40)) : { error: 'Importador BETBY não iniciado.' });

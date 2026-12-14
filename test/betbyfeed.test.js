@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, nowIso, setSetting } from '../server/db.js';
-import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, createBetbyFeed, primarySource, specialMarket, tennisOf, currentPeriod, currentHalf, periodOfName, periodOver, sportSlug } from '../server/betbyfeed.js';
+import { mapMarket, statusOf, clockOf, scoresOf, competitionOf, wanted, wantedWhy, leagueBlock, createBetbyFeed, primarySource, specialMarket, tennisOf, currentPeriod, currentHalf, periodOfName, periodOver, sportSlug } from '../server/betbyfeed.js';
 import { createBetby } from '../server/betby.js';
 
 // A database with BETBY as the main source (the importer is idle otherwise).
@@ -722,4 +722,41 @@ test('with many games in play, each round still asks for a few far games', async
   await feed.enrich();
   assert.ok(asked.includes('far3'), 'the far game is asked in the first round');
   assert.ok(asked.length <= 30);
+});
+
+test('BETBY: the big international competitions come in under any stage or variant of their name', () => {
+  const block = leagueBlock();
+  const game = (cat, tour, home = 'Portugal', away = 'Spain') => {
+    const d = { sports: { 1: { name: 'Soccer' } }, categories: { c: { name: cat } }, tournaments: { t: { name: tour } } };
+    const ev = { desc: { type: 'match', sport: '1', category: 'c', tournament: 't', scheduled: Math.floor(NOW / 1000) + 90 * 86400, competitors: [{ name: home }, { name: away }] }, state: { status: 0 } };
+    return { name: competitionOf(d, ev.desc), why: wantedWhy(ev, d, NOW, block) };
+  };
+  assert.deepEqual(game('International', 'UEFA Nations League, Knockout stage'), { name: 'UEFA Nations League', why: null });
+  assert.deepEqual(game('International Clubs', 'UEFA Champions League, League Phase', 'Benfica', 'Arsenal'), { name: 'UEFA Champions League', why: null });
+  assert.deepEqual(game('International Clubs', 'UEFA Europa Conference League', 'Braga', 'Lyon'), { name: 'UEFA Conference League', why: null });
+  assert.deepEqual(game('International', 'World Cup Qualification, UEFA'), { name: 'World Cup Qualification, UEFA', why: null });
+  assert.deepEqual(game('International', 'International Friendly Games'), { name: 'Friendlies. National Teams', why: null });
+  // Women's and youth competitions keep their names and the usual rules.
+  assert.equal(game('International Clubs', 'UEFA Champions League, Women', 'Barcelona', 'Lyon').why !== null, true);
+  assert.equal(game('International', 'World Cup U20').why !== null, true);
+  // A country's league still needs the list.
+  assert.equal(game('Russia', 'Premier League', 'Zenit', 'Spartak').why, 'liga fora da lista');
+});
+
+test('the admin search finds a game in the BETBY feed and says whether it comes in', () => {
+  const db = bbDb();
+  const c = namedCollector();
+  for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
+  c.dict.categories.C9 = { name: 'Russia' }; c.dict.tournaments.T9 = { name: 'Premier League' };
+  const ok = { ...structuredClone(liverpool), id: 'cl1', state: { status: 0 }, score: null, desc: { ...liverpool.desc, scheduled: Math.floor(NOW / 1000) + 40 * 86400 } };
+  const ru = { ...structuredClone(liverpool), id: 'ru1', state: { status: 0 }, score: null, desc: { ...liverpool.desc, category: 'C9', tournament: 'T9', competitors: [{ name: 'Zenit Liverpool' }, { name: 'Spartak' }] } };
+  c.stores.prematch.set(ok.id, ok); c.stores.prematch.set(ru.id, ru);
+  const feed = createBetbyFeed(db, { betby: c, now: () => NOW });
+  feed.sync();
+  const found = feed.findInFeed('liverpool');
+  assert.equal(found.length, 2);
+  const cl = found.find((g) => g.betbyId === 'cl1');
+  assert.equal(cl.why, null); assert.ok(cl.ourId); assert.ok(cl.open > 0);
+  assert.equal(found.find((g) => g.betbyId === 'ru1').why, 'liga fora da lista');
+  assert.deepEqual(feed.findInFeed('ab'), []);
 });
