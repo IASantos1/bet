@@ -1,4 +1,5 @@
 import { betbyDecide, betbyResult } from './betbysettle.js';
+import { earlyWinGame } from './earlywin.js';
 import { config } from './config.js';
 import { nowIso, tx } from './db.js';
 import { HttpError } from './security.js';
@@ -54,7 +55,7 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
   if (new Set(ids).size !== ids.length) throw new HttpError(400, 'Seleção repetida no boletim.');
 
   const getSel = db.prepare(
-    `SELECT s.id, s.market, s.code, s.odds_x100, s.active, s.src, e.id AS event_id, e.sport, e.status, e.start_time, e.home, e.away, e.source, e.live_odds_at, e.pl_live_at
+    `SELECT s.id, s.market, s.code, s.odds_x100, s.active, s.src, e.id AS event_id, e.sport, e.competition, e.status, e.start_time, e.home, e.away, e.source, e.live_odds_at, e.pl_live_at
        FROM selections s JOIN events e ON e.id = s.event_id WHERE s.id = ?`
   );
   const now = nowIso();
@@ -384,8 +385,8 @@ export function settleLiveStats(db, eventId) {
  * `varDelayMs` (events.score_at marks the last change; a disallowed goal moves the score back), so a
  * goal under review is not paid out early. The rest wait for the final score. Returns the tickets touched.
  */
-/** A pick the early payout covers: football / futsal 1X2 on a team (not the draw), taken before kick-off. */
-export const earlyEligible = (l) => ['futebol', 'futsal'].includes(l.sport) && l.market === '1x2' && (l.code === '1' || l.code === '2') && l.status === 'scheduled';
+/** A pick Early Win covers: 1X2 on a team (not the draw), before kick-off, of a big league / big club game. */
+export const earlyEligible = (l) => l.market === '1x2' && (l.code === '1' || l.code === '2') && earlyWinGame(l);
 
 /**
  * Early payout (promotions.js earlyPayout): in play, a pre-match 1X2 pick on a team of a bet that has it is

@@ -3181,8 +3181,8 @@ function campaignInfo(c) {
       [`Rollover ${c.rolloverMult}×`, `Odd mínima ${fmtOdds(c.minOdds)}`, `Válido ${c.validityDays} dias`, 'Free bets, bónus e apostas anuladas não contam']],
     accaBoost: ['MÚLTIPLAS', `Boost até +${Math.max(0, ...(c.tiers || []).map(([, p]) => p))}% nos ganhos`, `Quanto mais seleções na múltipla, maior o boost: ${(c.tiers || []).map(([n, p]) => `${n} seleções → +${p}%`).join(' · ')}.`,
       [`Cada seleção com odd ≥ ${fmtOdds(c.minOdds)}`, 'O boost é sobre os ganhos (retorno menos a aposta) e é pago em saldo real', `Até ${money(c.maxBoost)} por aposta`, 'Só apostas com saldo real (não free bets nem bónus)', 'Uma seleção anulada deixa de contar para o boost']],
-    earlyPayout: ['FUTEBOL', `Pago já com ${c.goals} golos de vantagem`, `Aposte no 1X2 antes do jogo: se a sua equipa ficar ${c.goals} golos à frente, a seleção é paga como ganha nesse momento, aconteça o que acontecer depois.`,
-      ['Futebol e futsal, resultado final (1 ou 2) apostado antes do início', 'Em simples e múltiplas (na múltipla, essa seleção fica ganha)', 'Só no tempo regular', 'Apostas com saldo real (não free bet nem bónus; não no criador de apostas)']],
+    earlyPayout: ['EARLY WIN', `+${c.goals} golos · pagamento imediato`, `Aposte numa equipa antes do jogo: se ficar ${c.goals} golos à frente, ganha logo, aconteça o que acontecer depois.`,
+      ['Futebol: ligas grandes e jogos das grandes equipas (mercado "Early Win" do jogo)', 'Resultado final (1 ou 2) apostado antes do início', 'Em simples e múltiplas (na múltipla, essa seleção fica ganha)', 'Só no tempo regular', 'Apostas com saldo real (não free bet nem bónus; não no criador de apostas)']],
     casinoFs: ['CASINO', `Free Spins no ${c.firstDepositOnly ? '1.º depósito' : 'depósito'}`, `Escolha "Free Spins casino" ao depositar: ${(c.tiers || []).map(([d, n]) => `${money(d)} → ${n} rodadas`).join(' · ')}.`,
       [c.firstDepositOnly ? 'Só no primeiro depósito' : null, 'Cada rodada à aposta do jogo (ex.: €0,20 ou €0,10)', `Válidas ${c.validityDays} dias`, `Em ${c.games} jogo(s) selecionado(s)`, 'Tudo o que ganhar com as Free Spins passa a saldo real', 'Não acumula com outra promoção no mesmo depósito']],
     depositFb: ['DESPORTO', `Free Bet no ${c.firstDepositOnly ? '1.º depósito' : 'depósito'}`, `Escolha "Free Bet desporto" ao depositar: ${(c.tiers || []).map(([d, n]) => `${money(d)} → ${money(n)}`).join(' · ')}.`,
@@ -4334,7 +4334,7 @@ function ticketCard(b) {
       <span class="bt-mark">${LEG_MARK[l.status] || ''}</span>
       <span class="bt-pick"><strong>${esc(l.label || CODE_LABEL[l.code])}</strong>
         <small>${esc(l.marketName && l.market !== '1x2' ? l.marketName : 'Resultado final')}${builder ? '' : ` · ${esc(l.match)}`}</small>
-        ${builder ? '' : `<small class="bt-when">${legState(l, open)}</small>`}${l.early ? '<small class="bt-early">⚡ Pago antecipadamente</small>' : ''}</span>
+        ${builder ? '' : `<small class="bt-when">${legState(l, open)}</small>`}${l.early ? '<small class="bt-early">⚡ Early Win · pago antecipadamente</small>' : ''}</span>
       <b class="bt-odd">${fmtOdds(l.odds)}</b></a>`;
   }).join('');
   const ret = open ? ['Retorno potencial', money(b.potential), '']
@@ -4423,7 +4423,7 @@ function toggleSelection(selId) {
     // One pick per event: choosing another outcome replaces the previous one.
     state.slip = state.slip.filter((s) => s.eventId !== ev.id);
     state.slip.push({
-      selectionId: sel.id, eventId: ev.id, market: sel.market || '1x2', marketName: sel.marketName, code: sel.code, sport: ev.sport, preMatch: ev.status === 'scheduled',
+      selectionId: sel.id, eventId: ev.id, market: sel.market || '1x2', marketName: sel.marketName, code: sel.code, sport: ev.sport, earlyWin: !!ev.earlyWin && ev.status === 'scheduled',
       label: sel.label, odds: sel.odds, match: ev.outright ? ev.home : `${tname(ev, 'home')} vs ${tname(ev, 'away')}`, competition: ev.competition,
     });
   }
@@ -4614,9 +4614,9 @@ function renderEarlyPayout() {
   const el = $('#slipEarly');
   if (!el) return;
   const c = state.config?.earlyPayout;
-  const ok = c && !state.builder && state.slip.some((s) => !s.betby && (s.market || '1x2') === '1x2' && (s.code === '1' || s.code === '2') && ['futebol', 'futsal'].includes(s.sport) && s.preMatch);
+  const ok = c && !state.builder && state.slip.some((s) => !s.betby && (s.market || '1x2') === '1x2' && (s.code === '1' || s.code === '2') && s.earlyWin);
   el.classList.toggle('hidden', !ok);
-  if (ok) el.innerHTML = `⚡ <b>Pagamento antecipado</b> · se a sua equipa ficar ${esc(String(c.goals))} golos à frente, a seleção é paga já como ganha.`;
+  if (ok) el.innerHTML = `⚡ <b>Early Win</b> · +${esc(String(c.goals))} golos de vantagem = pagamento imediato`;
 }
 
 function renderSlip() {
@@ -6789,7 +6789,8 @@ function afterMatchSection(e) {
   const next = pool.filter((x) => x.status === 'scheduled' && x.sport === e.sport).sort(byPriority).slice(0, 6);
   const list = [...live.slice(0, 8), ...next].slice(0, 10);
   if (!list.length) return '';
-  return `<section class="section after-match"><div class="section-head"><h2>${live.length ? '<span class="live-dot"></span>Este jogo terminou — aposte agora noutros' : 'Este jogo terminou — próximos jogos'}</h2><a href="#/${live.length ? 'ao-vivo' : 'desporto'}">Ver todos ›</a></div>
+  return `<section class="section after-match"><div class="after-pills"><span class="pill-done">Jogo terminado</span>
+      <a class="pill-go" href="#/${live.length ? 'ao-vivo' : 'desporto'}">${live.length ? '<i class="pulse-dot"></i>' : ''}Aposte agora</a></div>
     ${carousel('carAfter', list.map((x) => (x.status === 'live' ? liveCard(x) : matchCard(x))))}</section>`;
 }
 
@@ -7410,8 +7411,19 @@ function marketBlocks(e, markets) {
         grid = `<div class="odds${sels.length === 2 ? ' two' : ''}">${sels.map((s) => btn(s)).join('')}</div>`;
       }
     }
-    return { name: displayMarketName(mk.name), grid };
+    return { name: displayMarketName(mk.name), grid, market: mk.market, sels: mk.selections };
   }).filter(Boolean);
+  // Early Win (big leagues / big clubs, before kick-off): the 1X2's two teams again, right under it, with
+  // the promise — 2 goals ahead and the pick is paid at once.
+  const ep = state.config?.earlyPayout;
+  const i1x2 = blocks.findIndex((b) => b.market === '1x2');
+  if (ep && e.earlyWin && e.status === 'scheduled' && i1x2 >= 0) {
+    const one = blocks[i1x2].sels.find((s) => s.code === '1'); const two = blocks[i1x2].sels.find((s) => s.code === '2');
+    if (one && two) {
+      blocks.splice(i1x2 + 1, 0, { early: true, name: 'Early Win',
+        grid: `<div class="odds two">${btn(one, tname(e, 'home'))}${btn(two, tname(e, 'away'))}</div>` });
+    }
+  }
   // The same market once per team ("Total Individual 3 vias · Freiburg" and "… · Jablonec",
   // "Freiburg Marca N Golos" and "Jablonec Marca N Golos"): one block, a section per team, home first.
   const teamRe = (t) => new RegExp(`(^|\\s·\\s|\\s)${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|\\s)`);
@@ -7425,6 +7437,10 @@ function marketBlocks(e, markets) {
   const used = new Set();
   return tagged.map((b, i) => {
     if (used.has(i)) return '';
+    if (b.early) {
+      return `<div class="market-block early-win"><div class="market-head early-head"><span>Early Win</span>
+        <span class="early-pill">⚡ +${esc(String(state.config.earlyPayout.goals))} golos · pagamento imediato</span></div>${b.grid}</div>`;
+    }
     const j = b.k ? tagged.findIndex((o, n) => n !== i && !used.has(n) && o.k && o.k.key === b.k.key && o.k.side !== b.k.side) : -1;
     if (j < 0) return `<div class="market-block"><div class="market-head">${esc(b.name)}</div>${b.grid}</div>`;
     used.add(j);

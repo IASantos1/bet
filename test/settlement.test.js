@@ -478,7 +478,12 @@ test('tennis in play: over / under 2.5 sets is decided as soon as the 3rd set st
 test('early payout: a pre-match 1X2 pick is paid as won once its team leads by 2 (after the VAR delay)', async () => {
   const { settleEarlyPayout } = await import('../server/betting.js');
   const { db, event, bet } = setup();
+  // A small league: no Early Win.
+  const small = event();
+  const s1 = bet(small, '1x2', '1', 2);
+  assert.equal(db.prepare('SELECT early_goals FROM bets WHERE id = ?').get(typeof s1 === 'object' ? s1.id : s1).early_goals, null);
   const id = event();
+  db.prepare("UPDATE events SET competition = 'Inglaterra. Premier League' WHERE id = ?").run(id);
   const placed = bet(id, '1x2', '1', 2);
   const betId = typeof placed === 'object' ? placed.id : placed;
   assert.equal(db.prepare('SELECT early_goals FROM bets WHERE id = ?').get(betId).early_goals, 2);

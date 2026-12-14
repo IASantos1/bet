@@ -19,6 +19,7 @@ import { createCollections, CollectionError } from './collections.js';
 import { createSeasonal } from './seasonal.js';
 import { createSpotlights, SpotlightError, AFTER as SPOT_AFTER } from './spotlights.js';
 import { createFeatured, isBigTeam } from './featured.js';
+import { earlyWinGame } from './earlywin.js';
 import { houseKit } from './kits.js';
 import { matchClub } from './bigclubs.js';
 import { shortTeam } from './shortnames.js';
@@ -1086,6 +1087,8 @@ export function createApp(db, {
         tier: leagueTier(e.sport, e.competition),
         // A big club plays (Real Madrid, Manchester City, Benfica…): first on the live page.
         bigTeam: isBigTeam(e.home) || isBigTeam(e.away),
+        // Early Win (2 goals ahead = paid now) on this game's 1X2, while the campaign is on.
+        earlyWin: earlyWinOn() && earlyWinGame({ sport: e.sport, competition: e.competition, home: raw.home ?? e.home, away: raw.away ?? e.away, status: e.status }),
         tennis: e.sport === 'tenis' && e.status === 'live' ? parseJson(e.live_detail) : null,
         // Red cards of each side in play (none: null).
         redCards: e.status === 'live' && (e.red_home || e.red_away) ? { home: e.red_home || 0, away: e.red_away || 0 } : null,
@@ -1268,6 +1271,12 @@ export function createApp(db, {
   const goneBefore = () => new Date(Date.now() - 20_000).toISOString();
   const unseenBefore = () => new Date(Date.now() - 150_000).toISOString();
 
+  // Early Win campaign on (read at most every 10 s: the board maps many games).
+  let earlyWinAt = 0; let earlyWinVal = false;
+  const earlyWinOn = () => {
+    if (Date.now() - earlyWinAt > 10_000) { earlyWinAt = Date.now(); earlyWinVal = campaignOpen(promoConfig(db).earlyPayout); }
+    return earlyWinVal;
+  };
   // How far ahead future games are imported and shown (admin setting; WINHOUSE_FUTURE_DAYS by default).
   // With BETBY as the main source: 180 days (its games come that far ahead).
   const futureDays = () => (primarySource(db) === 'betby' ? 180 : Math.min(180, Math.max(0, Number(getSetting(db, 'winhouse.futureDays', config.winhouse.futureDays)) || 0)));

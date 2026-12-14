@@ -3363,3 +3363,15 @@ html.light .bt-early { color: #9a7400; }
 .feed-foot { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-top: 1px solid var(--line, rgba(255,255,255,0.08)); padding-top: 8px; }
 .feed-copy { width: 100%; }
 html.light .feed-card { background: #fff; border-color: #e2e6ee; }
+
+/* Early Win market (match page): its own header with the promise in a pill. */
+.market-block.early-win { border-color: rgba(255, 200, 61, 0.55); }
+.early-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.early-pill { padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .2px; background: linear-gradient(90deg, #ffc83d, #ff9f1a); color: #1a1300; white-space: nowrap; }
+/* A game that is over: two pills — "Jogo terminado" and "Aposte agora". */
+.after-pills { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.pill-done, .pill-go { display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px; border-radius: 999px; font-size: 13px; font-weight: 700; text-decoration: none; }
+.pill-done { background: rgba(255, 255, 255, 0.08); color: var(--muted, #9aa4b5); border: 1px solid var(--line, rgba(255,255,255,0.1)); }
+.pill-go { background: #1fa33c; color: #fff; }
+html.light .pill-done { background: #eef1f5; color: #5b6576; border-color: #dfe3ea; }
+.pill-go .pulse-dot { background: #fff; }
