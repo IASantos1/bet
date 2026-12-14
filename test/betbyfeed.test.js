@@ -651,3 +651,24 @@ test('a football game in play keeps its timeline: one tick per change of score, 
   assert.deepEqual(ticks()[1].c, [2, 5]);
   assert.equal(ticks()[1].t, 64 * 60 + 53);
 });
+
+test('a game 60 days ahead with no price in the feed gets its full list and stays priced for hours', async () => {
+  const db = bbDb();
+  const c = namedCollector();
+  for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
+  let t = NOW;
+  const game = { ...structuredClone(liverpool), id: 'far1', state: { status: 0 }, score: null, markets: {}, desc: { ...liverpool.desc, scheduled: Math.floor((t + 60 * 86_400_000) / 1000) } };
+  c.stores.prematch.set(game.id, game);
+  c.fetchEventMarkets = async () => ({ 1: { '': { 1: { k: '1.9' }, 2: { k: '3.4' }, 3: { k: '4.1' } } } });
+  c.fetchEventDescriptions = async () => null;
+  const feed = createBetbyFeed(db, { betby: c, now: () => t });
+  feed.sync();
+  assert.ok(await feed.enrich() >= 1);
+  feed.sync();
+  const open = () => db.prepare("SELECT COUNT(*) AS n FROM selections s JOIN events e ON e.id = s.event_id WHERE e.external_id = 'far1' AND s.active = 1").get().n;
+  assert.equal(open(), 3);
+  // 5 hours later (before the 6-hour refresh): still priced, so still on the site.
+  t += 5 * 3600_000; game.updatedAt = 99;
+  feed.sync();
+  assert.equal(open(), 3);
+});

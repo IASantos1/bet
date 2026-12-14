@@ -70,10 +70,9 @@ export function feedModes(db) {
 
 // Simulated / e-sports fixtures dressed as real ones ("Indiana '98 (Jackson) (E)", "ESB Serie A (2x4 min)").
 const FAKE = /\(E\)|\(\d+x\d+ ?min\)|\bE-?soccer\b|\bEbasket|\bcyber|\bvirtual\b|\bsimulated\b|\besports?\b/i;
-// The pre-match board: games starting within the next 180 days. Their full markets are pre-loaded for
-// the next week only (a later game gets them when its page is opened).
+// The pre-match board: games starting within the next 180 days. Beyond the next 2 days, a game the feed
+// sends with no price gets its full list every 6 h (kept a day), so it shows with its odds.
 const PREMATCH_DAYS = 180;
-const PRELOAD_DAYS = 7;
 // Pre-match games whose full lists are fetched ahead (the rest when someone opens them): BETBY rate-limits
 // the per-game endpoint (HTTP 503 "rl-ev"), so the background only covers the next 2 days.
 const FULL_AHEAD_DAYS = 2;
@@ -535,6 +534,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   };
   // Before the game: its full list (asked again every 30 min) stays good 3 h — pre-match prices move slowly.
   const FULL_FRESH_PRE = 3 * 3600_000;
+  const FULL_FRESH_FAR = 24 * 3600_000;
   let enriching = false;
   // A game's full markets while they still hold: in play, fetched after the last score change (a goal
   // makes the lines move or go) and not older than FULL_FRESH_LIVE.
@@ -542,7 +542,10 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   let liveAge = FULL_FRESH_LIVE_DEFAULT;
   const fullOf = (id, live, t, sport = null) => {
     const f = full.get(id);
-    if (!f?.markets || t - f.at >= (live ? liveAge : FULL_FRESH_PRE)) return null;
+    // Before the game: a game more than 2 days away keeps its list a day (asked again every 6 h).
+    const pre = !live && betby.stores.prematch.get(id);
+    const farOff = pre && Number(pre.desc?.scheduled) * 1000 - t >= FULL_AHEAD_DAYS * 86_400_000;
+    if (!f?.markets || t - f.at >= (live ? liveAge : farOff ? FULL_FRESH_FAR : FULL_FRESH_PRE)) return null;
     const ev = betby.stores.live.get(id);
     if (live && GOAL_SPORTS.has(sport) && ev?.scoreChangedAt && f.at < ev.scoreChangedAt) return null;
     // A list from before the current phase (before the penalties, the extra time, this set…) is old.
@@ -922,7 +925,7 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         .sort((a, b) => Number(full.has(a.id)) - Number(full.has(b.id)) || Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
       // Later games (up to 180 days): only those the feed sends with no price at all (else they would not
       // show), every 6 hours, after the rest.
-      const far = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t >= PRELOAD_DAYS * 86_400_000
+      const far = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t >= FULL_AHEAD_DAYS * 86_400_000
         && !Object.keys(ev.markets || {}).length && age(ev.id) > 6 * 3600_000 && isWanted(ev, dict, t))
         .sort((a, b) => Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
       const outr = [...betby.stores.prematch.values()].filter((ev) => ev.desc?.type !== 'match' && age(ev.id) > 6 * 3600_000 && isWanted(ev, dict, t))
