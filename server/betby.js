@@ -548,7 +548,7 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
     : null);
   // A widget sent as a ready page (Betgenius' cricket scoreboard: { id, type, url }): embedded as it is,
   // but only an https page of the providers' own sites (the feed is not ours to trust blindly).
-  const WIDGET_HOSTS = /(^|\.)(betgenius\.com|oddin\.gg|statscore\.com|invisiblesport\.com)$/i;
+  const WIDGET_HOSTS = /(^|\.)(betgenius\.com|oddin\.gg|statscore\.com|invisiblesport\.com|betby\.com)$/i;
   const pageWidget = (list) => {
     if (!Array.isArray(list)) return null;
     const ok = (x) => { try { const u = new URL(String(x?.url || '')); return u.protocol === 'https:' && WIDGET_HOSTS.test(u.hostname); } catch { return false; } };

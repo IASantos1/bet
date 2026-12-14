@@ -154,7 +154,7 @@ test('the main source: BETBY games are listed only when BETBY is the main source
 
 // A collector with the catalog loaded (no network): names markets the way BETBY's catalog does.
 function namedCollector() {
-  const c = createBetby({ collect: true, brandId: 'b1', tracker: 'https://ui.invisiblesport.com', locale: 'en-gb' }, { fetchImpl: async () => { throw new Error('offline'); } });
+  const c = createBetby({ collect: true, brandId: 'b1', tracker: 'https://demoapi.betby.com', locale: 'en-gb' }, { fetchImpl: async () => { throw new Error('offline'); } });
   c._internal.setCatalog({ at: Date.now(), markets: new Map([
     ['166', { id: '166', name: 'Total de cantos', market_type: 'Corners', variants: { 'total=9.5': [{ outcomes: [{ id: '12', name: 'mais de {total}' }, { id: '13', name: 'menos de {total}' }] }] } }],
     ['245', { id: '245', name: '{!setnr} set - vencedor', market_type: 'Sets', variants: { x: [{ outcomes: [{ id: '4', name: '{$competitor1}' }, { id: '5', name: '{$competitor2}' }] }] } }],
@@ -210,7 +210,7 @@ test('the side feed gives each live game its mini-field (BETBY tracker page)', (
   c.stores.live.set('e1', { id: 'e1', desc: { sport: '2' } });
   c._internal.applySide({ items: [[['e1', 'widget'], [{ id: 'cns', type: 'iframe' }, { id: 'statscore', type: 'scoreboard', event_id: 6123456 }]]] });
   const url = c.trackerFor('e1');
-  assert.ok(url.startsWith('https://ui.invisiblesport.com/tracker.html?providers='));
+  assert.ok(url.startsWith('https://demoapi.betby.com/tracker.html?providers='));
   assert.deepEqual(JSON.parse(decodeURIComponent(url.split('providers=')[1])), { id: 'statscore', sportId: '2', lang: 'en-gb', liveEvent: true, eventId: 6123456 });
   assert.equal(c.trackerFor('e2'), null);
   c._internal.applySide({ items: [[['e1', 'widget'], null]] });

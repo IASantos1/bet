@@ -331,7 +331,9 @@ export const config = {
     enabled: env.BETBY !== '0' && !!unquote(env.BETBY_BRAND_ID),
     baseUrl: (unquote(env.BETBY_BASE_URL) || 'https://demoapi.betby.com').replace(/\/$/, ''),
     brandId: unquote(env.BETBY_BRAND_ID),
-    tracker: (unquote(env.BETBY_TRACKER_URL) || 'https://ui.invisiblesport.com').replace(/\/$/, ''),
+    // The mini-field page (tracker.html): on the BETBY API host itself (ui.invisiblesport.com, the old one,
+    // stopped answering in Dec 2026). BETBY_TRACKER_URL overrides it.
+    tracker: (unquote(env.BETBY_TRACKER_URL) || unquote(env.BETBY_BASE_URL) || 'https://demoapi.betby.com').replace(/\/$/, ''),
     // Idioma do minicampo (página do tracker): por omissão o do feed (en-gb). Ex.: BETBY_TRACKER_LANG=pt.
     trackerLang: unquote(env.BETBY_TRACKER_LANG) || null,
     locale: unquote(env.BETBY_LOCALE) || 'en-gb',
