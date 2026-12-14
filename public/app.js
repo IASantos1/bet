@@ -7178,6 +7178,8 @@ function marketsView(e) {
   return `${m.cat === 'todos' && e.status === 'scheduled' ? picksSection() : ''}<div class="market-cats" data-hscroll="market-cats">${chips}</div>${marketBlocks(e, shown)}`;
 }
 
+// Early Win's lightning bolt (a line drawing, filled, like the site's other icons).
+const EARLY_BOLT = '<svg class="early-bolt" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 2 4 13.5h6.5L9.5 22 20 9.5h-6.6z"/></svg>';
 // A correct-score option: "2:1", "2 - 1", "6:3".
 const SCORE_LABEL = /^\s*\d+\s*[:-]\s*\d+\s*$/;
 function marketBlocks(e, markets) {
@@ -7438,8 +7440,8 @@ function marketBlocks(e, markets) {
   return tagged.map((b, i) => {
     if (used.has(i)) return '';
     if (b.early) {
-      return `<div class="market-block early-win"><div class="market-head early-head"><span>Early Win</span>
-        <span class="early-pill">⚡ +${esc(String(state.config.earlyPayout.goals))} golos · pagamento imediato</span></div>${b.grid}</div>`;
+      // One golden pill — the bolt, "Early Win" and the promise together — on a card that glows and floats a little.
+      return `<div class="market-block early-win"><div class="market-head early-head"><span class="early-pill">${EARLY_BOLT}<b>Early Win</b><i></i>+${esc(String(state.config.earlyPayout.goals))} golos · pagamento imediato</span></div>${b.grid}</div>`;
     }
     const j = b.k ? tagged.findIndex((o, n) => n !== i && !used.has(n) && o.k && o.k.key === b.k.key && o.k.side !== b.k.side) : -1;
     if (j < 0) return `<div class="market-block"><div class="market-head">${esc(b.name)}</div>${b.grid}</div>`;
