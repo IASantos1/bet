@@ -474,3 +474,45 @@ test('tennis in play: over / under 2.5 sets is decided as soon as the 3rd set st
   assert.equal(legOf(under), 'lost');
   db.close();
 });
+
+test('early payout: a pre-match 1X2 pick is paid as won once its team leads by 2 (after the VAR delay)', async () => {
+  const { settleEarlyPayout } = await import('../server/betting.js');
+  const { db, event, bet } = setup();
+  const id = event();
+  const placed = bet(id, '1x2', '1', 2);
+  const betId = typeof placed === 'object' ? placed.id : placed;
+  assert.equal(db.prepare('SELECT early_goals FROM bets WHERE id = ?').get(betId).early_goals, 2);
+  const old = new Date(Date.now() - 120_000).toISOString();
+  db.prepare("UPDATE events SET status = 'live', home_score = 1, away_score = 0, score_at = ? WHERE id = ?").run(old, id);
+  tx(db, () => settleEarlyPayout(db));
+  assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(betId).status, 'open');
+  // 2-0, held for the VAR delay: paid.
+  db.prepare('UPDATE events SET home_score = 2, score_at = ? WHERE id = ?').run(new Date(Date.now() - 10_000).toISOString(), id);
+  tx(db, () => settleEarlyPayout(db));
+  assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(betId).status, 'open'); // too soon (VAR)
+  db.prepare('UPDATE events SET score_at = ? WHERE id = ?').run(old, id);
+  tx(db, () => settleEarlyPayout(db));
+  const b = db.prepare('SELECT status, payout_cents FROM bets WHERE id = ?').get(betId);
+  assert.equal(b.status, 'won');
+  assert.equal(b.payout_cents, 2000);
+  assert.equal(db.prepare('SELECT early FROM bet_legs WHERE bet_id = ?').get(betId).early, 1);
+  // The game then ends 2-3: the ticket stays won.
+  tx(db, () => { db.prepare("UPDATE events SET status = 'finished', home_score = 2, away_score = 3 WHERE id = ?").run(id); settleEvent(db, id); });
+  assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(betId).status, 'won');
+  db.close();
+});
+
+test('early payout: not for a pick taken in play, nor the draw', async () => {
+  const { settleEarlyPayout } = await import('../server/betting.js');
+  const { db, event, bet } = setup();
+  const id = event();
+  db.prepare("INSERT INTO selections (event_id, market, code, odds_x100) VALUES (?, '1x2', 'X', 330)").run(id);
+  db.prepare("UPDATE events SET status = 'live', live_odds_at = ?, home_score = 0, away_score = 0 WHERE id = ?").run(nowIso(), id);
+  const placed = bet(id, '1x2', '1', 2);
+  const betId = typeof placed === 'object' ? placed.id : placed;
+  assert.equal(db.prepare('SELECT early_goals FROM bets WHERE id = ?').get(betId).early_goals, null);
+  db.prepare('UPDATE events SET home_score = 3, score_at = ? WHERE id = ?').run(new Date(Date.now() - 120_000).toISOString(), id);
+  tx(db, () => settleEarlyPayout(db));
+  assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(betId).status, 'open');
+  db.close();
+});

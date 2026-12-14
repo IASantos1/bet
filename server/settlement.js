@@ -20,7 +20,7 @@
 // Results themselves come from the data feed (feed.js) or from the admin panel.
 
 import { nowIso, tx } from './db.js';
-import { settleEvent, settleBet, settleLiveGoals, settleLiveHalves, settleLiveStats } from './betting.js';
+import { settleEvent, settleBet, settleLiveGoals, settleLiveHalves, settleLiveStats, settleEarlyPayout } from './betting.js';
 import { splitSpecial } from './markets.js';
 
 const H = 3_600_000;
@@ -69,6 +69,9 @@ export function createSettlementEngine(db, {
     for (const { id } of liveGoals) {
       settled += tx(db, () => settleLiveGoals(db, id, { varDelayMs: varMs }) + settleLiveHalves(db, id, { varDelayMs: varMs })) > 0 ? 1 : 0;
     }
+
+    // Early payout: pre-match 1X2 picks whose team now leads by the promised goals (promotions.js).
+    settled += tx(db, () => settleEarlyPayout(db, { varDelayMs: varMs, now }));
 
     // In-play statistics (corners, yellow cards, shots): over passed → won, under passed → lost.
     const liveStats = db.prepare(

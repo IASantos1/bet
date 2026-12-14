@@ -2507,7 +2507,7 @@ html.light .match-hero.has-bg .match-teams strong, html.light .match-hero.has-bg
   background: radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--pc) 22%, transparent), transparent 60%), linear-gradient(160deg, #22282e, #171b20);
   border: 1px solid color-mix(in srgb, var(--pc) 30%, var(--line)); }
 .promo-card.t-welcome { --pc: #ffc83d; } .promo-card.t-firstBet { --pc: #5fb4ff; } .promo-card.t-reload { --pc: #7cff6b; }
-.promo-card.t-cashback { --pc: #3fe0c5; } .promo-card.t-accaBoost { --pc: #ff8a3d; } .promo-card.t-casinoFs { --pc: #c084fc; } .promo-card.t-depositFb { --pc: #a3ff5c; }
+.promo-card.t-cashback { --pc: #3fe0c5; } .promo-card.t-accaBoost { --pc: #ff8a3d; } .promo-card.t-earlyPayout { --pc: #ffd84a; } .promo-card.t-casinoFs { --pc: #c084fc; } .promo-card.t-depositFb { --pc: #a3ff5c; }
 .pc-top { display: flex; align-items: center; gap: 10px; width: 100%; }
 .pc-bubble { width: 46px; height: 46px; flex: 0 0 46px; display: grid; place-items: center; border-radius: 50%; color: var(--pc);
   background: color-mix(in srgb, var(--pc) 16%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--pc) 45%, transparent), 0 6px 18px color-mix(in srgb, var(--pc) 25%, transparent); }
@@ -2553,7 +2553,7 @@ html.light .promo-card { background: radial-gradient(120% 90% at 100% 0%, color-
   border-color: color-mix(in srgb, var(--pc) 35%, var(--border)); box-shadow: 0 6px 20px rgba(17, 24, 39, .06); }
 /* The colours a shade deeper on white (the lime and gold of the dark theme are too pale there). */
 html.light .promo-card.t-welcome { --pc: #c98a00; } html.light .promo-card.t-firstBet { --pc: #1d74d8; } html.light .promo-card.t-reload { --pc: #1f9d3a; }
-html.light .promo-card.t-cashback { --pc: #0f9e8a; } html.light .promo-card.t-accaBoost { --pc: #e0661a; } html.light .promo-card.t-casinoFs { --pc: #8b4fd8; } html.light .promo-card.t-depositFb { --pc: #3f8f10; }
+html.light .promo-card.t-cashback { --pc: #0f9e8a; } html.light .promo-card.t-accaBoost { --pc: #e0661a; } html.light .promo-card.t-earlyPayout { --pc: #b88a00; } html.light .promo-card.t-casinoFs { --pc: #8b4fd8; } html.light .promo-card.t-depositFb { --pc: #3f8f10; }
 html.light .pc-state { color: #fff; }
 html.light .promo-card p, html.light .pc-terms .promo-terms { color: var(--text-2); }
 html.light .promo-card.off { opacity: .6; }
@@ -3333,3 +3333,9 @@ html.light .ph-carousel .ph-dots i.on { background: #178a33; }
 .cs-col { min-width: 0; }
 .cs-head { margin-bottom: 6px; color: var(--text-2); font-size: 11px; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
 .cs-other { margin-top: 8px; }
+
+/* Early payout: the slip's note and the "paid early" mark on a ticket's leg. */
+.slip-early { margin: 8px 0; padding: 8px 10px; border-radius: 10px; font-size: 12.5px; line-height: 1.35; background: rgba(255, 216, 74, 0.12); border: 1px solid rgba(255, 216, 74, 0.35); color: var(--text, #e8edf5); }
+html.light .slip-early { background: #fff6d6; border-color: #f0d27a; color: #4a3b00; }
+.bt-early { display: block; color: #ffd84a; font-weight: 600; }
+html.light .bt-early { color: #9a7400; }

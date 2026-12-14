@@ -720,7 +720,8 @@ function migrate(db) {
   // A ticket settled by hand in the admin (its legs decided one by one): who, when and why.
   const manualCols = new Set(db.prepare('PRAGMA table_info(bets)').all().map((c) => c.name));
   // Multiple boost (promotions.js accaBoost): the % promised when placed, and what it paid.
-  for (const [c, type] of [['boost_pct', 'INTEGER NOT NULL DEFAULT 0'], ['boost_cents', 'INTEGER NOT NULL DEFAULT 0']]) {
+  // Early payout promised when placed: the goals of lead that pay a pre-match 1X2 pick (null: not eligible).
+  for (const [c, type] of [['boost_pct', 'INTEGER NOT NULL DEFAULT 0'], ['boost_cents', 'INTEGER NOT NULL DEFAULT 0'], ['early_goals', 'INTEGER']]) {
     if (!manualCols.has(c)) db.exec(`ALTER TABLE bets ADD COLUMN ${c} ${type}`);
   }
   for (const [c, type] of [['manual_by', 'INTEGER'], ['manual_at', 'TEXT'], ['manual_note', 'TEXT']]) {
@@ -758,6 +759,8 @@ function migrate(db) {
   db.exec('CREATE INDEX IF NOT EXISTS idx_provider_links_event ON provider_links(event_id)');
   const legCols = new Set(db.prepare('PRAGMA table_info(bet_legs)').all().map((c) => c.name));
   if (!legCols.has('market')) db.exec("ALTER TABLE bet_legs ADD COLUMN market TEXT NOT NULL DEFAULT '1x2'");
+  // Early payout (promotions.js earlyPayout): the leg was paid as won before the end (its team led by N goals).
+  if (!legCols.has('early')) db.exec('ALTER TABLE bet_legs ADD COLUMN early INTEGER NOT NULL DEFAULT 0');
 
   // Casino (aggregator Agent API): the player's code there.
   const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));

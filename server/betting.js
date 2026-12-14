@@ -4,7 +4,7 @@ import { nowIso, tx } from './db.js';
 import { HttpError } from './security.js';
 import { legOutcome, resultCode, PERIOD_MARKETS, specialOutcome, splitSpecial, splitPeriod, TENNIS_AUTO, tennisOutcome, statOutcome, lockedGoalOutcome } from './markets.js';
 import { builderConflict, builderMargin, impliedLeg } from './featured.js';
-import { fundBet, protects, settleFunds, boostPct, boostFor, promoConfig } from './promotions.js';
+import { fundBet, protects, settleFunds, boostPct, boostFor, promoConfig, campaignOpen } from './promotions.js';
 import { postTransaction } from './wallet.js';
 import { checkBet } from './limits.js';
 import { checkRisk, stakeCeiling } from './risk.js';
@@ -54,7 +54,7 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
   if (new Set(ids).size !== ids.length) throw new HttpError(400, 'Seleção repetida no boletim.');
 
   const getSel = db.prepare(
-    `SELECT s.id, s.market, s.code, s.odds_x100, s.active, s.src, e.id AS event_id, e.status, e.start_time, e.home, e.away, e.source, e.live_odds_at, e.pl_live_at
+    `SELECT s.id, s.market, s.code, s.odds_x100, s.active, s.src, e.id AS event_id, e.sport, e.status, e.start_time, e.home, e.away, e.source, e.live_odds_at, e.pl_live_at
        FROM selections s JOIN events e ON e.id = s.event_id WHERE s.id = ?`
   );
   const now = nowIso();
@@ -170,6 +170,11 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
     if (mode === 'multiple' && !fund.freebet && !fund.bonus) {
       const pct = boostPct(db, prices, now);
       if (pct) db.prepare('UPDATE bets SET boost_pct = ? WHERE id = ?').run(pct, betId);
+    }
+    // Early payout: a real-money single / multiple with a pre-match football 1X2 pick on a team.
+    if (mode !== 'builder' && !fund.freebet && !fund.bonus && slip.wh.some(earlyEligible)) {
+      const ep = promoConfig(db).earlyPayout;
+      if (campaignOpen(ep, now)) db.prepare('UPDATE bets SET early_goals = ? WHERE id = ?').run(ep.goals, betId);
     }
     betIds.push(betId);
   }
@@ -379,6 +384,33 @@ export function settleLiveStats(db, eventId) {
  * `varDelayMs` (events.score_at marks the last change; a disallowed goal moves the score back), so a
  * goal under review is not paid out early. The rest wait for the final score. Returns the tickets touched.
  */
+/** A pick the early payout covers: football / futsal 1X2 on a team (not the draw), taken before kick-off. */
+export const earlyEligible = (l) => ['futebol', 'futsal'].includes(l.sport) && l.market === '1x2' && (l.code === '1' || l.code === '2') && l.status === 'scheduled';
+
+/**
+ * Early payout (promotions.js earlyPayout): in play, a pre-match 1X2 pick on a team of a bet that has it is
+ * paid as won once that team leads by the promised goals in regular time, the score having held for the
+ * VAR delay. The rest of the ticket goes on as usual. Returns the tickets touched.
+ */
+export function settleEarlyPayout(db, { varDelayMs = 60_000, now = Date.now() } = {}) {
+  const rows = db.prepare(`SELECT l.id, l.bet_id, l.code, b.early_goals, e.home_score, e.away_score, e.score_at, e.wh_overtime, e.reg_home_score
+    FROM bet_legs l JOIN bets b ON b.id = l.bet_id JOIN events e ON e.id = l.event_id
+    WHERE l.status = 'open' AND l.market = '1x2' AND l.code IN ('1', '2') AND b.status = 'open' AND b.early_goals IS NOT NULL
+      AND e.status = 'live' AND e.sport IN ('futebol', 'futsal') AND b.created_at < e.start_time`).all();
+  const bets = new Set();
+  for (const r of rows) {
+    if (!Number.isInteger(r.home_score) || !Number.isInteger(r.away_score)) continue;
+    if (r.wh_overtime || r.reg_home_score !== null) continue; // extra time: regular time is over
+    if (!r.score_at || now - Date.parse(r.score_at) < varDelayMs) continue;
+    const lead = r.code === '1' ? r.home_score - r.away_score : r.away_score - r.home_score;
+    if (lead < r.early_goals) continue;
+    db.prepare("UPDATE bet_legs SET status = 'won', early = 1 WHERE id = ? AND status = 'open'").run(r.id);
+    bets.add(r.bet_id);
+  }
+  for (const id of bets) settleBet(db, id);
+  return bets.size;
+}
+
 // Sports whose main total (low lines) counts sets.
 const SET_TOTAL_SPORTS = new Set(['tenis', 'voleibol', 'voleipraia', 'tenismesa', 'badminton']);
 export function settleLiveGoals(db, eventId, { varDelayMs = 60_000 } = {}) {

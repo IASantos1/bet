@@ -3099,6 +3099,8 @@ function campaignInfo(c) {
       [`Rollover ${c.rolloverMult}×`, `Odd mínima ${fmtOdds(c.minOdds)}`, `Válido ${c.validityDays} dias`, 'Free bets, bónus e apostas anuladas não contam']],
     accaBoost: ['MÚLTIPLAS', `Boost até +${Math.max(0, ...(c.tiers || []).map(([, p]) => p))}% nos ganhos`, `Quanto mais seleções na múltipla, maior o boost: ${(c.tiers || []).map(([n, p]) => `${n} seleções → +${p}%`).join(' · ')}.`,
       [`Cada seleção com odd ≥ ${fmtOdds(c.minOdds)}`, 'O boost é sobre os ganhos (retorno menos a aposta) e é pago em saldo real', `Até ${money(c.maxBoost)} por aposta`, 'Só apostas com saldo real (não free bets nem bónus)', 'Uma seleção anulada deixa de contar para o boost']],
+    earlyPayout: ['FUTEBOL', `Pago já com ${c.goals} golos de vantagem`, `Aposte no 1X2 antes do jogo: se a sua equipa ficar ${c.goals} golos à frente, a seleção é paga como ganha nesse momento, aconteça o que acontecer depois.`,
+      ['Futebol e futsal, resultado final (1 ou 2) apostado antes do início', 'Em simples e múltiplas (na múltipla, essa seleção fica ganha)', 'Só no tempo regular', 'Apostas com saldo real (não free bet nem bónus; não no criador de apostas)']],
     casinoFs: ['CASINO', `Free Spins no ${c.firstDepositOnly ? '1.º depósito' : 'depósito'}`, `Escolha "Free Spins casino" ao depositar: ${(c.tiers || []).map(([d, n]) => `${money(d)} → ${n} rodadas`).join(' · ')}.`,
       [c.firstDepositOnly ? 'Só no primeiro depósito' : null, 'Cada rodada à aposta do jogo (ex.: €0,20 ou €0,10)', `Válidas ${c.validityDays} dias`, `Em ${c.games} jogo(s) selecionado(s)`, 'Tudo o que ganhar com as Free Spins passa a saldo real', 'Não acumula com outra promoção no mesmo depósito']],
     depositFb: ['DESPORTO', `Free Bet no ${c.firstDepositOnly ? '1.º depósito' : 'depósito'}`, `Escolha "Free Bet desporto" ao depositar: ${(c.tiers || []).map(([d, n]) => `${money(d)} → ${money(n)}`).join(' · ')}.`,
@@ -3127,6 +3129,7 @@ const PROMO_ICON = {
   reload: promoSvg('<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>'),
   cashback: promoSvg('<circle cx="12" cy="12" r="9"/><path d="M14.8 9.2c-.5-.9-1.6-1.4-2.8-1.4-1.7 0-2.8.9-2.8 2.1 0 2.9 5.8 1.4 5.8 4.3 0 1.2-1.2 2.1-3 2.1-1.3 0-2.4-.5-2.9-1.4M12 6v1.8M12 16.2V18"/>'),
   accaBoost: promoSvg('<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'),
+  earlyPayout: promoSvg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/><path d="m16 3 2 2"/>'),
   casinoFs: promoSvg('<rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8" cy="8" r="1.4" fill="currentColor"/><circle cx="16" cy="8" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="8" cy="16" r="1.4" fill="currentColor"/><circle cx="16" cy="16" r="1.4" fill="currentColor"/>'),
   depositFb: promoSvg('<path d="M4 7a2 2 0 0 0 2-2h12a2 2 0 0 0 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 0-2 2H6a2 2 0 0 0-2-2v-3a2 2 0 0 0 0-4z"/><path d="M10 6v2M10 11v2M10 16v2"/>'),
 };
@@ -4249,7 +4252,7 @@ function ticketCard(b) {
       <span class="bt-mark">${LEG_MARK[l.status] || ''}</span>
       <span class="bt-pick"><strong>${esc(l.label || CODE_LABEL[l.code])}</strong>
         <small>${esc(l.marketName && l.market !== '1x2' ? l.marketName : 'Resultado final')}${builder ? '' : ` · ${esc(l.match)}`}</small>
-        ${builder ? '' : `<small class="bt-when">${legState(l, open)}</small>`}</span>
+        ${builder ? '' : `<small class="bt-when">${legState(l, open)}</small>`}${l.early ? '<small class="bt-early">⚡ Pago antecipadamente</small>' : ''}</span>
       <b class="bt-odd">${fmtOdds(l.odds)}</b></a>`;
   }).join('');
   const ret = open ? ['Retorno potencial', money(b.potential), '']
@@ -4338,7 +4341,7 @@ function toggleSelection(selId) {
     // One pick per event: choosing another outcome replaces the previous one.
     state.slip = state.slip.filter((s) => s.eventId !== ev.id);
     state.slip.push({
-      selectionId: sel.id, eventId: ev.id, market: sel.market || '1x2', marketName: sel.marketName, code: sel.code,
+      selectionId: sel.id, eventId: ev.id, market: sel.market || '1x2', marketName: sel.marketName, code: sel.code, sport: ev.sport, preMatch: ev.status === 'scheduled',
       label: sel.label, odds: sel.odds, match: ev.outright ? ev.home : `${tname(ev, 'home')} vs ${tname(ev, 'away')}`, competition: ev.competition,
     });
   }
@@ -4524,6 +4527,16 @@ function renderBuilderSlip() {
   btn.dataset.state = 'place';
 }
 
+/** The early payout note of the slip: a pre-match football 1X2 pick on a team is paid once it leads by N goals. */
+function renderEarlyPayout() {
+  const el = $('#slipEarly');
+  if (!el) return;
+  const c = state.config?.earlyPayout;
+  const ok = c && !state.builder && state.slip.some((s) => !s.betby && (s.market || '1x2') === '1x2' && (s.code === '1' || s.code === '2') && ['futebol', 'futsal'].includes(s.sport) && s.preMatch);
+  el.classList.toggle('hidden', !ok);
+  if (ok) el.innerHTML = `⚡ <b>Pagamento antecipado</b> · se a sua equipa ficar ${esc(String(c.goals))} golos à frente, a seleção é paga já como ganha.`;
+}
+
 function renderSlip() {
   if (state.builder) return renderBuilderSlip();
   reconcileSlip();
@@ -4550,6 +4563,7 @@ function renderSlip() {
   $('#totalStake').textContent = money(t.total);
   $('#potential').textContent = money(t.potential);
   renderBoost(t);
+  renderEarlyPayout();
 
   const closed = state.slip.some((s) => s.closed);
   const btn = $('#placeBet');

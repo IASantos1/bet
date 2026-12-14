@@ -1234,6 +1234,7 @@ export function createApp(db, {
       liveOddsMaxAge: config.liveOddsMaxAgeSeconds, builderFactor: config.builderFactor, playerBuilderFactor: config.playerBuilderFactor,
       // The multiple boost the slip shows (null while the campaign is off).
       accaBoost: (() => { const c = promoConfig(db).accaBoost; return campaignOpen(c) ? { tiers: c.tiers, minOdds: c.minOdds, maxBoost: c.maxBoost } : null; })(),
+      earlyPayout: (() => { const c = promoConfig(db).earlyPayout; return campaignOpen(c) ? { goals: c.goals } : null; })(),
       // The 100% welcome bonus on the 1st deposit (off: the deposit form offers the free bet there instead).
       welcomeBonus: campaignOpen(promoConfig(db).welcome),
       supportEmail: config.supportEmail || undefined, supportPhone: config.supportPhone || undefined,
@@ -2755,7 +2756,7 @@ export function createApp(db, {
     if (!bets.length) return [];
     const ids = bets.map((b) => b.id);
     const legs = db.prepare(
-      `SELECT l.id, l.bet_id, l.event_id, l.market, l.code, l.odds_x100, l.status, e.sport, e.home, e.away, e.competition, e.home_score, e.away_score,
+      `SELECT l.id, l.bet_id, l.event_id, l.market, l.code, l.odds_x100, l.status, l.early, e.sport, e.home, e.away, e.competition, e.home_score, e.away_score,
               e.status AS event_status, e.start_time, e.clock, e.source
          FROM bet_legs l JOIN events e ON e.id = l.event_id WHERE l.bet_id IN (${ids.map(() => '?').join(',')}) ORDER BY l.id`
     ).all(...ids);
@@ -2788,7 +2789,7 @@ export function createApp(db, {
       status: b.status, payout: cents(b.payout_cents), createdAt: b.created_at, settledAt: b.settled_at,
       freebet: cents(b.freebet_stake_cents || 0), bonusStake: cents(b.bonus_stake_cents || 0), protected: !!b.protected,
       ref: `BT62-${String(b.id).padStart(6, '0')}`, manual: b.manual_at ? { at: b.manual_at, note: b.manual_note } : null,
-      boostPct: b.boost_pct || 0, boost: cents(b.boost_cents || 0),
+      boostPct: b.boost_pct || 0, boost: cents(b.boost_cents || 0), earlyGoals: b.early_goals || null,
       // 'pick' (Melhores escolhas), 'acca' (Apostas vencedoras), 'combo' (Construa o seu ganho) or null.
       origin: b.pick_key ? 'pick' : b.origin || null,
       pickPct: b.pick_pct || 0,
@@ -2796,7 +2797,7 @@ export function createApp(db, {
         id: l.id, match: `${shortTeam(l.home, l.sport) || l.home} vs ${shortTeam(l.away, l.sport) || l.away}`, competition: l.competition, market: l.market,
         marketName: l.market === 'x' ? splitSpecial(l.code)?.group || MARKETS.x.name : MARKETS[l.market] ? marketName(l.sport, l.market) + (PERIOD_MARKETS.has(l.market) && splitPeriod(l.code) ? ` — ${periodLabel(l.sport, splitPeriod(l.code).period)}` : '') : l.market,
         code: l.code, label: selectionLabel(l.market, l.code, shortTeam(l.home, l.sport) || l.home, shortTeam(l.away, l.sport) || l.away), odds: l.odds_x100 / 100,
-        status: l.status, score: l.home_score === null ? null : `${l.home_score} - ${l.away_score}`, eventStatus: l.event_status,
+        status: l.status, early: !!l.early, score: l.home_score === null ? null : `${l.home_score} - ${l.away_score}`, eventStatus: l.event_status,
         eventId: l.shown_id || l.event_id, sport: l.sport, startTime: l.start_time,
         // In play: the clock as the match pages show it (the WinHouse tracker knows "Intervalo", "45+2'").
         clock: l.event_status === 'live' ? cappedClock(l.sport, (l.source === 'winhouse' && winhouseTracker?.clockOf?.(l.shown_id || l.event_id)) || l.clock || null, l.start_time) : null,

@@ -33,6 +33,9 @@ export const PROMO_DEFAULTS = {
   // selection priced at least minOdds; paid in real money, at most maxBoost € per bet. Real-money
   // multiples only (no free bet, no bonus money).
   accaBoost: { active: true, startAt: null, endAt: null, tiers: [[4, 5], [8, 10], [12, 15], [17, 20]], minOdds: 1.2, maxBoost: 500 },
+  // Early payout (football / futsal): a pre-match 1X2 pick on a team is paid as won as soon as that team leads
+  // by `goals` in regular time (real-money singles and multiples; not builders, free bets or bonus money).
+  earlyPayout: { active: true, startAt: null, endAt: null, goals: 2 },
   casinoFs: {
     active: true, startAt: null, endAt: null, tiers: [[20, 100]], spinValue: 0.1,
     validityDays: 7, maxDeposit: 100, maxClaims: 1, games: [], gameBets: {}, firstDepositOnly: true,
@@ -45,7 +48,7 @@ export const PROMO_DEFAULTS = {
   },
 };
 
-export const CAMPAIGN_NAMES = { accaBoost: 'Boost de múltiplas', welcome: 'Bónus de boas-vindas', reload: 'Reload semanal', cashback: 'Cashback semanal', firstBet: 'Primeira aposta protegida', casinoFs: 'Free Spins casino', depositFb: 'Free Bet de depósito' };
+export const CAMPAIGN_NAMES = { accaBoost: 'Boost de múltiplas', earlyPayout: 'Pagamento antecipado', welcome: 'Bónus de boas-vindas', reload: 'Reload semanal', cashback: 'Cashback semanal', firstBet: 'Primeira aposta protegida', casinoFs: 'Free Spins casino', depositFb: 'Free Bet de depósito' };
 const DEPOSIT_KINDS = ['welcome', 'reload'];
 const DAY = 86_400_000;
 const c100 = (euros) => Math.round(Number(euros) * 100);
@@ -64,7 +67,7 @@ export function promoConfig(db) {
 const NUM = {
   percent: [1, 500], minDeposit: [0, 100_000], maxBonus: [0, 100_000], rolloverMult: [0, 100], minOdds: [1, 100],
   validityDays: [1, 365], maxCountStake: [0, 100_000, true], maxCountPct: [0, 100, true], minStake: [0, 100_000],
-  maxRefund: [0, 100_000], minLoss: [0, 100_000], max: [0, 100_000], spinValue: [0.01, 100], maxDeposit: [1, 100_000], maxClaims: [1, 1000, true], maxBoost: [0, 1_000_000],
+  maxRefund: [0, 100_000], minLoss: [0, 100_000], max: [0, 100_000], spinValue: [0.01, 100], maxDeposit: [1, 100_000], maxClaims: [1, 1000, true], maxBoost: [0, 1_000_000], goals: [1, 10],
 };
 // Free spins are played at €0.10 or €0.20 a spin (the house rule): only games that accept those bets.
 export const SPIN_BETS = [10, 20];
@@ -1096,6 +1099,7 @@ export function publicCampaigns(db, now = nowIso()) {
       rolloverMult: cb.rolloverMult, minOdds: cb.minOdds, validityDays: cb.validityDays, endAt: cb.endAt },
     { id: 'accaBoost', name: CAMPAIGN_NAMES.accaBoost, open: campaignOpen(cfg.accaBoost, now), tiers: cfg.accaBoost.tiers, minOdds: cfg.accaBoost.minOdds,
       maxBoost: cfg.accaBoost.maxBoost, endAt: cfg.accaBoost.endAt },
+    { id: 'earlyPayout', name: CAMPAIGN_NAMES.earlyPayout, open: campaignOpen(cfg.earlyPayout, now), goals: cfg.earlyPayout.goals, endAt: cfg.earlyPayout.endAt },
     { id: 'casinoFs', name: CAMPAIGN_NAMES.casinoFs, open: campaignOpen(cfg.casinoFs, now) && cfg.casinoFs.games.length > 0, tiers: cfg.casinoFs.tiers,
       spinValue: cfg.casinoFs.spinValue, validityDays: cfg.casinoFs.validityDays, maxDeposit: cfg.casinoFs.maxDeposit, games: cfg.casinoFs.games.length, endAt: cfg.casinoFs.endAt,
       firstDepositOnly: !!cfg.casinoFs.firstDepositOnly },
