@@ -672,3 +672,54 @@ test('a game 60 days ahead with no price in the feed gets its full list and stay
   feed.sync();
   assert.equal(open(), 3);
 });
+
+test('a far game keeps its prices after a restart (its full list is kept in the database)', async () => {
+  const db = bbDb();
+  const c = namedCollector();
+  for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
+  let t = NOW;
+  const game = { ...structuredClone(liverpool), id: 'far2', state: { status: 0 }, score: null, markets: {}, desc: { ...liverpool.desc, scheduled: Math.floor((t + 90 * 86_400_000) / 1000) } };
+  c.stores.prematch.set(game.id, game);
+  c.fetchEventMarkets = async () => ({ 1: { '': { 1: { k: '1.9' }, 2: { k: '3.4' }, 3: { k: '4.1' } } } });
+  c.fetchEventDescriptions = async () => null;
+  const feed = createBetbyFeed(db, { betby: c, now: () => t });
+  feed.sync();
+  await feed.enrich();
+  feed.sync();
+  const open = () => db.prepare("SELECT COUNT(*) AS n FROM selections s JOIN events e ON e.id = s.event_id WHERE e.external_id = 'far2' AND s.active = 1").get().n;
+  assert.equal(open(), 3);
+  // The server restarts an hour later; BETBY refuses for now (rate limit): the prices stay.
+  t += 3600_000;
+  c.fetchEventMarkets = async () => null;
+  const again = createBetbyFeed(db, { betby: c, now: () => t });
+  game.updatedAt = 7;
+  again.sync();
+  assert.equal(open(), 3);
+  // A day later with no fresh list: closed.
+  t += 24 * 3600_000; game.updatedAt = 8;
+  again.sync();
+  assert.equal(open(), 0);
+});
+
+test('with many games in play, each round still asks for a few far games', async () => {
+  const db = bbDb();
+  const c = namedCollector();
+  for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
+  const t = NOW;
+  for (let i = 0; i < 60; i += 1) {
+    const g = structuredClone(liverpool);
+    g.id = `lv${i}`; g.state = { status: 1, match_status: 6 };
+    g.desc = { ...g.desc, competitors: [{ id: `h${i}`, name: `Home Club ${i}` }, { id: `a${i}`, name: `Away Club ${i}` }] };
+    c.stores.live.set(g.id, g);
+  }
+  const far = { ...structuredClone(liverpool), id: 'far3', state: { status: 0 }, score: null, markets: {}, desc: { ...liverpool.desc, scheduled: Math.floor((t + 100 * 86_400_000) / 1000) } };
+  c.stores.prematch.set(far.id, far);
+  const asked = [];
+  c.fetchEventMarkets = async (_feed, id) => { asked.push(id); return { 1: { '': { 1: { k: '1.9' }, 2: { k: '3.4' }, 3: { k: '4.1' } } } }; };
+  c.fetchEventDescriptions = async () => null;
+  const feed = createBetbyFeed(db, { betby: c, now: () => t });
+  feed.sync();
+  await feed.enrich();
+  assert.ok(asked.includes('far3'), 'the far game is asked in the first round');
+  assert.ok(asked.length <= 30);
+});

@@ -535,6 +535,17 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   // Before the game: its full list (asked again every 30 min) stays good 3 h — pre-match prices move slowly.
   const FULL_FRESH_PRE = 3 * 3600_000;
   const FULL_FRESH_FAR = 24 * 3600_000;
+  // The far games' lists are kept in the database too: a restart (every deploy) would otherwise take their
+  // prices away until each is asked again, a few per round.
+  const saveFull = db.prepare(`INSERT INTO betby_full (external_id, at, markets) VALUES (?, ?, ?)
+    ON CONFLICT(external_id) DO UPDATE SET at = excluded.at, markets = excluded.markets`);
+  const dropFull = db.prepare('DELETE FROM betby_full WHERE external_id = ?');
+  try {
+    db.prepare('DELETE FROM betby_full WHERE at <= ?').run(now() - FULL_FRESH_FAR);
+    for (const r of db.prepare('SELECT external_id, at, markets FROM betby_full').all()) {
+      try { full.set(r.external_id, { at: r.at, tried: r.at, markets: JSON.parse(r.markets) }); } catch { dropFull.run(r.external_id); }
+    }
+  } catch { /* the table is made by openDb */ }
   let enriching = false;
   // A game's full markets while they still hold: in play, fetched after the last score change (a goal
   // makes the lines move or go) and not older than FULL_FRESH_LIVE.
@@ -886,7 +897,14 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     ]);
     const prev = full.get(id);
     // A failed request keeps what was there (it expires on its own); `tried` paces the next attempt.
-    if (markets && typeof markets === 'object') full.set(id, { at: now(), tried: now(), markets });
+    if (markets && typeof markets === 'object') {
+      full.set(id, { at: now(), tried: now(), markets });
+      const pre = feed === 'prematch' && betby.stores.prematch.get(id);
+      if (pre && Number(pre.desc?.scheduled) * 1000 - now() >= FULL_AHEAD_DAYS * 86_400_000) {
+        const text = JSON.stringify(markets);
+        if (text.length < 400_000) try { saveFull.run(id, now(), text); } catch { /* kept in memory only */ }
+      }
+    }
     else full.set(id, { at: prev?.markets ? prev.at : 0, tried: now(), markets: prev?.markets || null });
   }
 
@@ -930,7 +948,13 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
         .sort((a, b) => Number(a.desc.scheduled) - Number(b.desc.scheduled)).map((ev) => ev.id);
       const outr = [...betby.stores.prematch.values()].filter((ev) => ev.desc?.type !== 'match' && age(ev.id) > 6 * 3600_000 && isWanted(ev, dict, t))
         .slice(0, 5).map((ev) => ev.id);
-      const ids = paused ? pick.slice(0, 1) : [...new Set([...pick, ...live, ...pre, ...outr, ...far])].slice(0, max);
+      // A share of each round (a third; half of it for the far games) is kept for the games not in play: with
+      // many games live, those alone would fill every round and the later games would never get their prices.
+      const reserve = Math.max(2, Math.floor(max / 3));
+      const farShare = Math.min(far.length, Math.ceil(reserve / 2));
+      const rest = [...new Set([...far.slice(0, farShare), ...pre, ...outr, ...far])];
+      const liveRoom = Math.max(0, max - pick.length - Math.min(rest.length, reserve));
+      const ids = paused ? pick.slice(0, 1) : [...new Set([...pick, ...live.slice(0, liveRoom), ...rest, ...live])].slice(0, max);
       if (!ids.length) return 0;
       const t0 = Date.now(); const t0Now = now();
       // A batch that gets nothing back (BETBY refusing: rate limit) ends the round at once, so we stop asking.
@@ -948,7 +972,9 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       state.enrich = { rounds: (state.enrich?.rounds || 0) + 1, at: nowIso(), asked: ids.length, got, ms: Date.now() - t0, waiting: pick.length + live.length + pre.length + far.length - ids.length,
         pace: pace.max, pausedUntil: pace.pauseUntil > now() ? new Date(pace.pauseUntil).toISOString() : null };
       // Forget games no longer in the feeds.
-      for (const id of full.keys()) if (!betby.stores.live.has(id) && !betby.stores.prematch.has(id)) full.delete(id);
+      if (betby.stores.prematch.size) {
+        for (const id of full.keys()) if (!betby.stores.live.has(id) && !betby.stores.prematch.has(id)) { full.delete(id); dropFull.run(id); }
+      }
       return ids.length;
     } finally { enriching = false; }
   }

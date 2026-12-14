@@ -781,6 +781,9 @@ function migrate(db) {
     id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), kind TEXT NOT NULL, detail TEXT NOT NULL,
     event_id INTEGER, admin_id INTEGER, created_at TEXT NOT NULL)`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_risk_events_user ON risk_events (user_id, created_at)');
+  // BETBY's full market lists of the games more than 2 days ahead (betbyfeed.js), kept across restarts: those
+  // games show only with them (the feed sends them with no price), and BETBY rate-limits asking again.
+  db.exec('CREATE TABLE IF NOT EXISTS betby_full (external_id TEXT PRIMARY KEY, at INTEGER NOT NULL, markets TEXT NOT NULL)');
   if (!userCols.has('casino_user_code')) db.exec('ALTER TABLE users ADD COLUMN casino_user_code INTEGER');
   // When the player last answered "receive promotions?" (a "not now" is asked again 30 days later).
   if (!userCols.has('promo_asked_at')) db.exec('ALTER TABLE users ADD COLUMN promo_asked_at TEXT');
