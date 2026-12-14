@@ -288,10 +288,37 @@ function namedIn(name, team) {
 // Anything else about corners / cards (1x2, handicaps, races, first / last, minutes…): the operator.
 const PAST_REGULAR_MS = new Set([32, 33, 34, 40, 41, 42, 50, 110, 120]);
 const STAT_OTHER = /(1x2|handicap|corrida|race|primeir|first|ultim|last|exat|exact|impar|\bpar\b|odd|even|minuto|minute|intervalo de|vermelh|\bred\b|vence|mais cantos|most|qual|which|metade|resto|rest of|&|\/)/;
+// The penalty shootout ("Desempate por penáltis - vencedor / total / <team> total / ímpar/par"), from the
+// shootout's own score. A kick-by-kick market ("penálti convertido", penaltynr) waits for the operator.
+function shootoutDecide(leg, r, name) {
+  const o = String(leg.outcomeId);
+  const sp = specs(leg.variant);
+  if (Object.keys(sp).some((k) => k !== 'total')) return null;
+  const p = r.stats?.pens;
+  if (!Array.isArray(p) || !Number.isInteger(p[0]) || !Number.isInteger(p[1])) return null;
+  const final = r.status === 'finished' && r.stats?.final;
+  const one = namedIn(name, r.home); const two = namedIn(name, r.away);
+  if (one && two) return null;
+  const v = one ? p[0] : two ? p[1] : p[0] + p[1];
+  if ((o === '12' || o === '13') && sp.total !== undefined) {
+    const line = Number(sp.total);
+    if (!Number.isFinite(line)) return null;
+    if (v > line) return o === '12' ? 'won' : 'lost';
+    return final ? lineResult(line, (l) => (o === '12' ? v - l : l - v)) : null;
+  }
+  if (!final) return null;
+  if ((o === '70' || o === '72') && /impar|\bpar\b|odd|even/.test(name)) return (o === '70') === (v % 2 === 1) ? 'won' : 'lost';
+  if (!one && !two && p[0] !== p[1]) {
+    if (o === '4' || o === '1') return p[0] > p[1] ? 'won' : 'lost';
+    if (o === '5' || o === '3') return p[1] > p[0] ? 'won' : 'lost';
+  }
+  return null;
+}
 function statDecide(leg, r) {
   if (r.sport !== 'futebol' && r.sport !== 'futsal') return undefined;
   const group = String(leg.group || '');
   const name = plainName(group);
+  if (/desempate|shootout|penaltis|penalties/.test(name)) return shootoutDecide(leg, r, name);
   const corners = /\bcantos?\b|corner/.test(name);
   const cards = !corners && /cartao|cartoes|booking|\bcards?\b/.test(name);
   if (!corners && !cards) return undefined;

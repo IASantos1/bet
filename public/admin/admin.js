@@ -3079,6 +3079,8 @@ document.addEventListener('click', async (e) => {
         r.pace ? `Pedidos à BETBY: último ciclo ${r.pace.got}/${r.pace.asked} responderam${r.pace.pausedUntil ? ` · em pausa até ${r.pace.pausedUntil}` : ''}` : '',
         '',
         ...r.markets.map((m) => `${m.id} ${m.name} [${m.source}] ${m.open}/${m.n} abertas · ${Object.entries(m.reasons).map(([k, v]) => `${k}: ${v}`).join(' · ')}`),
+        (r.notShown || []).length ? '\nEnviados pela BETBY mas fora do site:' : '',
+        ...(r.notShown || []).map((m) => `${m.id} ${m.name || '(sem nome)'} [${m.source}] → ${m.why}`),
       ].filter((x) => x !== '').join('\n');
     } catch (err) { if (out) out.textContent = err.message; }
     return;

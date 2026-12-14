@@ -141,3 +141,18 @@ test('football timeline: a gap in our reads across the window, or a game first s
   const r2 = betbyResult({ sport: 'futebol', home: 'A1', away: 'B1', status: 'finished', home_score: 1, away_score: 0, bb_ticks: JSON.stringify(late) });
   assert.equal(betbyDecide({ marketId: 8, variant: 'goalnr=1', outcomeId: '6', group: '1.º golo', label: 'A1' }, r2), null);
 });
+
+test('penalty shootout markets from the shootout score', () => {
+  const base = { sport: 'futebol', home: 'Alianza Lima', away: 'Universitario de Deportes', home_score: 1, away_score: 1, red_home: 0, red_away: 0, wh_overtime: 1 };
+  const live = betbyResult({ ...base, status: 'live', match_stats: JSON.stringify({ pens: [5, 3] }) }, 50);
+  assert.equal(d(live, 999, 'total=7.5', '12', 'Desempate por penáltis - total'), 'won');
+  assert.equal(d(live, 999, 'total=4.5', '12', 'Desempate por penáltis - Alianza Lima total'), 'won');
+  assert.equal(d(live, 999, '', '4', 'Desempate por penáltis - vencedor'), null); // not over yet
+  const end = betbyResult({ ...base, status: 'finished', match_stats: JSON.stringify({ pens: [5, 4], final: true }) }, 120);
+  assert.equal(d(end, 999, '', '4', 'Desempate por penáltis - vencedor'), 'won');
+  assert.equal(d(end, 999, '', '5', 'Desempate por penáltis - vencedor'), 'lost');
+  assert.equal(d(end, 999, 'total=9.5', '13', 'Desempate por penáltis - total'), 'won');
+  assert.equal(d(end, 999, 'total=4.5', '13', 'Desempate por penáltis - Universitario de Deportes total'), 'won');
+  assert.equal(d(end, 999, '', '70', 'Desempate por penáltis - Alianza Lima ímpar/par'), 'won');
+  assert.equal(d(end, 999, 'penaltynr=5', '74', 'Desempate por penáltis - Alianza Lima penálti convertido'), null);
+});

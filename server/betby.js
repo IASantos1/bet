@@ -255,6 +255,8 @@ export function createBetby(cfg = {}, { fetchImpl = globalThis.fetch, log = () =
       if (!raw.score && old?.score) ev.score = old.score;
       const sc = (x) => `${x?.home_score ?? ''}-${x?.away_score ?? ''}`;
       if (old && sc(old.score) !== sc(ev.score)) { ev.scoreChangedAt = now; changed = true; }
+      // A new phase (half time, extra time, penalties, a new set / quarter…): BETBY opens other markets.
+      if (old?.state && ev.state && old.state.match_status !== ev.state.match_status) ev.phaseChangedAt = now;
       if (old && (JSON.stringify(old.state) !== JSON.stringify(ev.state) || JSON.stringify(old.score) !== JSON.stringify(ev.score))) changed = true;
       ev.updatedAt = changed ? now : old.updatedAt;
       next.set(id, ev);

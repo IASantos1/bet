@@ -362,12 +362,15 @@ export function scoresOf(sport, score, state) {
   const regular = regTime ? periods.filter((p) => !extraOf(p)) : periods;
   const reg = regTime && overtime && regular.length ? regular.reduce((a, p) => [a[0] + Number(p.home_score), a[1] + Number(p.away_score)], [0, 0]) : null;
   const st = score?.statistics || {};
-  const stats = { corners: pairOf(st.corners), yellow: pairOf(st.yellow_cards) };
+  // The penalty shootout's score (its own period, match status 50): for the shootout markets.
+  const shoot = periods.find((p) => Number(p.match_status_code) === 50);
+  const pens = shoot ? [Number(shoot.home_score), Number(shoot.away_score)] : null;
+  const stats = { corners: pairOf(st.corners), yellow: pairOf(st.yellow_cards), ...(pens ? { pens } : {}) };
   const ended = statusOf(state) === 'ended';
   return {
     home, away, reg, overtime,
     periods: regular.length ? regular.map((p) => [Number(p.home_score), Number(p.away_score)]) : null,
-    stats: stats.corners || stats.yellow ? { ...stats, final: ended } : null,
+    stats: stats.corners || stats.yellow || stats.pens ? { ...stats, final: ended } : null,
     red: pairOf(st.red_cards),
   };
 }
@@ -542,6 +545,8 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     if (!f?.markets || t - f.at >= (live ? liveAge : FULL_FRESH_PRE)) return null;
     const ev = betby.stores.live.get(id);
     if (live && GOAL_SPORTS.has(sport) && ev?.scoreChangedAt && f.at < ev.scoreChangedAt) return null;
+    // A list from before the current phase (before the penalties, the extra time, this set…) is old.
+    if (live && ev?.phaseChangedAt && f.at < ev.phaseChangedAt) return null;
     return f.markets;
   };
   // In play: the prices that left the page (a period already over, or closed for HIDE_CLOSED_MS), per game.
@@ -900,13 +905,16 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       const t = now();
       const dict = betby.dict || {};
       const age = (id) => t - (full.get(id)?.tried || full.get(id)?.at || 0);
+      // A goal or a new phase (penalties, extra time, a new set…) since the last full list: asked again first.
+      const stale = (ev) => (!!ev.scoreChangedAt && (full.get(ev.id)?.at || 0) < ev.scoreChangedAt)
+        || (!!ev.phaseChangedAt && (full.get(ev.id)?.at || 0) < ev.phaseChangedAt);
       const pick = [];
       for (const [id, at] of viewed) {
         if (t - at > 3 * 60_000) { viewed.delete(id); continue; }
-        if (age(id) > 20_000) pick.push(id);
+        const vev = betby.stores.live.get(id);
+        if (age(id) > 20_000 || (vev && stale(vev) && age(id) > 5_000)) pick.push(id);
       }
       // A goal since the last full list: first (its lines moved), then the oldest.
-      const stale = (ev) => !!ev.scoreChangedAt && (full.get(ev.id)?.at || 0) < ev.scoreChangedAt;
       const live = [...betby.stores.live.values()].filter((ev) => Number(ev.state?.status) === 1 && (age(ev.id) > 45_000 || (stale(ev) && age(ev.id) > 5_000)) && isWanted(ev, dict, t))
         .sort((a, b) => Number(stale(b)) - Number(stale(a)) || age(b.id) - age(a.id)).map((ev) => ev.id);
       const pre = [...betby.stores.prematch.values()].filter((ev) => !betby.stores.live.has(ev.id) && Number(ev.desc?.scheduled) * 1000 - t < FULL_AHEAD_DAYS * 86_400_000
@@ -1065,6 +1073,22 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       byMarket.set(mid, m);
     }
     out.markets = [...byMarket.values()].sort((x, y) => x.open - y.open).slice(0, 60);
+    // Markets BETBY sends for this game that give nothing on the site, and why.
+    const shown = new Set([...byMarket.keys()].map(String));
+    const sources = [['feed', ev?.markets || {}], [fresh ? 'lista completa' : 'lista completa (velha)', f?.markets || {}]];
+    out.notShown = [];
+    for (const [src, ms] of sources) {
+      for (const [mid, variants] of Object.entries(ms)) {
+        if (shown.has(String(mid)) || MAPPED.has(String(mid)) || out.notShown.some((x) => x.id === mid)) continue;
+        const [variant, outcomes] = Object.entries(variants || {}).find(([, o]) => o && Object.keys(o).length) || [];
+        const named = ev ? betby.namedMarket?.(ev, mid, variant) : null;
+        const sels = named ? specialMarket(mid, variant, outcomes || {}, named, row.sport) : [];
+        const why = !variant ? 'sem preços' : !named ? 'sem nome no catálogo' : String(mid) === '60255' || shortWindow(variant) ? 'janela curta (fora de propósito)'
+          : row.sport === 'futebol' && named.player && named.kind ? 'na lista de marcadores' : !sels.length ? 'o nome não deu opções' : src.includes('velha') ? 'lista velha: à espera da nova' : 'por escrever (próxima ronda)';
+        out.notShown.push({ id: mid, name: named?.name || '', source: src, why });
+        if (out.notShown.length >= 40) break;
+      }
+    }
     return out;
   }
   /** In play, the prices that left the page for one of our BETBY games (Set of 'market|code'), or undefined. */
