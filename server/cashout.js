@@ -24,6 +24,7 @@ import { config } from './config.js';
 import { nowIso, getSetting, setSetting } from './db.js';
 import { HttpError } from './security.js';
 import { postTransaction } from './wallet.js';
+import { earlyOddsOf } from './earlywin.js';
 
 export const CASHOUT_DEFAULTS = {
   enabled: config.cashout.enabled, prematch: true, live: true, factor: config.cashout.factor,
@@ -59,7 +60,7 @@ export function saveCashoutConfig(db, input) {
 }
 
 const legsOf = (db, betId) => db.prepare(
-  `SELECT l.status AS leg_status, l.odds_x100 AS taken, s.odds_x100 AS now, s.active, s.src,
+  `SELECT l.status AS leg_status, l.odds_x100 AS taken, s.odds_x100 AS now, s.active, s.src, l.event_id, l.code, l.early_goals,
           e.status AS ev_status, e.start_time, e.source, e.live_odds_at, e.pl_live_at, e.score_at, e.sport, e.competition, e.wh_minute
      FROM bet_legs l JOIN selections s ON s.id = l.selection_id JOIN events e ON e.id = l.event_id WHERE l.bet_id = ?`
 ).all(betId);
@@ -101,7 +102,12 @@ export function cashoutOffer(db, bet, { now = Date.now(), cfg = cashoutConfig(db
       // Started but not in play yet, finished or cancelled and not settled: the result is near or known.
       return { status: 'suspended', reason: l.ev_status === 'scheduled' ? 'Jogo a começar' : 'A aguardar resultado' };
     }
-    current *= l.now / 100;
+    // An Early Win pick before kick-off is worth its own (lower) price now, not the plain 1X2's.
+    const early = l.early_goals && l.ev_status === 'scheduled'
+      ? earlyOddsOf(db.prepare("SELECT market, code, odds_x100, active FROM selections WHERE event_id = ? AND market = '1x2'").all(l.event_id), l.early_goals)?.[l.code]
+      : null;
+    if (l.early_goals && l.ev_status === 'scheduled' && !early) return { status: 'suspended', reason: 'Mercado suspenso' };
+    current *= (early || l.now) / 100;
   }
   // In play: only some minutes after the bet, a bigger margin and at most a share of the potential return.
   if (live && age < cfg.liveMinAgeSeconds) return { status: 'suspended', reason: `Ao vivo, disponível ${Math.ceil((cfg.liveMinAgeSeconds - age) / 60)} min depois de apostar` };

@@ -475,17 +475,48 @@ test('tennis in play: over / under 2.5 sets is decided as soon as the 3rd set st
   db.close();
 });
 
-test('early payout: a pre-match 1X2 pick is paid as won once its team leads by 2 (after the VAR delay)', async () => {
+test('Early Win price: below the 1X2 (as other books: 1.41 / 5.10 / 6.90 → about 1.38 / 6.0)', async () => {
+  const { earlyOddsX100, earlyOddsOf } = await import('../server/earlywin.js');
+  const p = earlyOddsX100(141, 510, 690, 2);
+  assert.equal(p[1], 138);
+  assert.ok(p[2] >= 595 && p[2] <= 615, String(p[2]));
+  // A close game: both a little lower; never above the 1X2; 3 goals ahead is worth less than 2.
+  const q = earlyOddsX100(250, 320, 290, 2);
+  assert.ok(q[1] < 250 && q[1] > 230 && q[2] < 290 && q[2] > 265);
+  const r = earlyOddsX100(141, 510, 690, 3);
+  assert.ok(r[1] >= p[1] && r[2] > p[2] && r[2] <= 690);
+  // Without the draw (or a closed one) there is no Early Win price.
+  assert.equal(earlyOddsOf([{ market: '1x2', code: '1', odds_x100: 141, active: 1 }, { market: '1x2', code: '2', odds_x100: 690, active: 1 }]), null);
+  assert.equal(earlyOddsX100(141, 0, 690), null);
+});
+
+test('early payout: an Early Win pick (its own price) is paid as won once its team leads by 2 (after the VAR delay)', async () => {
   const { settleEarlyPayout } = await import('../server/betting.js');
+  const { earlyOddsX100 } = await import('../server/earlywin.js');
   const { db, event, bet } = setup();
+  const user = db.prepare('SELECT * FROM users LIMIT 1').get();
+  const place = (id, code, odds, early = true) => {
+    const sel = db.prepare("SELECT id FROM selections WHERE event_id = ? AND market = '1x2' AND code = ?").get(id, code);
+    return tx(db, () => placeBets(db, user, { mode: 'single', stakeCents: 1_000, picks: [{ selectionId: sel.id, odds, early }] }))[0];
+  };
+  const withDraw = (id) => db.prepare("INSERT INTO selections (event_id, market, code, odds_x100) VALUES (?, '1x2', 'X', 340), (?, '1x2', '2', 380)").run(id, id);
   // A small league: no Early Win.
   const small = event();
-  const s1 = bet(small, '1x2', '1', 2);
-  assert.equal(db.prepare('SELECT early_goals FROM bets WHERE id = ?').get(typeof s1 === 'object' ? s1.id : s1).early_goals, null);
+  withDraw(small);
+  assert.throws(() => place(small, '1', 1.9), /Early Win indisponível/);
   const id = event();
+  withDraw(id);
   db.prepare("UPDATE events SET competition = 'Inglaterra. Premier League' WHERE id = ?").run(id);
-  const placed = bet(id, '1x2', '1', 2);
-  const betId = typeof placed === 'object' ? placed.id : placed;
+  const price = earlyOddsX100(200, 340, 380)[1];
+  assert.ok(price < 200);
+  // The plain 1X2 price is refused for an Early Win pick: the odd is Early Win's own.
+  assert.throws(() => place(id, '1', 2), (e) => e.status === 409 && e.extra.changes[0].odds === price / 100);
+  // A plain 1X2 pick on the same game is not Early Win.
+  const plain = bet(id, '1x2', '1', 2);
+  assert.equal(db.prepare('SELECT early_goals FROM bet_legs WHERE bet_id = ?').get(plain).early_goals, null);
+  const betId = place(id, '1', price / 100);
+  const leg = db.prepare('SELECT odds_x100, early_goals FROM bet_legs WHERE bet_id = ?').get(betId);
+  assert.deepEqual({ ...leg }, { odds_x100: price, early_goals: 2 });
   assert.equal(db.prepare('SELECT early_goals FROM bets WHERE id = ?').get(betId).early_goals, 2);
   const old = new Date(Date.now() - 120_000).toISOString();
   db.prepare("UPDATE events SET status = 'live', home_score = 1, away_score = 0, score_at = ? WHERE id = ?").run(old, id);
@@ -499,25 +530,26 @@ test('early payout: a pre-match 1X2 pick is paid as won once its team leads by 2
   tx(db, () => settleEarlyPayout(db));
   const b = db.prepare('SELECT status, payout_cents FROM bets WHERE id = ?').get(betId);
   assert.equal(b.status, 'won');
-  assert.equal(b.payout_cents, 2000);
+  assert.equal(b.payout_cents, Math.floor(10 * price));
   assert.equal(db.prepare('SELECT early FROM bet_legs WHERE bet_id = ?').get(betId).early, 1);
-  // The game then ends 2-3: the ticket stays won.
+  // The plain 1X2 pick waits for the final score.
+  assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(plain).status, 'open');
+  // The game then ends 2-3: the Early Win ticket stays won, the plain one is lost.
   tx(db, () => { db.prepare("UPDATE events SET status = 'finished', home_score = 2, away_score = 3 WHERE id = ?").run(id); settleEvent(db, id); });
   assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(betId).status, 'won');
+  assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(plain).status, 'lost');
   db.close();
 });
 
-test('early payout: not for a pick taken in play, nor the draw', async () => {
-  const { settleEarlyPayout } = await import('../server/betting.js');
-  const { db, event, bet } = setup();
+test('early payout: not for the draw, nor once the game is in play', async () => {
+  const { db, event } = setup();
+  const user = db.prepare('SELECT * FROM users LIMIT 1').get();
   const id = event();
-  db.prepare("INSERT INTO selections (event_id, market, code, odds_x100) VALUES (?, '1x2', 'X', 330)").run(id);
+  db.prepare("INSERT INTO selections (event_id, market, code, odds_x100) VALUES (?, '1x2', 'X', 330), (?, '1x2', '2', 380)").run(id, id);
+  db.prepare("UPDATE events SET competition = 'Inglaterra. Premier League' WHERE id = ?").run(id);
+  const pick = (code) => ({ selectionId: db.prepare("SELECT id FROM selections WHERE event_id = ? AND market = '1x2' AND code = ?").get(id, code).id, odds: 3.3, early: true });
+  assert.throws(() => tx(db, () => placeBets(db, user, { mode: 'single', stakeCents: 1_000, picks: [pick('X')] })), /Early Win indisponível/);
   db.prepare("UPDATE events SET status = 'live', live_odds_at = ?, home_score = 0, away_score = 0 WHERE id = ?").run(nowIso(), id);
-  const placed = bet(id, '1x2', '1', 2);
-  const betId = typeof placed === 'object' ? placed.id : placed;
-  assert.equal(db.prepare('SELECT early_goals FROM bets WHERE id = ?').get(betId).early_goals, null);
-  db.prepare('UPDATE events SET home_score = 3, score_at = ? WHERE id = ?').run(new Date(Date.now() - 120_000).toISOString(), id);
-  tx(db, () => settleEarlyPayout(db));
-  assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(betId).status, 'open');
+  assert.throws(() => tx(db, () => placeBets(db, user, { mode: 'single', stakeCents: 1_000, picks: [pick('1')] })), /Early Win indisponível/);
   db.close();
 });

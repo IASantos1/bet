@@ -1,5 +1,5 @@
 import { betbyDecide, betbyResult } from './betbysettle.js';
-import { earlyWinGame } from './earlywin.js';
+import { earlyWinGame, earlyOddsOf } from './earlywin.js';
 import { config } from './config.js';
 import { nowIso, tx } from './db.js';
 import { HttpError } from './security.js';
@@ -61,6 +61,9 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
   const now = nowIso();
   const legs = [];
   const changes = [];
+  // Early Win picks ({ selectionId, early: true }): the 1X2 team, at Early Win's own (lower) price.
+  const ep = whPicks.some((p) => p.early) ? promoConfig(db).earlyPayout : null;
+  const mainOf = db.prepare("SELECT market, code, odds_x100, active FROM selections WHERE event_id = ? AND market = '1x2'");
   for (const pick of whPicks) {
     const sel = getSel.get(Number(pick.selectionId));
     if (!sel) throw new HttpError(400, 'Esta seleção já não está disponível (a linha ou a odd mudou). Remova-a do boletim e, se quiser, volte a escolhê-la.', { closed: [Number(pick.selectionId)] });
@@ -72,6 +75,13 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
     const open = (sel.status === 'live' && liveFresh) || (sel.status === 'scheduled' && sel.start_time > now);
     if (!open || !sel.active) {
       throw new HttpError(409, `Mercado fechado: ${sel.home} vs ${sel.away}.`, { closed: [sel.id] });
+    }
+    if (pick.early) {
+      if (mode === 'builder') throw new HttpError(400, 'O Early Win não entra no criador de apostas.');
+      const prices = ep && campaignOpen(ep, now) && earlyEligible(sel) && sel.start_time > now ? earlyOddsOf(mainOf.all(sel.event_id), ep.goals) : null;
+      if (!prices) throw new HttpError(409, `Early Win indisponível: ${sel.home} vs ${sel.away}.`, { closed: [sel.id] });
+      sel.odds_x100 = prices[sel.code];
+      sel.early_goals = ep.goals;
     }
     if (Math.round(Number(pick.odds) * 100) !== sel.odds_x100) {
       changes.push({ selectionId: sel.id, odds: sel.odds_x100 / 100 });
@@ -137,7 +147,7 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
   const setFunding = db.prepare('UPDATE bets SET real_stake_cents = ?, bonus_stake_cents = ?, freebet_stake_cents = ?, bonus_id = ?, freebet_id = ?, protected = ? WHERE id = ?');
   const label = mode === 'multiple' ? `Aposta múltipla (${total} seleções)` : mode === 'builder' ? (boost ? `Melhor escolha +${boost.pct}% (${total} seleções)` : `Criador de apostas (${total} seleções)`) : 'Aposta simples';
   const insertLeg = db.prepare(
-    `INSERT INTO bet_legs (bet_id, event_id, selection_id, market, code, odds_x100) VALUES (?, ?, ?, ?, ?, ?)`
+    `INSERT INTO bet_legs (bet_id, event_id, selection_id, market, code, odds_x100, early_goals) VALUES (?, ?, ?, ?, ?, ?, ?)`
   );
   const insertBetbyLeg = db.prepare(
     `INSERT INTO betby_legs (bet_id, event_id, betby_event_id, market_id, market_kind, market_name, player, side, odds_x100) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -160,7 +170,7 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
     }
     const { lastInsertRowid } = insertBet.run(user.id, mode, stakeCents, totalOdds, payoutCents, now);
     const betId = Number(lastInsertRowid);
-    for (const l of slip.wh) insertLeg.run(betId, l.event_id, l.id, l.market, l.code, l.odds_x100);
+    for (const l of slip.wh) insertLeg.run(betId, l.event_id, l.id, l.market, l.code, l.odds_x100, l.early_goals ?? null);
     for (const l of slip.bb) insertBetbyLeg.run(betId, l.event_id, l.betby_event_id, l.market_id, l.market_kind, l.market_name, l.player, l.side, l.odds_x100);
     if (boost) db.prepare('UPDATE bets SET pick_key = ?, pick_pct = ? WHERE id = ?').run(boost.key, boost.pct || 0, betId);
     // Paid with a free bet, or real money first and the bonus for the rest (a short balance rolls everything back).
@@ -172,11 +182,9 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
       const pct = boostPct(db, prices, now);
       if (pct) db.prepare('UPDATE bets SET boost_pct = ? WHERE id = ?').run(pct, betId);
     }
-    // Early payout: a real-money single / multiple with a pre-match football 1X2 pick on a team.
-    if (mode !== 'builder' && !fund.freebet && !fund.bonus && slip.wh.some(earlyEligible)) {
-      const ep = promoConfig(db).earlyPayout;
-      if (campaignOpen(ep, now)) db.prepare('UPDATE bets SET early_goals = ? WHERE id = ?').run(ep.goals, betId);
-    }
+    // Early Win: the ticket has a pick at its price (the goals kept on the bet too, for its history).
+    const early = slip.wh.find((l) => l.early_goals);
+    if (early) db.prepare('UPDATE bets SET early_goals = ? WHERE id = ?').run(early.early_goals, betId);
     betIds.push(betId);
   }
   return betIds;
@@ -389,14 +397,14 @@ export function settleLiveStats(db, eventId) {
 export const earlyEligible = (l) => l.market === '1x2' && (l.code === '1' || l.code === '2') && earlyWinGame(l);
 
 /**
- * Early payout (promotions.js earlyPayout): in play, a pre-match 1X2 pick on a team of a bet that has it is
+ * Early payout (promotions.js earlyPayout): in play, an Early Win pick (a pre-match 1X2 team, at its own price) is
  * paid as won once that team leads by the promised goals in regular time, the score having held for the
  * VAR delay. The rest of the ticket goes on as usual. Returns the tickets touched.
  */
 export function settleEarlyPayout(db, { varDelayMs = 60_000, now = Date.now() } = {}) {
-  const rows = db.prepare(`SELECT l.id, l.bet_id, l.code, b.early_goals, e.home_score, e.away_score, e.score_at, e.wh_overtime, e.reg_home_score
+  const rows = db.prepare(`SELECT l.id, l.bet_id, l.code, l.early_goals, e.home_score, e.away_score, e.score_at, e.wh_overtime, e.reg_home_score
     FROM bet_legs l JOIN bets b ON b.id = l.bet_id JOIN events e ON e.id = l.event_id
-    WHERE l.status = 'open' AND l.market = '1x2' AND l.code IN ('1', '2') AND b.status = 'open' AND b.early_goals IS NOT NULL
+    WHERE l.status = 'open' AND l.market = '1x2' AND l.code IN ('1', '2') AND b.status = 'open' AND l.early_goals IS NOT NULL
       AND e.status = 'live' AND e.sport IN ('futebol', 'futsal') AND b.created_at < e.start_time`).all();
   const bets = new Set();
   for (const r of rows) {

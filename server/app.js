@@ -20,7 +20,7 @@ import { createCollections, CollectionError } from './collections.js';
 import { createSeasonal } from './seasonal.js';
 import { createSpotlights, SpotlightError, AFTER as SPOT_AFTER } from './spotlights.js';
 import { createFeatured, isBigTeam } from './featured.js';
-import { earlyWinGame } from './earlywin.js';
+import { earlyWinGame, earlyOddsOf } from './earlywin.js';
 import { houseKit } from './kits.js';
 import { matchClub } from './bigclubs.js';
 import { shortTeam } from './shortnames.js';
@@ -1108,8 +1108,14 @@ export function createApp(db, {
         tier: leagueTier(e.sport, e.competition),
         // A big club plays (Real Madrid, Manchester City, Benfica…): first on the live page.
         bigTeam: isBigTeam(e.home) || isBigTeam(e.away),
-        // Early Win (2 goals ahead = paid now) on this game's 1X2, while the campaign is on.
-        earlyWin: earlyWinOn() && earlyWinGame({ sport: e.sport, competition: e.competition, home: raw.home ?? e.home, away: raw.away ?? e.away, status: e.status }),
+        // Early Win (2 goals ahead = paid now) on this game's 1X2, while the campaign is on: its own prices,
+        // lower than the 1X2's (earlywin.js earlyOddsOf), or null.
+        earlyOdds: (() => {
+          const goals = earlyWinOn();
+          if (!goals || !earlyWinGame({ sport: e.sport, competition: e.competition, home: raw.home ?? e.home, away: raw.away ?? e.away, status: e.status })) return null;
+          const o = earlyOddsOf(rows, goals);
+          return o ? { 1: o[1] / 100, 2: o[2] / 100 } : null;
+        })(),
         tennis: e.sport === 'tenis' && e.status === 'live' ? parseJson(e.live_detail) : null,
         // Red cards of each side in play (none: null).
         redCards: e.status === 'live' && (e.red_home || e.red_away) ? { home: e.red_home || 0, away: e.red_away || 0 } : null,
@@ -1292,10 +1298,10 @@ export function createApp(db, {
   const goneBefore = () => new Date(Date.now() - 20_000).toISOString();
   const unseenBefore = () => new Date(Date.now() - 150_000).toISOString();
 
-  // Early Win campaign on (read at most every 10 s: the board maps many games).
-  let earlyWinAt = 0; let earlyWinVal = false;
+  // Early Win campaign on: its goals, or 0 (read at most every 10 s: the board maps many games).
+  let earlyWinAt = 0; let earlyWinVal = 0;
   const earlyWinOn = () => {
-    if (Date.now() - earlyWinAt > 10_000) { earlyWinAt = Date.now(); earlyWinVal = campaignOpen(promoConfig(db).earlyPayout); }
+    if (Date.now() - earlyWinAt > 10_000) { earlyWinAt = Date.now(); const c = promoConfig(db).earlyPayout; earlyWinVal = campaignOpen(c) ? c.goals : 0; }
     return earlyWinVal;
   };
   // How far ahead future games are imported and shown (admin setting; WINHOUSE_FUTURE_DAYS by default).
@@ -2823,7 +2829,7 @@ export function createApp(db, {
     if (!bets.length) return [];
     const ids = bets.map((b) => b.id);
     const legs = db.prepare(
-      `SELECT l.id, l.bet_id, l.event_id, l.market, l.code, l.odds_x100, l.status, l.early, e.sport, e.home, e.away, e.competition, e.home_score, e.away_score,
+      `SELECT l.id, l.bet_id, l.event_id, l.market, l.code, l.odds_x100, l.status, l.early, l.early_goals, e.sport, e.home, e.away, e.competition, e.home_score, e.away_score,
               e.status AS event_status, e.start_time, e.clock, e.source
          FROM bet_legs l JOIN events e ON e.id = l.event_id WHERE l.bet_id IN (${ids.map(() => '?').join(',')}) ORDER BY l.id`
     ).all(...ids);
@@ -2864,7 +2870,7 @@ export function createApp(db, {
         id: l.id, match: `${shortTeam(l.home, l.sport) || l.home} vs ${shortTeam(l.away, l.sport) || l.away}`, competition: l.competition, market: l.market,
         marketName: l.market === 'x' ? splitSpecial(l.code)?.group || MARKETS.x.name : MARKETS[l.market] ? marketName(l.sport, l.market) + (PERIOD_MARKETS.has(l.market) && splitPeriod(l.code) ? ` — ${periodLabel(l.sport, splitPeriod(l.code).period)}` : '') : l.market,
         code: l.code, label: selectionLabel(l.market, l.code, shortTeam(l.home, l.sport) || l.home, shortTeam(l.away, l.sport) || l.away), odds: l.odds_x100 / 100,
-        status: l.status, early: !!l.early, score: l.home_score === null ? null : `${l.home_score} - ${l.away_score}`, eventStatus: l.event_status,
+        status: l.status, early: !!l.early, earlyGoals: l.early_goals || null, score: l.home_score === null ? null : `${l.home_score} - ${l.away_score}`, eventStatus: l.event_status,
         eventId: l.shown_id || l.event_id, sport: l.sport, startTime: l.start_time,
         // In play: the clock as the match pages show it (the WinHouse tracker knows "Intervalo", "45+2'").
         clock: l.event_status === 'live' ? cappedClock(l.sport, (l.source === 'winhouse' && winhouseTracker?.clockOf?.(l.shown_id || l.event_id)) || l.clock || null, l.start_time) : null,

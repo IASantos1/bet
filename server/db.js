@@ -761,6 +761,14 @@ function migrate(db) {
   if (!legCols.has('market')) db.exec("ALTER TABLE bet_legs ADD COLUMN market TEXT NOT NULL DEFAULT '1x2'");
   // Early payout (promotions.js earlyPayout): the leg was paid as won before the end (its team led by N goals).
   if (!legCols.has('early')) db.exec('ALTER TABLE bet_legs ADD COLUMN early INTEGER NOT NULL DEFAULT 0');
+  // An Early Win pick (its own, lower price): paid as won once its team leads by this many goals. Open tickets
+  // from before it (Early Win on the plain 1X2 price, the goals kept on the bet) carry it over to their legs.
+  if (!legCols.has('early_goals')) {
+    db.exec('ALTER TABLE bet_legs ADD COLUMN early_goals INTEGER');
+    db.exec(`UPDATE bet_legs SET early_goals = (SELECT b.early_goals FROM bets b WHERE b.id = bet_legs.bet_id)
+      WHERE status = 'open' AND market = '1x2' AND code IN ('1', '2')
+        AND bet_id IN (SELECT id FROM bets WHERE status = 'open' AND early_goals IS NOT NULL)`);
+  }
 
   // Casino (aggregator Agent API): the player's code there.
   const userCols = new Set(db.prepare('PRAGMA table_info(users)').all().map((c) => c.name));

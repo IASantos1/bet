@@ -597,7 +597,8 @@ function renderSearch(q) {
 // ---------- event markup ----------
 
 const isOpen = (e) => e.status === 'live' || (e.status === 'scheduled' && new Date(e.startTime) > new Date());
-const inSlip = (selId) => state.slip.some((s) => s.selectionId === selId);
+// An Early Win pick is the 1X2 team at Early Win's price: its button is apart from the plain 1X2's.
+const inSlip = (selId, early = false) => state.slip.some((s) => s.selectionId === selId && !!s.early === early);
 // A slip item's stable id: a WinHouse selection, or a BETBY player market (event + market + player).
 const itemKey = (s) => (s.betby ? `bb:${s.eventId}:${s.betby.marketId}:${s.betby.player}` : `sel:${s.selectionId}`);
 const BETBY_KIND_LABEL = { anytime_scorer: 'Marca a qualquer momento', scorer_2plus: 'Marca 2 ou mais', hattrick: 'Hat-trick', anytime_assist: 'Assistência', to_be_carded: 'Recebe cartão', to_be_sent_off: 'Expulso', first_scorer: 'Primeiro marcador', last_scorer: 'Último marcador' };
@@ -3182,7 +3183,7 @@ function campaignInfo(c) {
     accaBoost: ['MÚLTIPLAS', `Boost até +${Math.max(0, ...(c.tiers || []).map(([, p]) => p))}% nos ganhos`, `Quanto mais seleções na múltipla, maior o boost: ${(c.tiers || []).map(([n, p]) => `${n} seleções → +${p}%`).join(' · ')}.`,
       [`Cada seleção com odd ≥ ${fmtOdds(c.minOdds)}`, 'O boost é sobre os ganhos (retorno menos a aposta) e é pago em saldo real', `Até ${money(c.maxBoost)} por aposta`, 'Só apostas com saldo real (não free bets nem bónus)', 'Uma seleção anulada deixa de contar para o boost']],
     earlyPayout: ['EARLY WIN', `+${c.goals} golos · pagamento imediato`, `Aposte numa equipa antes do jogo: se ficar ${c.goals} golos à frente, ganha logo, aconteça o que acontecer depois.`,
-      ['Futebol: ligas grandes e jogos das grandes equipas (mercado "Early Win" do jogo)', 'Resultado final (1 ou 2) apostado antes do início', 'Em simples e múltiplas (na múltipla, essa seleção fica ganha)', 'Só no tempo regular', 'Apostas com saldo real (não free bet nem bónus; não no criador de apostas)']],
+      ['Futebol: ligas grandes e jogos das grandes equipas (mercado "Early Win" do jogo)', 'Escolha a equipa no mercado "Early Win", antes do início: tem odd própria, um pouco abaixo do Resultado final', `Ganha se a equipa vencer ou se ficar ${c.goals} golos à frente em qualquer momento`, 'Em simples e múltiplas (na múltipla, essa seleção fica ganha)', 'Só no tempo regular', 'Não no criador de apostas']],
     casinoFs: ['CASINO', `Free Spins no ${c.firstDepositOnly ? '1.º depósito' : 'depósito'}`, `Escolha "Free Spins casino" ao depositar: ${(c.tiers || []).map(([d, n]) => `${money(d)} → ${n} rodadas`).join(' · ')}.`,
       [c.firstDepositOnly ? 'Só no primeiro depósito' : null, 'Cada rodada à aposta do jogo (ex.: €0,20 ou €0,10)', `Válidas ${c.validityDays} dias`, `Em ${c.games} jogo(s) selecionado(s)`, 'Tudo o que ganhar com as Free Spins passa a saldo real', 'Não acumula com outra promoção no mesmo depósito']],
     depositFb: ['DESPORTO', `Free Bet no ${c.firstDepositOnly ? '1.º depósito' : 'depósito'}`, `Escolha "Free Bet desporto" ao depositar: ${(c.tiers || []).map(([d, n]) => `${money(d)} → ${money(n)}`).join(' · ')}.`,
@@ -4333,7 +4334,7 @@ function ticketCard(b) {
     return `<a class="bt-leg ${l.status}${live ? ' live' : ''}" href="#/jogo/${l.eventId}">
       <span class="bt-mark">${LEG_MARK[l.status] || ''}</span>
       <span class="bt-pick"><strong>${esc(l.label || CODE_LABEL[l.code])}</strong>
-        <small>${esc(l.marketName && l.market !== '1x2' ? l.marketName : 'Resultado final')}${builder ? '' : ` · ${esc(l.match)}`}</small>
+        <small>${esc(l.earlyGoals ? `Early Win · +${l.earlyGoals} golos ou vence` : l.marketName && l.market !== '1x2' ? l.marketName : 'Resultado final')}${builder ? '' : ` · ${esc(l.match)}`}</small>
         ${builder ? '' : `<small class="bt-when">${legState(l, open)}</small>`}${l.early ? '<small class="bt-early">⚡ Early Win · pago antecipadamente</small>' : ''}</span>
       <b class="bt-odd">${fmtOdds(l.odds)}</b></a>`;
   }).join('');
@@ -4411,20 +4412,24 @@ function findSelection(selId) {
   return null;
 }
 
-function toggleSelection(selId) {
+function toggleSelection(selId, early = false) {
   const found = findSelection(selId);
   if (!found) return;
   const { ev, sel } = found;
+  const earlyOdds = early ? ev.earlyOdds?.[sel.code] : null;
+  if (early && !earlyOdds) return;
   state.builder = null; // a pick of its own replaces a bet builder
-  const idx = state.slip.findIndex((s) => s.selectionId === selId);
+  const idx = state.slip.findIndex((s) => s.selectionId === selId && !!s.early === early);
   if (idx >= 0) {
     state.slip.splice(idx, 1);
   } else {
     // One pick per event: choosing another outcome replaces the previous one.
     state.slip = state.slip.filter((s) => s.eventId !== ev.id);
+    const goals = state.config?.earlyPayout?.goals || 2;
     state.slip.push({
-      selectionId: sel.id, eventId: ev.id, market: sel.market || '1x2', marketName: sel.marketName, code: sel.code, sport: ev.sport, earlyWin: !!ev.earlyWin && ev.status === 'scheduled',
-      label: sel.label, odds: sel.odds, match: ev.outright ? ev.home : `${tname(ev, 'home')} vs ${tname(ev, 'away')}`, competition: ev.competition,
+      selectionId: sel.id, eventId: ev.id, market: sel.market || '1x2', marketName: early ? `Early Win · +${goals} golos ou vence` : sel.marketName, code: sel.code, sport: ev.sport,
+      ...(early ? { early: true } : {}),
+      label: early ? tname(ev, sel.code === '1' ? 'home' : 'away') : sel.label, odds: early ? earlyOdds : sel.odds, match: ev.outright ? ev.home : `${tname(ev, 'home')} vs ${tname(ev, 'away')}`, competition: ev.competition,
     });
   }
   autoMode();
@@ -4441,7 +4446,7 @@ function autoMode() {
 }
 
 function syncSelectedButtons() {
-  $$('.odd-btn[data-sel]').forEach((b) => b.classList.toggle('selected', inSlip(Number(b.dataset.sel))));
+  $$('.odd-btn[data-sel]').forEach((b) => b.classList.toggle('selected', inSlip(Number(b.dataset.sel), !!b.dataset.early)));
 }
 
 /** Refreshes slip entries against the latest event data (price moves, closed markets). */
@@ -4456,9 +4461,11 @@ function reconcileSlip() {
       item.closed = !isOpen(ev);
       continue;
     }
-    item.closed = !ev || !sel || !sel.active || !isOpen(ev);
+    // An Early Win pick: at Early Win's price, while the game still offers it.
+    const price = item.early ? found?.ev?.earlyOdds?.[item.code] : sel?.odds;
+    item.closed = !ev || !sel || !sel.active || !isOpen(ev) || !price;
     // A odd atualiza-se sozinha (sem botão "aceitar"); só bloqueamos quando a seleção fica indisponível.
-    if (sel && !item.closed) item.odds = sel.odds;
+    if (sel && !item.closed) item.odds = price;
     item.newOdds = undefined;
   }
 }
@@ -4614,7 +4621,7 @@ function renderEarlyPayout() {
   const el = $('#slipEarly');
   if (!el) return;
   const c = state.config?.earlyPayout;
-  const ok = c && !state.builder && state.slip.some((s) => !s.betby && (s.market || '1x2') === '1x2' && (s.code === '1' || s.code === '2') && s.earlyWin);
+  const ok = c && !state.builder && state.slip.some((s) => s.early);
   el.classList.toggle('hidden', !ok);
   if (ok) el.innerHTML = `⚡ <b>Early Win</b> · +${esc(String(c.goals))} golos de vantagem = pagamento imediato`;
 }
@@ -4630,7 +4637,7 @@ function renderSlip() {
   $('#betItems').innerHTML = n
     ? state.slip.map((s) => `<div class="bet-item${s.closed ? ' closed' : ''}">
         <div class="bet-item-top"><span>${esc(s.competition)}</span><span><span class="odd">${fmtOdds(s.odds)}</span><button class="remove-bet" data-remove="${esc(itemKey(s))}" aria-label="Remover">×</button></span></div>
-        <strong>${esc(s.match)}</strong><div class="selection">${esc(s.label || CODE_LABEL[s.code])}${s.marketName && s.market !== '1x2' ? ` <small class="muted">· ${esc(s.marketName)}</small>` : ''}</div>
+        <strong>${esc(s.match)}</strong><div class="selection">${esc(s.label || CODE_LABEL[s.code])}${s.marketName && (s.market !== '1x2' || s.early) ? ` <small class="muted">· ${esc(s.marketName)}</small>` : ''}</div>
         ${s.closed ? '<div class="note red">Indisponível de momento — remova ou aguarde.</div>' : ''}
       </div>`).join('')
     : `<div class="empty-bet"><div>🎟️</div><strong>O seu boletim está vazio</strong><span>Selecione uma odd para começar a sua aposta.</span></div>${slipPromos()}`;
@@ -4673,7 +4680,7 @@ async function placeBet(retry = 0) {
       method: 'POST',
       body: b
         ? { mode: 'builder', stake, freebetId: freebet?.id, pickKey: b.boost?.key, origin: b.combo && b.combo === legKey(b.legs) ? 'combo' : undefined, selections: b.legs.map((l) => (l.betby ? { betby: l.betby, odds: l.odds } : { selectionId: l.selectionId, odds: l.odds })) }
-        : { mode: state.mode, stake, freebetId: freebet?.id, origin: slipOrigin(), selections: state.slip.map((s) => (s.betby ? { betby: s.betby, odds: s.odds } : { selectionId: s.selectionId, odds: s.odds })) },
+        : { mode: state.mode, stake, freebetId: freebet?.id, origin: slipOrigin(), selections: state.slip.map((s) => (s.betby ? { betby: s.betby, odds: s.odds } : { selectionId: s.selectionId, odds: s.odds, ...(s.early ? { early: true } : {}) })) },
     });
     if (res.user) state.user = res.user; else state.user.balance = res.balance;
     if (freebet) { state.freebetId = null; loadPromos(); }
@@ -5592,7 +5599,7 @@ async function spinWheel(btn) {
 
 document.addEventListener('click', async (e) => {
   const odd = e.target.closest('.odd-btn[data-sel]');
-  if (odd) { toggleSelection(Number(odd.dataset.sel)); return; }
+  if (odd) { toggleSelection(Number(odd.dataset.sel), !!odd.dataset.early); return; }
 
   const opener = e.target.closest('[data-open]');
   if (opener && !e.target.closest('a, button')) { location.hash = `#/jogo/${opener.dataset.open}`; return; }
@@ -7419,11 +7426,17 @@ function marketBlocks(e, markets) {
   // the promise — 2 goals ahead and the pick is paid at once.
   const ep = state.config?.earlyPayout;
   const i1x2 = blocks.findIndex((b) => b.market === '1x2');
-  if (ep && e.earlyWin && e.status === 'scheduled' && i1x2 >= 0) {
+  if (ep && e.earlyOdds && e.status === 'scheduled' && i1x2 >= 0) {
     const one = blocks[i1x2].sels.find((s) => s.code === '1'); const two = blocks[i1x2].sels.find((s) => s.code === '2');
+    // Its own price, lower than the 1X2's (the team also wins if it leads by N at any point).
+    const ebtn = (s, label) => {
+      const off = locked || !s.active || !e.earlyOdds[s.code];
+      return `<button class="odd-btn market-odd${inSlip(s.id, true) ? ' selected' : ''}${off ? ' locked' : ''}" data-sel="${s.id}" data-early="1" ${off ? 'disabled' : ''}>
+        <small>${esc(label)}</small>${off ? '🔒' : fmtOdds(e.earlyOdds[s.code])}</button>`;
+    };
     if (one && two) {
       blocks.splice(i1x2 + 1, 0, { early: true, name: 'Early Win',
-        grid: `<div class="odds two">${btn(one, tname(e, 'home'))}${btn(two, tname(e, 'away'))}</div>` });
+        grid: `<div class="odds two">${ebtn(one, tname(e, 'home'))}${ebtn(two, tname(e, 'away'))}</div>` });
     }
   }
   // The same market once per team ("Total Individual 3 vias · Freiburg" and "… · Jablonec",
