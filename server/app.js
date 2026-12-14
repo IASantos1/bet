@@ -70,7 +70,7 @@ import { previewRevshare, simulateRevshare, closeRevsharePeriod, approveRevshare
 import { gradePlayerMarket } from './playermarkets.js';
 import { VIP_TIERS, VIP_LEVELS, vipState, claimVip } from './vip.js';
 import { primarySource, feedModes } from './betbyfeed.js';
-import { raceView, racesConfig, saveRacesConfig, RACES } from './races.js';
+import { raceView, racesConfig, saveRacesConfig, RACES, maskName } from './races.js';
 import { decodeJwt, maskTokens } from './jwtpeek.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -1297,6 +1297,42 @@ export function createApp(db, {
     const levels = VIP_LEVELS.map((l) => ({ i: l.i, name: l.name, tier: l.tier, roman: l.roman, xp: l.xp, pct: l.pct }));
     res.json({ tiers, levels, me: req.user ? vipOut(vipState(db, req.user)) : null });
   });
+  // "Apostas da comunidade": the latest big bets and big wins (last 48 h), names masked, so a player can see
+  // what others play and copy the picks still open. No ids of players or tickets leave the server.
+  const FEED_MIN_STAKE = 1000; const FEED_MIN_WIN = 5000;
+  let feedCache = { at: 0, list: [] };
+  app.get('/api/bets-feed', (_req, res) => {
+    if (Date.now() - feedCache.at < 20_000) return res.json({ bets: feedCache.list });
+    const since = new Date(Date.now() - 48 * 3_600_000).toISOString();
+    const bets = db.prepare(`SELECT b.id, b.type, b.stake_cents, b.total_odds, b.potential_cents, b.status, b.payout_cents, b.created_at, u.name
+      FROM bets b JOIN users u ON u.id = b.user_id
+      WHERE b.created_at >= ? AND u.role <> 'admin' AND u.banned_at IS NULL AND b.status <> 'cashout'
+        AND (b.stake_cents >= ? OR (b.status = 'won' AND b.payout_cents >= ?))
+      ORDER BY b.created_at DESC LIMIT 20`).all(since, FEED_MIN_STAKE, FEED_MIN_WIN);
+    const legsOf = db.prepare(`SELECT l.market, l.code, l.odds_x100, l.status, l.selection_id, e.id AS event_id, e.sport, e.home, e.away, e.status AS event_status,
+        s.active AS sel_active, s.odds_x100 AS now_x100
+      FROM bet_legs l JOIN events e ON e.id = l.event_id LEFT JOIN selections s ON s.id = l.selection_id WHERE l.bet_id = ? ORDER BY l.id`);
+    const players = db.prepare('SELECT player, market_name, odds_x100, status FROM betby_legs WHERE bet_id = ?');
+    const list = bets.map((b) => ({
+      who: maskName(b.name), type: b.type, stake: cents(b.stake_cents), odds: b.total_odds, potential: cents(b.potential_cents),
+      status: b.status, payout: cents(b.payout_cents), at: b.created_at,
+      legs: [
+        ...legsOf.all(b.id).map((l) => {
+          const home = shortTeam(l.home, l.sport) || l.home; const away = shortTeam(l.away, l.sport) || l.away;
+          const open = l.event_status !== 'finished' && l.event_status !== 'cancelled' && l.sel_active === 1 && l.status === 'open';
+          return { match: `${home} vs ${away}`, sport: l.sport, eventId: l.event_id, market: l.market,
+            marketName: l.market === 'x' ? splitSpecial(l.code)?.group || MARKETS.x.name : MARKETS[l.market] ? marketName(l.sport, l.market) : l.market,
+            code: l.code, label: selectionLabel(l.market, l.code, home, away), odds: l.odds_x100 / 100, status: l.status,
+            // Still open to bet: the selection's id and today's odds, to copy it into the slip.
+            copy: open ? { selectionId: l.selection_id, odds: l.now_x100 / 100 } : null };
+        }),
+        ...players.all(b.id).map((p) => ({ match: '', label: p.player, marketName: p.market_name, odds: p.odds_x100 / 100, status: p.status, copy: null })),
+      ],
+    }));
+    feedCache = { at: Date.now(), list };
+    res.json({ bets: list });
+  });
+
   // "Corridas de apostas" (races.js): one race (daily / weekly / monthly) now, names masked.
   app.get('/api/races', (req, res) => {
     const kind = Object.keys(RACES).includes(req.query.kind) ? req.query.kind : 'weekly';

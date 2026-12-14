@@ -3339,3 +3339,27 @@ html.light .ph-carousel .ph-dots i.on { background: #178a33; }
 html.light .slip-early { background: #fff6d6; border-color: #f0d27a; color: #4a3b00; }
 .bt-early { display: block; color: #ffd84a; font-weight: 600; }
 html.light .bt-early { color: #9a7400; }
+
+/* Favourites: the star on a league's header and next to a team on the match page. */
+.comp-side { display: inline-flex; align-items: center; gap: 8px; }
+.fav-star { background: none; border: 0; padding: 0 2px; font-size: 16px; line-height: 1; color: var(--muted, #8a94a6); cursor: pointer; }
+.fav-star.on { color: #ffc83d; }
+.match-team .fav-star { font-size: 18px; margin-top: 2px; }
+/* "Apostas da comunidade" cards. */
+.feed-card { display: flex; flex-direction: column; gap: 8px; min-width: 260px; max-width: 300px; padding: 12px; border-radius: 14px; background: var(--panel, #131a26); border: 1px solid var(--line, rgba(255,255,255,0.08)); }
+.feed-card.won { border-color: rgba(31, 163, 60, 0.6); }
+.feed-top { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.feed-who { font-weight: 700; }
+.feed-when { color: var(--muted, #8a94a6); }
+.feed-state { margin-left: auto; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(255,255,255,0.08); }
+.feed-state.won { background: #1fa33c; color: #fff; } .feed-state.lost { background: rgba(229, 72, 77, 0.2); color: #ff7b80; }
+.feed-legs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.feed-legs li { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.feed-legs li span { display: flex; flex-direction: column; min-width: 0; }
+.feed-legs li small { color: var(--muted, #8a94a6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed-legs li em { font-style: normal; font-weight: 700; }
+.feed-legs li.won b { color: #2fcf5a; } .feed-legs li.lost b { color: #ff7b80; text-decoration: line-through; }
+.feed-more { color: var(--muted, #8a94a6); }
+.feed-foot { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; border-top: 1px solid var(--line, rgba(255,255,255,0.08)); padding-top: 8px; }
+.feed-copy { width: 100%; }
+html.light .feed-card { background: #fff; border-color: #e2e6ee; }

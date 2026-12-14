@@ -1035,9 +1035,31 @@ function eventRow(e) {
 }
 
 /** `insert` (html) goes right after the `after`-th event of the list (the block is split there). */
+// ---------- Favourites: leagues and teams the player marks with a star (kept on this device) ----------
+const FAV_KEY = 'bet62_favs';
+function loadFavs() {
+  try { const v = JSON.parse(localStorage.getItem(FAV_KEY) || 'null'); return { leagues: Array.isArray(v?.leagues) ? v.leagues : [], teams: Array.isArray(v?.teams) ? v.teams : [] }; }
+  catch { return { leagues: [], teams: [] }; }
+}
+const favs = loadFavs();
+const saveFavs = () => { try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch { /* private mode: this visit only */ } };
+const favTeamKey = (sport, name) => `${sport}|${String(name || '').toLowerCase().trim()}`;
+const isFavLeague = (sport, comp) => favs.leagues.includes(`${sport}|${comp}`);
+const isFavTeam = (sport, name) => favs.teams.includes(favTeamKey(sport, name));
+/** A game of a favourite league or team. */
+const isFavEvent = (e) => isFavLeague(e.sport, e.competition) || isFavTeam(e.sport, e.home) || isFavTeam(e.sport, e.away);
+function toggleFav(list, key) {
+  const i = favs[list].indexOf(key);
+  if (i >= 0) favs[list].splice(i, 1); else favs[list].push(key);
+  saveFavs();
+  return i < 0;
+}
+const favStar = (on, action, key, label) => `<button type="button" class="fav-star${on ? ' on' : ''}" data-action="${action}" data-key="${esc(key)}" aria-pressed="${on}" title="${on ? `Retirar ${label} dos favoritos` : `Juntar ${label} aos favoritos`}">${on ? '★' : '☆'}</button>`;
+
 function groupByCompetition(events, { after = 0, insert = '', limit = Infinity } = {}) {
   const groups = new Map();
-  const ordered = [...events].sort((a, b) => (sportRank(a.sport) - sportRank(b.sport)) || byPriority(a, b));
+  // Favourite leagues / teams first, then the usual order.
+  const ordered = [...events].sort((a, b) => (Number(isFavEvent(b)) - Number(isFavEvent(a))) || (sportRank(a.sport) - sportRank(b.sport)) || byPriority(a, b));
   for (const e of ordered) {
     const key = `${e.sport}|${e.competition}`;
     if (!groups.has(key)) groups.set(key, []);
@@ -1051,7 +1073,7 @@ function groupByCompetition(events, { after = 0, insert = '', limit = Infinity }
     const icon = logo
       ? `<span class="league-logo" data-sport-icon="${esc(sport)}"><img class="league-img${sport === 'futebol' ? sponsorCut(comp) : ''}" src="${esc(logo)}" alt="" loading="lazy"></span>`
       : `<span class="league-logo">${sportBadge(sport)}</span>`;
-    const head = (n) => `<div class="comp-head"><span class="comp-name">${icon}${esc(comp)}</span><span>${n}</span></div>`;
+    const head = (n) => `<div class="comp-head"><span class="comp-name">${icon}${esc(comp)}</span><span class="comp-side">${favStar(isFavLeague(sport, comp), 'fav-league', `${sport}|${comp}`, 'a liga')}<span>${n}</span></span></div>`;
     if (pending && seen + list.length >= after) {
       const cut = after - seen;
       seen += list.length;
@@ -1263,10 +1285,70 @@ function homePage() {
     : '';
   return `${casinoBubbles()}${promoBanners()}${leagueRow()}${state.user ? memberSpotlight : hero}
     ${live.length ? `<section class="section"><div class="section-head"><h2><span class="live-dot"></span>Ao Vivo agora</h2><a href="#/ao-vivo">Ver todos ›</a></div>${carousel('carLive', live.map(liveCard))}</section>` : ''}
+    ${favSection()}
     ${builderSection()}
     ${upcomingSection}
     ${accaSection({ home: true })}
+    ${betsFeedSection()}
     ${footer()}`;
+}
+
+/** Home: the games of the player's favourite leagues and teams (live first). */
+function favSection() {
+  if (!favs.leagues.length && !favs.teams.length) return '';
+  const list = state.events.filter((e) => !e.outright && (e.status === 'live' || e.status === 'scheduled') && isFavEvent(e))
+    .sort((a, b) => (Number(b.status === 'live') - Number(a.status === 'live')) || a.startTime.localeCompare(b.startTime)).slice(0, 12);
+  if (!list.length) return '';
+  return `<section class="section"><div class="section-head"><h2>★ Os seus favoritos</h2></div>${carousel('carFav', list.map((e) => (e.status === 'live' ? liveCard(e) : matchCard(e))))}</section>`;
+}
+
+// ---------- "Apostas da comunidade": the latest big bets and wins, names masked ----------
+let feedLoading = false;
+async function loadBetsFeed() {
+  if (feedLoading) return;
+  feedLoading = true;
+  try {
+    const r = await api('/api/bets-feed');
+    state.betsFeed = { at: Date.now(), list: Array.isArray(r?.bets) ? r.bets : [] };
+    if (currentRoute().page === 'home') render({ keepScroll: true });
+  } catch { /* the page works without it */ } finally { feedLoading = false; }
+}
+const FEED_STATUS = { open: ['Em jogo', ''], won: ['Ganhou', 'won'], lost: ['Perdeu', 'lost'], void: ['Anulada', ''] };
+function agoText(iso) {
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : `há ${Math.round(m / 60)} h`;
+}
+function feedCard(b, i) {
+  const [st, cls] = FEED_STATUS[b.status] || ['', ''];
+  const canCopy = b.legs.some((l) => l.copy);
+  const end = b.status === 'won' ? ['Ganhou', money(b.payout)] : ['Retorno potencial', money(b.potential)];
+  return `<article class="feed-card ${cls}">
+    <div class="feed-top"><span class="feed-who">${esc(b.who)}</span><span class="feed-when">${esc(agoText(b.at))}</span>${st ? `<span class="feed-state ${cls}">${esc(st)}</span>` : ''}</div>
+    <ul class="feed-legs">${b.legs.slice(0, 4).map((l) => `<li class="${esc(l.status || '')}"><span><b>${esc(l.label || '')}</b><small>${esc(l.marketName || '')}${l.match ? ` · ${esc(l.match)}` : ''}</small></span><em>${fmtOdds(l.odds)}</em></li>`).join('')}
+      ${b.legs.length > 4 ? `<li class="feed-more">+${b.legs.length - 4} seleções</li>` : ''}</ul>
+    <div class="feed-foot"><span>Aposta <b>${money(b.stake)}</b> · odd <b>${fmtOdds(b.odds)}</b></span><span>${end[0]} <b>${end[1]}</b></span></div>
+    ${canCopy ? `<button type="button" class="outline-btn feed-copy" data-action="feed-copy" data-i="${i}">Copiar aposta</button>` : ''}
+  </article>`;
+}
+function betsFeedSection() {
+  if (!state.betsFeed || Date.now() - state.betsFeed.at > 30_000) loadBetsFeed();
+  const list = state.betsFeed?.list || [];
+  if (!list.length) return '';
+  return `<section class="section"><div class="section-head"><h2>🔥 Apostas da comunidade</h2></div>${carousel('carFeed', list.map(feedCard))}</section>`;
+}
+/** Copies a community bet's picks still open into the slip (today's odds). */
+function copyFeedBet(i) {
+  const b = state.betsFeed?.list?.[i];
+  if (!b) return;
+  const picks = b.legs.filter((l) => l.copy);
+  if (!picks.length) return;
+  state.builder = null;
+  for (const l of picks) {
+    state.slip = state.slip.filter((s) => s.eventId !== l.eventId);
+    state.slip.push({ selectionId: l.copy.selectionId, eventId: l.eventId, market: l.market, marketName: l.marketName, code: l.code, label: l.label, odds: l.copy.odds, match: l.match, competition: '', sport: l.sport });
+  }
+  autoMode(); saveSlip(); syncSelectedButtons(); renderSlip(); setSlipOpen(true);
+  toast('Boletim', `${picks.length} ${picks.length === 1 ? 'seleção copiada' : 'seleções copiadas'} (odds de agora).`);
 }
 
 const emptyEvents = () => `<div class="panel empty">${state.eventsLoaded ? 'Sem eventos disponíveis de momento.' : 'A carregar eventos…'}</div>`;
@@ -5705,6 +5787,13 @@ document.addEventListener('click', async (e) => {
   if (action === 'close-modal') closeModal();
   else if (action === 'login') openAuth('login');
   else if (action === 'register') openAuth('register');
+  else if (action === 'fav-league' || action === 'fav-team') {
+    e.preventDefault(); e.stopPropagation();
+    const on = toggleFav(action === 'fav-league' ? 'leagues' : 'teams', actionEl.dataset.key);
+    toast('Favoritos', on ? 'Juntado aos favoritos: aparece primeiro nas listas.' : 'Retirado dos favoritos.');
+    render({ keepScroll: true });
+  }
+  else if (action === 'feed-copy') copyFeedBet(Number(actionEl.dataset.i));
   else if (action === 'passkey-login') {
     actionEl.disabled = true;
     try {
@@ -6676,9 +6765,9 @@ function matchPage(sub) {
     <section class="match-hero">
       <div class="match-comp">${heroLogo ? `<span class="league-logo" data-sport-icon="${esc(e.sport)}"><img class="league-img${e.sport === 'futebol' ? sponsorCut(e.competition) : ''}" src="${esc(heroLogo)}" alt=""></span>` : sportBadge(e.sport)} ${esc(e.competition)}</div>
       ${e.outright ? `<div class="match-teams outright-hero"><strong>${esc(e.home)}</strong><span>${esc(fmtWhen(e.startTime))}</span></div>` : `<div class="match-teams">
-        <div class="match-team">${sideBadge(e, 'home', 'big')}<strong>${esc(tname(e, 'home'))}${redCard(e, 'home')}${e.sport === 'tenis' && live ? ' <i class="serve-dot" data-serve="home" title="Ao serviço"></i>' : ''}</strong></div>
+        <div class="match-team">${sideBadge(e, 'home', 'big')}<strong>${esc(tname(e, 'home'))}${redCard(e, 'home')}${e.sport === 'tenis' && live ? ' <i class="serve-dot" data-serve="home" title="Ao serviço"></i>' : ''}</strong>${favStar(isFavTeam(e.sport, e.home), 'fav-team', favTeamKey(e.sport, e.home), tname(e, 'home'))}</div>
         <div class="match-center">${center}</div>
-        <div class="match-team">${sideBadge(e, 'away', 'big')}<strong>${esc(tname(e, 'away'))}${redCard(e, 'away')}${e.sport === 'tenis' && live ? ' <i class="serve-dot" data-serve="away" title="Ao serviço"></i>' : ''}</strong></div>
+        <div class="match-team">${sideBadge(e, 'away', 'big')}<strong>${esc(tname(e, 'away'))}${redCard(e, 'away')}${e.sport === 'tenis' && live ? ' <i class="serve-dot" data-serve="away" title="Ao serviço"></i>' : ''}</strong>${favStar(isFavTeam(e.sport, e.away), 'fav-team', favTeamKey(e.sport, e.away), tname(e, 'away'))}</div>
       </div>`}
       <div id="trackerInline" class="tracker-inline" data-keep></div>
     </section>
@@ -6688,8 +6777,20 @@ function matchPage(sub) {
       <button class="${m.tab === 'estatisticas' ? 'active' : ''}" data-match-tab="${m.tab === 'estatisticas' ? 'mercados' : 'estatisticas'}" title="${m.tab === 'estatisticas' ? 'Voltar aos mercados' : 'Estatísticas do jogo'}">${ICON_STATS}<span>Estatísticas</span></button>
     </div>
     ${m.tab === 'estatisticas' ? '<button class="stats-back" data-match-tab="mercados">‹ Voltar aos mercados</button>' : ''}
+    ${e.status === 'finished' || e.status === 'cancelled' ? afterMatchSection(e) : ''}
     <div class="match-body">${body}</div>
     ${footer()}`;
+}
+
+/** A game that is over: other games to bet on now — live ones of the same sport first, then other live, then the next ones. */
+function afterMatchSection(e) {
+  const pool = state.events.filter((x) => x.id !== e.id && !x.outright);
+  const live = pool.filter((x) => x.status === 'live').sort((a, b) => (Number(b.sport === e.sport) - Number(a.sport === e.sport)) || liveRank(a, b));
+  const next = pool.filter((x) => x.status === 'scheduled' && x.sport === e.sport).sort(byPriority).slice(0, 6);
+  const list = [...live.slice(0, 8), ...next].slice(0, 10);
+  if (!list.length) return '';
+  return `<section class="section after-match"><div class="section-head"><h2>${live.length ? '<span class="live-dot"></span>Este jogo terminou — aposte agora noutros' : 'Este jogo terminou — próximos jogos'}</h2><a href="#/${live.length ? 'ao-vivo' : 'desporto'}">Ver todos ›</a></div>
+    ${carousel('carAfter', list.map((x) => (x.status === 'live' ? liveCard(x) : matchCard(x))))}</section>`;
 }
 
 // BETBY player markets (marcador, 2+, 3+…) that WinHouse does not have, settled by us from GOAL API.
