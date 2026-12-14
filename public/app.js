@@ -609,23 +609,13 @@ const SHORT_FAVOURITE = 1.05;
 function oddsButtons(e, { labels = 'code' } = {}) {
   const sels = e.selections;
   const open = sels.filter((s) => s.active);
-  // The main market with an outcome missing (the feed priced only "2" of a moneyline — a lopsided game whose
-  // favourite it does not price): never a lone button; the game's other markets instead.
-  const incomplete = sels.length > 0 && !(sels.some((s) => s.code === '1') && sels.some((s) => s.code === '2'));
-  if (e.status === 'live') {
-    const mainGone = !open.length || open.length < sels.length || incomplete || open.some((s) => s.odds <= SHORT_FAVOURITE);
-    // Main market closed or not worth it (a big lead), other markets open: straight to them.
-    if (mainGone && e.marketCount > 0) return `<a class="odds-state bet-now" href="#/jogo/${e.id}">Aposte já</a>`;
-    // Nothing open (goal, penalty, card, VAR…): suspended until the book reopens.
-    if (!open.length) return `<div class="odds-state suspended" aria-disabled="true">${isShootout(e) ? 'Penáltis' : 'Suspenso'}</div>`;
-  } else if (sels.length && (incomplete || !open.length)) {
-    // Before the game, the same: a main market missing an outcome or all closed → the other markets, else a note.
-    if (e.marketCount > 0 && isOpen(e)) return `<a class="odds-state bet-now" href="#/jogo/${e.id}">Aposte já</a>`;
-    if (incomplete) return '<div class="odds-off">Apostas indisponíveis neste jogo</div>';
-    return '<div class="odds-state suspended" aria-disabled="true">Suspenso</div>';
+  // A game still open whose main market has a padlock, an outcome missing (the feed priced only "2" of a
+  // moneyline) or none at all — or in play a favourite so short the market is as good as gone: never padlocked
+  // odds on the card, "Aposte já" straight to the game's page and its other markets.
+  const incomplete = !(sels.some((s) => s.code === '1') && sels.some((s) => s.code === '2'));
+  if (isOpen(e) && !e.outright && (incomplete || open.length < sels.length || (e.status === 'live' && open.some((s) => s.odds <= SHORT_FAVOURITE)))) {
+    return `<a class="odds-state bet-now" href="#/jogo/${e.id}">Aposte já</a>`;
   }
-  // No main market but others to bet on (pre-match too): straight to them, as in play.
-  if (!sels.length && e.marketCount > 0 && isOpen(e)) return `<a class="odds-state bet-now" href="#/jogo/${e.id}">Aposte já</a>`;
   if (!sels.length) return '<div class="odds-off">Apostas indisponíveis neste jogo</div>';
   return `<div class="odds${sels.length === 2 ? ' two' : ''}">${sels.map((s) => {
     const prev = state.previousOdds.get(s.id);
@@ -912,7 +902,8 @@ function matchBanner(e) {
   const fav = inv.indexOf(Math.max(...inv));
   // In play with the 1X2 closed (or not worth it) and other markets open: "Aposte já", as in the list.
   const open = sels.filter((x) => x.active);
-  const betNow = e.status === 'live' && e.marketCount > 0 && (!open.length || open.length < sels.length || open.some((x) => x.odds <= SHORT_FAVOURITE));
+  // As on the cards: padlocked odds never show, "Aposte já" instead.
+  const betNow = isOpen(e) && (!open.length || open.length < sels.length || (e.status === 'live' && open.some((x) => x.odds <= SHORT_FAVOURITE)));
   // "Amanhã 20:45": the day small on top, the hour under it.
   const w = String(fmtWhen(e.startTime));
   const cut = w.lastIndexOf(' ');
