@@ -8646,10 +8646,10 @@ function captureReferral() {
   return true;
 }
 
-/** Light theme from 07:00 to 21:00 (the visitor's clock), dark otherwise; no switch to press. */
+/** Light theme from 07:00 to 19:00 (the visitor's clock), dark otherwise; no switch to press. */
 function applyTheme() {
   const h = new Date().getHours();
-  const light = h >= 7 && h < 21;
+  const light = h >= 7 && h < 19;
   document.documentElement.classList.toggle('light', light);
   // As on the BETBY site: theme-color is the page colour; iOS paints the status bar from the solid top edge of
   // the green menu bar under it (a sideways gradient there made it fall back to a frosted, darker tint).

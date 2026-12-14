@@ -1,8 +1,8 @@
-// Light theme from 07:00 to 21:00 (the visitor's own clock), dark the rest of the night. Set here,
+// Light theme from 07:00 to 19:00 (the visitor's own clock), dark the rest of the night. Set here,
 // before the page is painted; app.js checks it again every minute.
 (function () {
   var h = new Date().getHours();
-  var light = h >= 7 && h < 21;
+  var light = h >= 7 && h < 19;
   document.documentElement.classList.toggle('light', light);
   // The top bar is green in both themes; keep the phone's status bar the same green, never white.
   var meta = document.querySelector('meta[name="theme-color"]');

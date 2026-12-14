@@ -1845,7 +1845,7 @@ html.card-wide .game-grid { grid-template-columns: repeat(auto-fill, minmax(calc
 .team-icon.mini.kit { background: transparent; }
 
 
-/* Light theme (07:00–21:00, set by the page's clock, splash.js / app.js): the same layout on light surfaces. */
+/* Light theme (07:00–19:00, set by the page's clock, splash.js / app.js): the same layout on light surfaces. */
 html.light {
   color-scheme: light;
   /* A soft grey page under white cards: less glare than all white, and the cards stand out. */
