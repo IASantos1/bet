@@ -81,7 +81,7 @@ const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..',
 // files stamped (app.js?v=…), so a browser can never keep running an old script after a deploy,
 // and the footer shows it so the running version can be checked.
 const readPublic = (f) => fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8');
-export const APP_VERSION = ['app.js', 'styles.css', 'splash.js', 'install.js', 'winfx.js', 'trkclips.js', 'trk3dmath.js', 'sporticons.js', 'trk3d.js', 'admin/admin.js', 'admin/admin.css']
+export const APP_VERSION = ['app.js', 'styles.css', 'splash.js', 'install.js', 'winfx.js', 'trkclips.js', 'trk3dmath.js', 'sporticons.js', 'trk3d.js', 'admin/admin.js', 'admin/admin.css', 'ops/ops.js', 'ops/ops.css']
   .reduce((h, f) => h.update(readPublic(f)), createHash('sha256')).digest('hex').slice(0, 8);
 // The scripts' own imports are versioned too (assets.js), and the app's modules are announced in the
 // page (modulepreload) so they download alongside app.js instead of after it.
@@ -93,6 +93,8 @@ const INDEX_HTML = readPublic('index.html')
   .replace('href="styles.css"', `href="styles.css?v=${APP_VERSION}"`)
   .replace(/(\s*)(<script type="module" src="app\.js)/, (m, sp, tag) => `${assets.preloads('app.js').map((l) => `${sp}${l}`).join('')}${sp}${tag}`);
 // The administration is a separate page at /admin, with its own login.
+// The operations panel (/operacao): the day-to-day without the technical areas (public/ops).
+const OPS_HTML = readPublic('ops/index.html').replace(/(\/ops\/ops\.(?:js|css))"/g, `$1?v=${APP_VERSION}"`);
 const ADMIN_HTML = readPublic('admin/index.html').replace(/(\/(?:admin\/admin|styles)\.(?:js|css))"/g, `$1?v=${APP_VERSION}"`);
 const COOKIE = 'cb_session';
 const REF_COOKIE = 'b62_ref'; // the referral code a visitor arrived with (affiliates)
@@ -273,6 +275,8 @@ const AVATARS = ['robo', 'hood'];
 function publicUser(u) {
   return {
     id: u.id, email: u.email, name: u.name, phone: u.phone, birthdate: u.birthdate, role: u.role,
+    // Staff: 'full' (technical panel, everything) or 'ops' (operations panel only); null for a player.
+    staff: u.role === 'admin' ? (u.admin_scope === 'ops' ? 'ops' : 'full') : null,
     balance: cents(u.balance_cents), excludedUntil: u.excluded_until, createdAt: u.created_at,
     casinoActive: !!u.casino_active,
     freebet: cents(u.freebet_cents || 0), kycStatus: u.kyc_status || 'not_submitted', banned: !!u.banned_at,
@@ -581,9 +585,25 @@ export function createApp(db, {
     if (prefs.notifyPush === false) return;
     push.sendTo(userId, message).catch((err) => console.warn(`[push] ${err.message}`));
   }
+  // What an operations login (users.admin_scope = 'ops') may use under /api/admin: the overview, bets and
+  // settlement, risk, players (wallet, bonuses, ban, identity documents), the audit trail, withdrawals,
+  // promotions, campaigns, affiliates, Telegram and its own two-step sign-in. Never the feeds, markets,
+  // leagues, casino set-up, backups, maintenance or the team.
+  const OPS_PATHS = new RegExp('^/(?:' + [
+    'stats', 'visits', 'alerts', 'audit', 'cashout', 'races', 'casino/search',
+    'settlement(?:/run)?', 'bets(?:/\\d+/(?:settle|reopen))?', 'risk(?:/[\\w/-]+)?',
+    'users(?:/\\d+(?:/(?:balance|ban|freebet|free-spins|kyc|promo-block))?)?', 'kyc/\\d+(?:/file)?',
+    '(?:bonuses|freebets)/\\d+/cancel', 'free-spins/\\d+/(?:cancel|audit)', 'events/\\d+/(?:result|cancel|special)',
+    'withdrawals(?:/\\d+/[a-z-]+)?', 'promotions(?:/config)?', 'fs-promotions(?:/[\\w/-]+)?',
+    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', '2fa(?:/[\\w-]+)?',
+  ].join('|') + ')/?$');
   const requireAdmin = (req, _res, next) => {
     if (!req.user) return next(new HttpError(401, 'Inicie sessão para continuar.'));
     if (req.user.role !== 'admin') return next(new HttpError(403, 'Acesso reservado a administradores.'));
+    // An operations login reaches only what the operations panel uses (OPS_PATHS).
+    if (req.user.admin_scope === 'ops' && !OPS_PATHS.test(req.path)) {
+      return next(new HttpError(403, 'Esta conta é de operação: esta área é só do painel técnico.', { code: 'OPS_ONLY' }));
+    }
     // 2FA obrigatório: sem verificação em dois passos ativa, só se pode aceder aos endpoints de 2FA
     // (para a configurar). Tudo o resto do painel fica bloqueado. (Ligado em produção via require2fa.)
     if (require2fa && !req.user.totp_on && !/\/2fa(\/|$)/.test(req.path)) {
@@ -3067,7 +3087,8 @@ export function createApp(db, {
     return JSON.stringify(out).slice(0, 400);
   };
   admin.use((req, _res, next) => {
-    if (req.method !== 'GET' && req.method !== 'HEAD' && !/\/2fa(\/|$)/.test(req.path)) {
+    // Reads sent as POST (counting a campaign's recipients, simulating commissions) are not changes.
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !/\/2fa(\/|$)/.test(req.path) && !/^\/(?:campaigns\/count|affiliates\/revshare\/simulate)$/.test(req.path)) {
       try {
         db.prepare('INSERT INTO admin_audit (admin_id, admin_email, method, path, detail, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(req.user.id, req.user.email, req.method, req.path, auditDetail(req.body), req.ip || null, nowIso());
@@ -3079,6 +3100,50 @@ export function createApp(db, {
   admin.get('/audit', (req, res) => {
     const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
     res.json({ entries: db.prepare('SELECT id, admin_email AS admin, method, path, detail, ip, created_at AS at FROM admin_audit ORDER BY id DESC LIMIT ?').all(limit) });
+  });
+
+  // ---------- the team: technical and operations logins (only the technical panel manages it) ----------
+  const staffOut = (u) => ({ id: u.id, name: u.name, email: u.email, staff: u.admin_scope === 'ops' ? 'ops' : 'full', twoFa: !!u.totp_on, blocked: !!u.banned_at, createdAt: u.created_at });
+  const teamOnly = (req) => { if (req.user.admin_scope === 'ops') throw new HttpError(403, 'Só o painel técnico gere a equipa.'); };
+  admin.get('/staff', (req, res) => {
+    teamOnly(req);
+    res.json({ staff: db.prepare("SELECT * FROM users WHERE role = 'admin' OR admin_scope IS NOT NULL ORDER BY role = 'admin' DESC, id").all().map(staffOut) });
+  });
+  // A new operations (or technical) login: its own email and password, never a player's account.
+  admin.post('/staff', (req, res) => {
+    teamOnly(req);
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const name = String(req.body?.name || '').trim().slice(0, 80);
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const scope = req.body?.staff === 'full' ? null : 'ops';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Email inválido.');
+    if (name.length < 2) throw new HttpError(400, 'Indique o nome.');
+    if (password.length < 10) throw new HttpError(400, 'A palavra-passe tem de ter pelo menos 10 caracteres.');
+    if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) throw new HttpError(409, 'Já existe uma conta com este email.');
+    const id = Number(db.prepare("INSERT INTO users (email, name, birthdate, password_hash, role, admin_scope, created_at) VALUES (?, ?, '1970-01-01', ?, 'admin', ?, ?)")
+      .run(email, name, hashPassword(password), scope, nowIso()).lastInsertRowid);
+    res.json({ member: staffOut(db.prepare('SELECT * FROM users WHERE id = ?').get(id)) });
+  });
+  // Change a login's access: 'ops' / 'full', or 'none' (blocked: it can no longer sign in).
+  admin.post('/staff/:id', (req, res) => {
+    teamOnly(req);
+    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(req.params.id));
+    if (!u || (u.role !== 'admin' && u.admin_scope == null)) throw new HttpError(404, 'Membro da equipa não encontrado.');
+    if (u.id === req.user.id) throw new HttpError(400, 'Não pode alterar o seu próprio acesso.');
+    const to = String(req.body?.staff || '');
+    if (!['ops', 'full', 'none'].includes(to)) throw new HttpError(400, 'Acesso inválido.');
+    const fullLeft = db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND admin_scope IS NULL AND banned_at IS NULL AND id <> ?").get(u.id).n;
+    if (to !== 'full' && u.role === 'admin' && u.admin_scope == null && !fullLeft) throw new HttpError(400, 'Tem de ficar pelo menos um acesso técnico.');
+    if (to === 'none') {
+      // Kept as staff (so it never shows as a player), blocked, and signed out everywhere.
+      db.prepare("UPDATE users SET banned_at = ?, admin_scope = COALESCE(admin_scope, 'ops') WHERE id = ?").run(nowIso(), u.id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
+    } else {
+      db.prepare("UPDATE users SET role = 'admin', admin_scope = ?, banned_at = NULL WHERE id = ?").run(to === 'ops' ? 'ops' : null, u.id);
+      // A narrower access takes effect at once: the open sessions end.
+      if (to === 'ops') db.prepare('DELETE FROM sessions WHERE user_id = ?').run(u.id);
+    }
+    res.json({ member: staffOut(db.prepare('SELECT * FROM users WHERE id = ?').get(u.id)) });
   });
 
   admin.get('/visits', (_req, res) => res.json(visits.report()));
@@ -3475,11 +3540,17 @@ export function createApp(db, {
     res.json({ ok: true, payout: w.payout_status });
   }));
 
-  admin.get('/users', (_req, res) => {
+  admin.get('/users', (req, res) => {
     const now = nowIso();
     // Free spins each player has available now (active grants, not expired): rounds left and how many grants.
     const fsCol = `(SELECT COALESCE(SUM(spins_left), 0) FROM casino_spins s WHERE s.user_id = u.id AND s.status = 'active' AND s.expires_at > ?) AS fs_spins`;
-    const rows = db.prepare(
+    // ?q= searches every account (name, email, phone or number); without it, the latest 200.
+    const q = String(req.query.q || '').trim().slice(0, 100);
+    const like = `%${q}%`;
+    const rows = q ? db.prepare(
+      `SELECT u.*, (SELECT COUNT(*) FROM bets b WHERE b.user_id = u.id) AS bets, ${fsCol}
+         FROM users u WHERE u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ? OR CAST(u.id AS TEXT) = ? ORDER BY u.id DESC LIMIT 200`
+    ).all(now, like, like, like, q) : db.prepare(
       `SELECT u.*, (SELECT COUNT(*) FROM bets b WHERE b.user_id = u.id) AS bets, ${fsCol}
          FROM users u ORDER BY u.id DESC LIMIT 200`
     ).all(now);
@@ -4992,6 +5063,9 @@ export function createApp(db, {
   // right after a deploy; images and icons can be cached for a day.
   app.get(['/', '/index.html'], (_req, res) => {
     res.set('Cache-Control', 'no-cache').type('html').send(INDEX_HTML);
+  });
+  app.get(['/operacao', '/operacao/', '/ops', '/ops/', '/ops/index.html'], (_req, res) => {
+    res.set({ 'Cache-Control': 'no-cache', 'X-Robots-Tag': 'noindex, nofollow' }).type('html').send(OPS_HTML);
   });
   app.get(['/admin', '/admin/', '/admin/index.html', '/administrador'], (_req, res) => {
     res.set({ 'Cache-Control': 'no-cache', 'X-Robots-Tag': 'noindex, nofollow' }).type('html').send(ADMIN_HTML);

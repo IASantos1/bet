@@ -52,6 +52,7 @@ const adminIcon = (name, size = 18) => `<svg viewBox="0 0 24 24" width="${size}"
 // "Operações / Avançado" split, which put unrelated things together). Order here is the sidebar order.
 const TABS = [
   { id: 'painel', label: 'Painel', icon: 'dashboard', section: 'Geral' },
+  { id: 'equipa', label: 'Equipa e acessos', icon: 'shield', section: 'Geral' },
 
   // Sportsbook: the day-to-day of the betting side.
   { id: 'eventos', label: 'Eventos', icon: 'calendar', section: 'Apostas' },
@@ -948,7 +949,7 @@ function shell() {
   const sections = [...new Set(TABS.map((t) => t.section))];
   const sidebar = `<div class="adm-side-head"><span class="adm-brand-mark">B</span><div class="adm-brand-lockup"><span class="brand-word small">BET<span>62</span></span><small>OPERATIONS</small></div><span class="adm-tag">ADMIN</span></div>
     <nav class="adm-side-nav">${sections.map((sec) => `<div class="adm-section">${esc(sec)}</div>${TABS.filter((t) => t.section === sec).map(link).join('')}`).join('')}</nav>
-    <div class="adm-side-foot"><div class="adm-user"><span class="adm-user-dot"></span>${esc(state.user?.email || '')}</div><a class="adm-nav" href="/"><span class="adm-icon">${adminIcon('home')}</span><span class="grow">Ver o site</span></a><button class="adm-nav" data-action="logout"><span class="adm-icon">${adminIcon('logout')}</span><span class="grow">Sair</span></button></div>`;
+    <div class="adm-side-foot"><div class="adm-user"><span class="adm-user-dot"></span>${esc(state.user?.email || '')}</div><a class="adm-nav" href="/operacao"><span class="adm-icon">${adminIcon('users')}</span><span class="grow">Painel de operação</span></a><a class="adm-nav" href="/"><span class="adm-icon">${adminIcon('home')}</span><span class="grow">Ver o site</span></a><button class="adm-nav" data-action="logout"><span class="adm-icon">${adminIcon('logout')}</span><span class="grow">Sair</span></button></div>`;
   return `<div class="adm">
     <aside class="adm-side" id="admSide">${sidebar}</aside>
     <div class="adm-overlay" data-action="close-menu"></div>
@@ -1157,6 +1158,36 @@ function racesPanel(rc) {
   </form>`;
 }
 
+/**
+ * The team: who signs in to which panel. "Técnico" is this panel (everything); "Operação" is the
+ * operations panel at /operacao (players, bets, settlement, risk, withdrawals, promotions, campaigns,
+ * affiliates, Telegram) and nothing else. Only this panel manages the team.
+ */
+function adminTeam({ staff }) {
+  const role = (m) => (m.blocked ? '<span class="pill lost">Bloqueado</span>' : m.staff === 'ops' ? '<span class="pill open">Operação</span>' : '<span class="pill won">Técnico</span>');
+  const acts = (m) => (m.id === state.user?.id ? '<small class="muted">(a sua conta)</small>' : `<div class="form-actions">
+      ${m.blocked || m.staff !== 'ops' ? `<button class="ghost-btn btn-sm" data-action="staff-set" data-id="${m.id}" data-staff="ops" data-name="${esc(m.name)}">Acesso de operação</button>` : ''}
+      ${m.blocked || m.staff !== 'full' ? `<button class="ghost-btn btn-sm" data-action="staff-set" data-id="${m.id}" data-staff="full" data-name="${esc(m.name)}">Acesso técnico</button>` : ''}
+      ${m.blocked ? '' : `<button class="danger-btn btn-sm" data-action="staff-set" data-id="${m.id}" data-staff="none" data-name="${esc(m.name)}">Bloquear</button>`}</div>`);
+  return `<div class="panel"><h3>Dois painéis, dois tipos de acesso</h3>
+      <p class="muted"><b>Técnico</b>: este painel (/admin), com tudo — dados ao vivo, mercados, ligas, casino, cópias de segurança, manutenção e a equipa.<br>
+      <b>Operação</b>: o painel de operação em <a href="/operacao">/operacao</a> — painel geral, apostas, liquidação, risco, utilizadores, auditoria, levantamentos, promoções, campanhas, afiliados e Telegram. Uma conta de operação não consegue abrir nem usar mais nada.</p>
+      <p class="muted">Cada pessoa tem o seu email e palavra-passe; a verificação em dois passos (2FA) é pedida no primeiro acesso. Todas as ações ficam na Auditoria com o email de quem as fez.</p>
+      <div class="form-actions"><a class="primary-btn btn-sm" href="/operacao">Abrir o painel de operação</a></div></div>
+    <form class="panel" data-form="staff-new"><h3>Novo acesso</h3>
+      <div class="form-grid three">
+        <div class="field"><label>Nome</label><input name="name" required maxlength="80"></div>
+        <div class="field"><label>Email</label><input name="email" type="email" required autocomplete="off"></div>
+        <div class="field"><label>Palavra-passe (mín. 10)</label><input name="password" type="password" required minlength="10" autocomplete="new-password"></div>
+        <div class="field"><label>Acesso</label><select name="staff"><option value="ops">Operação (/operacao)</option><option value="full">Técnico (tudo)</option></select></div>
+      </div>
+      <div class="form-actions"><button class="primary-btn">Criar acesso</button></div></form>
+    <div class="panel"><h3>Equipa <small class="muted">${staff.length}</small></h3>
+      <div class="table-wrap"><table><thead><tr><th>Nome</th><th>Email</th><th>Acesso</th><th>2FA</th><th>Criado</th><th></th></tr></thead><tbody>
+      ${staff.map((m) => `<tr><td>${esc(m.name)}</td><td>${esc(m.email)}</td><td>${role(m)}</td><td>${m.twoFa ? '✅' : '<small class="muted">por ativar</small>'}</td><td>${esc(fmtDateTime(m.createdAt))}</td><td>${acts(m)}</td></tr>`).join('')}
+      </tbody></table></div></div>`;
+}
+
 async function loadTab() {
   const main = $('#adminMain');
   if (!main) return;
@@ -1185,6 +1216,7 @@ async function loadTab() {
         if (v) { box.outerHTML = visitsPanel(v); applyVisitBars(); }
       }, 30_000);
     }
+    else if (tab === 'equipa') main.innerHTML = adminTeam(await api('/api/admin/staff'));
     else if (tab === 'novo') main.innerHTML = adminNewEvent();
     else if (tab === 'feed') main.innerHTML = adminFeed(await api('/api/admin/feed'));
     else if (tab === 'sportscore') main.innerHTML = adminSportScore(await api('/api/admin/sportscore'));
@@ -1267,6 +1299,7 @@ async function loadTab() {
     }
   } catch (err) {
     if (err.data?.code === 'TWO_FA_REQUIRED') { renderTwoFaGate(); return; }
+    if (err.data?.code === 'OPS_ONLY') { location.replace('/operacao'); return; }
     if (err.status === 401 || err.status === 403) { state.user = null; $('#app').innerHTML = loginView(err.message); return; }
     toast('Erro', err.message, 'error');
   }
@@ -2299,6 +2332,12 @@ function adminRisk(r) {
 // ---------- forms ----------
 
 const handlers = {
+  async 'staff-new'(form) {
+    const d = formData(form);
+    const { member } = await api('/api/admin/staff', { method: 'POST', body: d });
+    toast('Acesso criado', `${member.email} · ${member.staff === 'ops' ? 'Operação' : 'Técnico'}`);
+    loadTab();
+  },
   async 'risk-config'(form) {
     const d = formData(form);
     await api('/api/admin/risk/config', { method: 'PUT', body: { ...d, enabled: d.enabled === '1' } });
@@ -2418,6 +2457,7 @@ const handlers = {
       // The session lives in a cookie: if the browser did not keep it, say so instead of looping.
       const me = await api('/api/me').catch(() => ({ user: null }));
       if (!me.user) throw new Error('Palavra-passe correta, mas o navegador não guardou a sessão. Ative os cookies para este site (ou saia do modo privado) e tente de novo.');
+      if (user.staff === 'ops') { location.replace('/operacao'); return; }
       state.user = user;
       go(location.hash.slice(1) || 'painel');
     } catch (err) {
@@ -3401,6 +3441,17 @@ document.addEventListener('click', async (e) => {
     } catch (err) { toast('Erro', err.message, 'error'); }
     return;
   }
+  if (action === 'staff-set') {
+    const to = actionEl.dataset.staff;
+    const what = { ops: 'passar a ter só o acesso de OPERAÇÃO (/operacao)', full: 'passar a ter o acesso TÉCNICO (tudo)', none: 'ser BLOQUEADO (deixa de conseguir entrar)' }[to];
+    if (!confirm(`${actionEl.dataset.name} vai ${what}. Continuar?`)) return;
+    try {
+      await api(`/api/admin/staff/${actionEl.dataset.id}`, { method: 'POST', body: { staff: to } });
+      toast('Feito', 'Acesso atualizado.');
+      loadTab();
+    } catch (err) { toast('Erro', err.message, 'error'); }
+    return;
+  }
   if (action === 'logout') {
     await api('/api/auth/logout', { method: 'POST', body: {} }).catch(() => {});
     state.user = null;
@@ -4025,6 +4076,8 @@ window.addEventListener('hashchange', () => { if (state.user && location.hash.sl
 async function init() {
   const [me, config] = await Promise.all([api('/api/me').catch(() => ({ user: null })), api('/api/config').catch(() => null)]);
   state.config = config;
+  // An operations login has its own panel.
+  if (me.user?.staff === 'ops') { location.replace('/operacao'); return; }
   state.user = me.user?.role === 'admin' ? me.user : null;
   state.tab = TABS.some((t) => t.id === location.hash.slice(1)) ? location.hash.slice(1) : 'painel';
   render();
