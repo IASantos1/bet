@@ -375,11 +375,29 @@ const ticketHtml = (b, { settle = false, user = true } = {}) => {
 };
 VIEWS.apostas = async () => {
   const tab = curTab('bets', 'open');
+  if (tab === 'cashout') return `${tabsBar('bets', [['open', 'Em aberto'], ['all', 'Todas'], ['cashout', 'Cash out']], 'open')}${cashoutView(await api(A('/cashout')))}`;
   const { bets } = await api(A(`/bets${tab === 'open' ? '?status=open' : ''}`));
-  return `${tabsBar('bets', [['open', 'Em aberto'], ['all', 'Todas']], 'open')}
+  return `${tabsBar('bets', [['open', 'Em aberto'], ['all', 'Todas'], ['cashout', 'Cash out']], 'open')}
     <div class="toolbar"><div class="search">${ic('search', 16)}<input type="search" data-filter=".ticket" placeholder="Filtrar por email, nº do bilhete ou jogo"></div></div>
     ${bets.length ? bets.map((b) => ticketHtml(b, { settle: true })).join('') : `<div class="card">${empty('ticket', tab === 'open' ? 'Sem bilhetes em aberto' : 'Sem apostas')}</div>`}`;
 };
+/** Cash out: its rules and what has been paid. */
+function cashoutView({ config: c, totals: t, recent }) {
+  const num = (k, label, step = '1', placeholder = '') => `<label class="field"><span>${esc(label)}</span><input name="${k}" type="number" step="${step}" value="${esc(c[k] ?? '')}"${placeholder ? ` placeholder="${esc(placeholder)}"` : ''}></label>`;
+  const sw = (k, label) => `<label class="check"><span class="switch"><input type="checkbox" name="${k}"${c[k] ? ' checked' : ''}><i></i></span> ${esc(label)}</label>`;
+  return `<div class="kpis">${kpi('coins', 'Cash outs', int(t.count), `${int(t.live)} ao vivo`)}${kpi('wallet', 'Pago', money(t.paid), `apostado ${money(t.stake)}`, 'amber')}${kpi('trend', 'Margem retida', money(t.margin), 'valor justo − pago', 'green')}</div>
+    <form class="card" data-form="cashout"><div class="card-head"><h3>Regras do cash out</h3></div>
+      <div class="row-actions">${sw('enabled', 'Cash out ativo')}${sw('prematch', 'Antes do início')}${sw('live', 'Ao vivo')}</div>
+      <div class="grid-3">${num('factor', 'Fator (0.95 = 5% de margem)', '0.01')}${num('minAgeSeconds', 'Só depois de (s) da aposta')}${num('liveDelaySeconds', 'Atraso de aceitação ao vivo (s)')}
+        ${num('goalLockSeconds', 'Bloqueio após golo (s)')}${num('minValue', 'Valor mínimo (€)', '0.01')}${num('maxValue', 'Valor máximo por aposta (€)', '0.01', 'sem limite')}</div>
+      <p class="small muted">Ao vivo (mais restrito):</p>
+      <div class="grid-3">${num('liveFactor', 'Fator ao vivo (0.85 = 15% de margem)', '0.01')}${num('liveMinAgeSeconds', 'Ao vivo só depois de (s)')}${num('lateLockPct', 'Fecha na reta final (0.85 = 85% do tempo)', '0.01')}${num('liveMaxPct', 'Máximo do retorno potencial (0.9 = 90%)', '0.01')}</div>
+      <div class="row-actions"><button class="btn primary">Guardar regras</button></div></form>
+    <div class="card flush"><div class="card-head"><h3>Últimos cash outs</h3></div>${recent.length ? `<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Aposta</th><th>Jogador</th><th class="num">Apostado</th><th class="num">Pago</th><th class="num">Valor justo</th><th>Quando</th></tr></thead><tbody>
+      ${recent.map((r) => `<tr><td data-l="Aposta">#${r.betId} <small class="muted">${r.live ? 'ao vivo' : 'pré-jogo'}</small></td><td data-l="Jogador">${esc(r.user)}</td><td class="num" data-l="Apostado">${money(r.stake)}</td><td class="num" data-l="Pago">${money(r.value)}</td><td class="num" data-l="Valor justo">${money(r.fair)}</td><td data-l="Quando">${esc(dt(r.createdAt))}</td></tr>`).join('')}
+    </tbody></table></div>` : empty('coins', 'Ainda nenhum cash out')}</div>`;
+}
+
 async function settleTicket(id, legs, what) {
   if (!Object.keys(legs).length) return toast('Escolha um resultado', 'Defina o resultado de pelo menos uma seleção.', true);
   const v = await ask({ title: `Bilhete #${id}`, text: what, fields: [{ name: 'note', label: 'Motivo (opcional, fica registado)' }], ok: 'Liquidar' });
@@ -534,7 +552,7 @@ async function userView(id) {
     <div class="card"><div class="profile"><span class="avatar">${esc(initials(u.name))}</span>
       <div class="grow"><h2>${esc(u.name)} ${u.banned ? '<span class="pill red">Banido</span>' : ''} ${pill(KYC, u.kycStatus)}</h2>
         <p>#${u.id} · ${esc(u.email)}${u.phone ? ` · ${esc(u.phone)}` : ''} · registo ${esc(dt(u.createdAt))}</p></div>
-      <div class="row-actions"><button class="btn" data-act="user-balance">${ic('wallet', 16)} Saldo</button><button class="btn" data-act="user-freebet">${ic('gift', 16)} Free bet</button>
+      <div class="row-actions"><button class="btn" data-act="user-balance">${ic('wallet', 16)} Saldo</button><button class="btn" data-act="user-freebet">${ic('gift', 16)} Free bet</button><button class="btn" data-act="user-spins">${ic('gift', 16)} Free spins</button>
         ${u.role === 'admin' ? '' : `<button class="btn ${u.banned ? '' : 'danger'}" data-act="user-ban" data-b="${u.banned ? 0 : 1}">${ic('ban', 16)} ${u.banned ? 'Desbanir' : 'Banir'}</button>`}</div></div>
       <div class="stats">
         <div class="stat"><small>Saldo</small><b>${money(u.balance)}</b></div>
@@ -608,11 +626,13 @@ const campFacts = (camp, c) => {
   if (c.startAt || c.endAt) f.push(`${c.startAt ? dt(c.startAt) : '…'} → ${c.endAt ? dt(c.endAt) : '…'}`);
   return f.slice(0, 5).map((x) => `<span>${esc(x)}</span>`).join('');
 };
+const FSP = { draft: ['Rascunho', ''], available: ['Disponível', 'green'], suspended: ['Suspensa', 'amber'], cancelled: ['Cancelada', 'red'], ended: ['Terminada', ''] };
 VIEWS.promocoes = async () => {
-  const d = await api(A('/promotions'));
-  S.promos = d;
-  const c = d.config;
   const tab = curTab('promo', 'camps');
+  const [d, fsp, rc] = await Promise.all([api(A('/promotions')), tab === 'catalog' ? api(A('/fs-promotions')) : null, tab === 'races' ? api(A('/races')) : null]);
+  S.promos = d;
+  if (fsp) S.fsp = fsp.promotions;
+  const c = d.config;
   const activeBonuses = d.bonuses.filter((b) => b.status === 'active').length;
   const activeFb = d.freebets.filter((f) => f.status === 'active').length;
   const body = {
@@ -639,12 +659,56 @@ VIEWS.promocoes = async () => {
       ${d.spins.map((x) => `<tr><td data-l="Jogador">${esc(x.user)}</td><td data-l="Rodadas">${x.spinsLeft} de ${x.spins}</td><td class="num" data-l="Valor">${money(x.value)}</td><td class="num" data-l="Ganhos">${money(x.winnings)}</td><td data-l="Expira">${esc(dt(x.expiresAt))}</td>
         <td data-l="Estado">${pill({ ACTIVE: ['Ativa', 'green'], SUSPENDED: ['Suspensa', 'amber'], COMPLETED: ['Concluída', ''], EXPIRED: ['Expirada', ''], CANCELLED: ['Cancelada', 'red'] }, x.state)}</td></tr>`).join('')}
     </tbody></table></div>` : empty('gift', 'Sem free spins atribuídas')}</div>`,
+    catalog: () => `<div class="notice blue">${ic('gift')}<div>Promoções de Free Spins: 1 rodada = 1 aposta ao valor fixo. Cada atribuição guarda as condições com que foi dada; alterar a promoção só vale para novas atribuições.</div></div>
+      <div class="toolbar"><span class="grow"></span><button class="btn primary" data-act="fsp-edit">${ic('plus', 16)} Nova promoção</button></div>
+      <div class="card flush">${S.fsp.length ? `<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Promoção</th><th>Rodadas</th><th class="num">Orçamento</th><th>Uso</th><th>Estado</th><th></th></tr></thead><tbody>
+        ${S.fsp.map((x) => `<tr><td class="who" data-l="Promoção"><b>${esc(x.name)}</b><small>${x.gameList.map((g) => `${esc(g.name)}${g.compatible ? '' : ' ⚠'}`).join(', ') || 'sem jogos'}</small></td>
+          <td data-l="Rodadas">${x.spins} × ${money(x.spinValue)}<br><small class="muted">${x.validityDays} dias · ${x.conversion.type === 'wagering' ? `requisito ${x.conversion.multiplier}×` : 'ganhos em saldo real'}</small></td>
+          <td class="num" data-l="Orçamento">${money(x.budget)}</td>
+          <td data-l="Uso">${x.use.grants} atribuídas${x.maxUses ? ` de ${x.maxUses}` : ''} · ${x.use.active} ativas<br><small class="muted">pago ${money(x.use.paid)} · pendente ${money(x.use.pending)}</small></td>
+          <td data-l="Estado">${pill(FSP, x.status)}</td>
+          <td><div class="row-actions">
+            ${x.status === 'available' ? `<button class="btn sm primary" data-act="fsp-grant" data-id="${x.id}">Atribuir</button>` : ''}
+            ${x.status === 'draft' || x.status === 'suspended' ? `<button class="btn sm success" data-act="fsp-status" data-s="available" data-id="${x.id}">${x.status === 'draft' ? 'Disponibilizar' : 'Retomar'}</button>` : ''}
+            ${['cancelled', 'ended'].includes(x.status) ? '' : `<button class="btn sm" data-act="fsp-edit" data-id="${x.id}">Editar</button>`}
+            ${x.status === 'available' ? `<button class="btn sm" data-act="fsp-status" data-s="suspended" data-id="${x.id}">Suspender</button>` : ''}
+            ${['available', 'suspended'].includes(x.status) ? `<button class="btn sm" data-act="fsp-status" data-s="ended" data-id="${x.id}">Terminar</button>` : ''}
+            ${['cancelled', 'ended'].includes(x.status) ? '' : `<button class="btn sm danger" data-act="fsp-status" data-s="cancelled" data-id="${x.id}">Cancelar</button>`}
+            <button class="btn sm ghost" data-act="fsp-history" data-id="${x.id}">Histórico</button></div></td></tr>`).join('')}
+      </tbody></table></div>` : empty('gift', 'Ainda não há promoções de Free Spins', 'Crie uma em "Nova promoção".')}</div>`,
+    races: () => {
+      const list = (v) => (v || []).join(', ');
+      const v = rc.vip || {};
+      return `<form class="card" data-form="races"><div class="card-head"><h3>Corridas de apostas</h3></div>
+        <p class="lead">Prémios por lugar, em euros, separados por vírgulas (100, 50, 25 = 1.º €100, 2.º €50, 3.º €25). Vazio = corrida desligada. €1 apostado com dinheiro real = 1 ponto; os prémios são pagos sozinhos no fim de cada período.</p>
+        <div class="grid-3"><label class="field"><span>Diária</span><input name="daily" value="${esc(list(rc.races.daily))}" placeholder="desligada"></label>
+          <label class="field"><span>Semanal</span><input name="weekly" value="${esc(list(rc.races.weekly))}" placeholder="desligada"></label>
+          <label class="field"><span>Mensal</span><input name="monthly" value="${esc(list(rc.races.monthly))}" placeholder="desligada"></label></div>
+        <div class="card-head"><h3>Programa VIP</h3></div>
+        <p class="lead">Margem da casa usada no bónus de subida de escalão e no reembolso, em % do valor apostado.</p>
+        <div class="grid-3"><label class="field"><span>Casino (%)</span><input name="casinoEdge" inputmode="decimal" value="${esc(v.casinoEdge ?? 3)}"></label>
+          <label class="field"><span>Desporto (%)</span><input name="sportsEdge" inputmode="decimal" value="${esc(v.sportsEdge ?? 5)}"></label></div>
+        <div class="row-actions"><button class="btn primary">Guardar</button></div></form>`;
+    },
+    wheel: () => {
+      const w = d.casinoRewards?.wheel || { active: false, prizes: [] };
+      const sw = (name, on, label) => `<label class="check"><span class="switch"><input type="checkbox" name="${name}"${on ? ' checked' : ''}><i></i></span> ${esc(label)}</label>`;
+      return `<form class="card" data-form="wheel"><div class="card-head"><h3>Giro da sorte e raspadinha semanal</h3></div>
+          <p class="lead">Para quem depositou €15 na semana. Os pesos dos prémios ativos têm de somar 100%. Tipos: free_spins, freebet, scratch e none (sem prémio). Valores em cêntimos.</p>
+          ${sw('active', w.active, 'Roleta ligada')}${sw('testOnly', d.casinoRewards?.testOnly === true, 'Pré-lançamento: só a equipa vê (para testar)')}${sw('weekdaysOnly', d.casinoRewards?.weekdaysOnly === true, 'Só de segunda a sexta')}
+          <label class="field"><span>Prémios (JSON)</span><textarea name="prizes" rows="9" spellcheck="false" class="mono">${esc(JSON.stringify(w.prizes || [], null, 2))}</textarea>
+            <small>Exemplo: [{"type":"free_spins","name":"50 Free Spins","amountCents":500,"weight":50},{"type":"freebet","name":"Free Bet de €5","amountCents":500,"weight":30},{"type":"scratch","name":"Raspadinha","weight":20}]</small></label>
+          <div class="row-actions"><button class="btn primary">Guardar</button>${d.casinoRewards?.testOnly ? '<button class="btn" type="button" data-act="wheel-reset">Repor o meu teste</button>' : ''}</div></form>
+        <div class="card flush"><div class="card-head"><h3>Prémios sorteados</h3></div>${d.casinoRewardAudit?.length ? `<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Data</th><th>Jogador</th><th>Prémio</th><th>Semana</th><th>Estado</th></tr></thead><tbody>
+          ${d.casinoRewardAudit.map((r) => `<tr><td data-l="Data">${esc(dt(r.created_at))}</td><td class="who" data-l="Jogador"><b>${esc(r.name)}</b><small>${esc(r.email)}</small></td><td data-l="Prémio">${esc(r.reward_type)}${r.reward_cents ? ` · ${money(r.reward_cents / 100)}` : ''}</td><td data-l="Semana">${esc(r.period)}</td><td data-l="Estado">${esc(r.status)}</td></tr>`).join('')}
+        </tbody></table></div>` : empty('gift', 'Ainda sem sorteios')}</div>`;
+    },
     log: () => `<div class="card flush">${d.log.length ? `<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Data</th><th>Jogador</th><th>Campanha</th><th>Decisão</th><th>Motivo</th></tr></thead><tbody>
       ${d.log.map((l) => `<tr><td data-l="Data">${esc(dt(l.createdAt))}</td><td data-l="Jogador">${esc(l.user)}</td><td data-l="Campanha">${esc(CAMPAIGNS[l.campaign]?.name || l.campaign)}</td><td data-l="Decisão">${pill(PROMO_STATUS, l.outcome)}</td><td data-l="Motivo">${esc(l.reason || '')}</td></tr>`).join('')}
     </tbody></table></div>` : empty('eye', 'Sem decisões registadas')}</div>`,
   };
   const totals = d.totals.length ? `<div class="kpis">${d.totals.slice(0, 4).map((t) => kpi('gift', CAMPAIGNS[t.kind]?.name || t.kind, money(t.granted), `${t.count} atribuídos · ${t.completed} cumpridos`, 'violet')).join('')}</div>` : '';
-  return `${totals}${tabsBar('promo', [['camps', 'Campanhas'], ['bonuses', 'Bónus', activeBonuses], ['freebets', 'Free bets', activeFb], ['spins', 'Free spins'], ['log', 'Decisões']], 'camps')}${(body[tab] || body.camps)()}`;
+  return `${tab === 'camps' ? totals : ''}${tabsBar('promo', [['camps', 'Campanhas'], ['catalog', 'Free Spins'], ['races', 'Corridas e VIP'], ['wheel', 'Giro da sorte'], ['bonuses', 'Bónus', activeBonuses], ['freebets', 'Free bets', activeFb], ['spins', 'Free spins dadas'], ['log', 'Decisões']], 'camps')}${(body[tab] || body.camps)()}`;
 };
 function campEditor(camp) {
   const c = S.promos.config[camp];
@@ -663,6 +727,81 @@ function campEditor(camp) {
       <label class="field"><span>Começa (opcional)</span><input name="startAt" type="datetime-local" value="${esc(localInput(c.startAt))}"></label>
       <label class="field"><span>Acaba (opcional)</span><input name="endAt" type="datetime-local" value="${esc(localInput(c.endAt))}"></label></div>
       <div class="modal-foot"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary">Guardar regras</button></div></form>`, { wide: true });
+  box.querySelector('[data-close]').addEventListener('click', closeModal);
+}
+
+/** Free spins for one player: rounds, value, days and the games (the player picks one of them). */
+async function spinsModal(u) {
+  S.spinGames = [];
+  const box = openModal(`${modalHead('Atribuir free spins', u.name)}<form data-form="spins" data-id="${u.id}">
+      <div class="grid-3"><label class="field"><span>Rodadas</span><input name="spins" type="number" min="1" max="500" value="5" required></label>
+        <label class="field"><span>Valor por rodada</span><select name="spinValue"><option value="0.1">${money(0.1)}</option><option value="0.2" selected>${money(0.2)}</option></select></label>
+        <label class="field"><span>Válidas (dias)</span><input name="days" type="number" min="1" max="365" value="7"></label></div>
+      <div class="field"><span>Jogos (o jogador escolhe 1) — só jogos que aceitam €0,10 / €0,20 por rodada</span><div class="facts" id="spinChips"></div>
+        <input type="search" id="spinSearch" placeholder="Procurar jogo para juntar (ex.: Big Bass)…" autocomplete="off"><div id="spinResults"></div></div>
+      <label class="field"><span>Nota (opcional)</span><input name="note" maxlength="120"></label>
+      <div class="modal-foot"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary">Atribuir</button></div></form>`, { wide: true });
+  box.querySelector('[data-close]').addEventListener('click', closeModal);
+  const chips = () => { const el = $('#spinChips'); if (el) el.innerHTML = S.spinGames.length ? S.spinGames.map((g) => `<span>${esc(g.name)} <button class="btn sm ghost icon" type="button" data-spin-drop="${g.id}" aria-label="Retirar">${ic('x', 12)}</button></span>`).join('') : '<small class="muted">Sem jogos: procure e junte pelo menos um.</small>'; };
+  try { S.spinGames = ((S.promos || await api(A('/promotions'))).fsGames || []).filter((g) => g.found !== false).map((g) => ({ id: g.id, name: g.name })); } catch { /* none */ }
+  chips();
+  let timer = null;
+  box.addEventListener('input', (e) => {
+    if (e.target.id !== 'spinSearch') return;
+    clearTimeout(timer);
+    const q = e.target.value.trim();
+    timer = setTimeout(async () => {
+      const out = $('#spinResults');
+      if (q.length < 2) { out.innerHTML = ''; return; }
+      try {
+        const r = await api(`/api/casino/games?limit=8&q=${encodeURIComponent(q)}`);
+        out.innerHTML = r.games.length ? `<div class="facts">${r.games.map((g) => `<button class="btn sm" type="button" data-spin-add="${g.id}" data-name="${esc(g.name)}">${ic('plus', 12)} ${esc(g.name)} <small class="muted">${esc(g.provider)}</small></button>`).join('')}</div>` : '<small class="muted">Nenhum jogo encontrado.</small>';
+      } catch (err) { out.innerHTML = `<small class="muted">${esc(err.message)}</small>`; }
+    }, 250);
+  });
+  box.addEventListener('click', (e) => {
+    const add = e.target.closest('[data-spin-add]');
+    if (add) { const id = Number(add.dataset.spinAdd); if (!S.spinGames.some((g) => g.id === id)) S.spinGames.push({ id, name: add.dataset.name }); chips(); $('#spinResults').innerHTML = ''; $('#spinSearch').value = ''; return; }
+    const drop = e.target.closest('[data-spin-drop]');
+    if (drop) { S.spinGames = S.spinGames.filter((g) => g.id !== Number(drop.dataset.spinDrop)); chips(); }
+  });
+  box.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'spinSearch') e.preventDefault(); });
+}
+
+/** A free spins promotion: new (a draft) or one being edited. */
+function fspEditor(p) {
+  const x = p || { name: '', description: '', terms: '', spins: 50, spinValue: 0.2, games: [], validityDays: 7, maxUses: null, maxPerUser: 1, eligibility: {}, conversion: { type: 'none' } };
+  const conv = x.conversion || { type: 'none' };
+  const e = x.eligibility || {};
+  const v = (k) => esc(x[k] ?? '');
+  const chk = (name, on, label) => `<label class="check"><input type="checkbox" name="${name}"${on ? ' checked' : ''}> ${esc(label)}</label>`;
+  const box = openModal(`${modalHead(p ? `Editar: ${x.name}` : 'Nova promoção de Free Spins', p ? 'As alterações valem só para novas atribuições.' : 'Fica em rascunho até a disponibilizar.')}
+    <form data-form="fsp-save"${p ? ` data-id="${p.id}"` : ''}>
+      <div class="grid-2"><label class="field span-all"><span>Nome</span><input name="name" value="${v('name')}" required maxlength="80" placeholder="BET62 Free Spins 50"></label>
+        <label class="field"><span>Número de rodadas</span><input name="spins" type="number" min="1" max="500" value="${v('spins')}" required></label>
+        <label class="field"><span>Valor por rodada</span><select name="spinValue">${[0.1, 0.2].map((n) => `<option value="${n}"${Math.round(Number(x.spinValue) * 100) === n * 100 ? ' selected' : ''}>${money(n)}</option>`).join('')}</select></label>
+        <label class="field"><span>Validade após atribuição (dias)</span><input name="validityDays" type="number" min="1" max="365" value="${v('validityDays')}" required></label>
+        <label class="field"><span>Utilizações por jogador</span><input name="maxPerUser" type="number" min="1" max="100" value="${v('maxPerUser')}"></label>
+        <label class="field"><span>Utilizações no total</span><input name="maxUses" type="number" min="1" value="${v('maxUses')}" placeholder="sem limite"></label>
+        <label class="field"><span>Jogos (IDs separados por vírgula)</span><input name="games" value="${esc((x.games || []).join(', '))}" placeholder="4821, 4822"></label>
+        <label class="field"><span>Começa (opcional)</span><input name="startsAt" type="datetime-local" value="${esc(localInput(x.startsAt))}"></label>
+        <label class="field"><span>Acaba (opcional)</span><input name="endsAt" type="datetime-local" value="${esc(localInput(x.endsAt))}"></label>
+        <label class="field span-all"><span>Descrição</span><input name="description" value="${v('description')}" maxlength="500"></label>
+        <label class="field span-all"><span>Termos</span><textarea name="terms" rows="3" maxlength="4000">${v('terms')}</textarea></label></div>
+      <p class="small muted">Quem pode receber</p>
+      ${chk('elig.kyc', e.kyc, 'Identidade verificada')}${chk('elig.newOnly', e.newOnly, 'Só quem nunca recebeu free spins')}
+      <div class="grid-2"><label class="field"><span>Depósitos mínimos já feitos</span><input name="elig.minDeposits" type="number" min="0" value="${esc(e.minDeposits ?? 0)}"></label>
+        <label class="field"><span>Depósito mínimo para dar sozinha (€)</span><input name="elig.autoDepositMin" type="number" min="0" step="0.01" value="${esc(e.autoDepositMinCents != null ? e.autoDepositMinCents / 100 : 20)}"></label></div>
+      ${chk('elig.autoDeposit', e.autoDeposit, 'Dar automaticamente quando entra um depósito (com a promoção Disponível)')}
+      <p class="small muted">Ganhos</p>
+      <label class="check"><input type="radio" name="conv.type" value="none"${conv.type !== 'wagering' ? ' checked' : ''}> Pagos em saldo real quando as rodadas acabam</label>
+      <label class="check"><input type="radio" name="conv.type" value="wagering"${conv.type === 'wagering' ? ' checked' : ''}> Com requisito de aposta</label>
+      <div class="grid-2"><label class="field"><span>Multiplicador (× ganhos)</span><input name="conv.multiplier" type="number" min="1" max="50" value="${esc(conv.multiplier ?? 5)}"></label>
+        <label class="field"><span>Prazo (dias)</span><input name="conv.days" type="number" min="1" max="60" value="${esc(conv.days ?? 7)}"></label>
+        <label class="field"><span>Apostas que contam</span><select name="conv.games"><option value="eligible"${conv.games !== 'all' ? ' selected' : ''}>Só nos jogos da promoção</option><option value="all"${conv.games === 'all' ? ' selected' : ''}>Qualquer jogo de casino</option></select></label>
+        <label class="field"><span>Máximo contado por aposta (€)</span><input name="conv.maxCount" type="number" step="0.01" min="0" value="${conv.maxCountCents ? conv.maxCountCents / 100 : ''}" placeholder="sem limite"></label></div>
+      ${chk('conv.approved', conv.approved, 'Requisito aprovado (revisão jurídica feita)')}
+      <div class="modal-foot"><button class="btn ghost" type="button" data-close>Cancelar</button><button class="btn primary">${p ? 'Guardar' : 'Criar rascunho'}</button></div></form>`, { wide: true });
   box.querySelector('[data-close]').addEventListener('click', closeModal);
 }
 
@@ -753,6 +892,14 @@ VIEWS.afiliados = async () => {
         ${h.items.map((x) => `<tr><td data-l="Mês">${esc(x.period)}</td><td data-l="Afiliado">${esc(x.name)}</td><td class="num" data-l="Depósito perdido">${money(x.ggr)}</td><td class="num" data-l="Custos">${money(x.costs)}</td><td class="num" data-l="Comissão"><b>${money(x.commission)}</b></td><td data-l="Estado">${esc(x.status)}</td>
           <td>${x.mode === 'live' && x.status === 'pending_approval' ? `<button class="btn sm primary" data-act="aff-approve" data-id="${x.id}">Aprovar</button>` : x.mode === 'live' && x.status === 'approved' ? `<button class="btn sm success" data-act="aff-pay" data-id="${x.id}">Pagar</button>` : ''}</td></tr>`).join('')}
       </tbody></table></div>` : empty('coins', 'Ainda não há meses calculados')}</div>`,
+    assign: () => `<div class="card"><div class="card-head"><h3>Associar jogadores a um afiliado</h3></div>
+        <p class="lead">Para quem se registou sem o link do afiliado. Não substitui associações que já existam e fica na auditoria.</p>
+        <form class="toolbar" data-form="aff-pick"><div class="search">${ic('search', 16)}<input type="search" name="q" placeholder="1. Procure o afiliado (nome, email ou nº)" required minlength="2"></div><button class="btn">Procurar</button></form>
+        <div id="affPicked"></div>
+        <form class="toolbar" data-form="aff-players"><div class="search">${ic('search', 16)}<input type="search" name="q" placeholder="2. Procure os jogadores" required minlength="2"></div><button class="btn">Procurar</button></form>
+        <div id="affPlayers"></div>
+        <div class="row-actions"><label class="field"><span>Conta desde</span><input type="date" id="affFrom" value="${new Date().toISOString().slice(0, 8)}01"></label>
+          <button class="btn primary" data-act="aff-assign">Associar os selecionados</button></div></div>`,
     add: () => `<div class="card"><div class="card-head"><h3>Inscrever um afiliado</h3></div><p class="lead">Procure o jogador e inscreva-o no programa (20% do depósito perdido). O link é copiado para enviar ao afiliado.</p>
         <form class="toolbar" data-form="aff-find"><div class="search">${ic('search', 16)}<input type="search" name="q" placeholder="Nome, email ou nº de conta" required minlength="2"></div><button class="btn">Procurar</button></form>
         <div id="affFound"></div></div>`,
@@ -763,7 +910,7 @@ VIEWS.afiliados = async () => {
       ${kpi('coins', 'Comissões pagas', rr ? money(rr.paid) : '—', rr ? `${rr.paidCount} pagamentos` : '', 'violet')}
       ${kpi('check', 'Contas', rr?.ok ? 'Certas' : 'A verificar', rr ? `${money(rr.ledger)} na carteira` : '', rr?.ok ? 'green' : 'red')}
     </div>
-    ${tabsBar('aff', [['list', 'Afiliados', affs.length], ['earn', 'Comissões'], ['add', 'Inscrever']], 'list')}${(body[tab] || body.list)()}`;
+    ${tabsBar('aff', [['list', 'Afiliados', affs.length], ['earn', 'Comissões'], ['add', 'Inscrever'], ['assign', 'Associar jogadores']], 'list')}${(body[tab] || body.list)()}`;
 };
 
 // ---------- Telegram ----------
@@ -948,6 +1095,63 @@ const ACTS = {
     await api(A(`/free-spins/${el.dataset.id}/cancel`), { method: 'POST', body: {} });
     toast('Free spins removidas'); load();
   },
+  'user-spins'() { spinsModal(S.userDetail.user); },
+  // Free spins catalogue
+  'fsp-edit'(el) { fspEditor(el.dataset.id ? S.fsp.find((x) => String(x.id) === el.dataset.id) : null); },
+  async 'fsp-status'(el) {
+    const st = el.dataset.s;
+    const label = { available: 'Disponibilizar', suspended: 'Suspender', ended: 'Terminar', cancelled: 'Cancelar' }[st];
+    let reason = '';
+    if (st !== 'available') {
+      const v = await ask({ title: `${label} a promoção`, text: st === 'cancelled' ? 'As atribuições ativas terminam (os ganhos seguem a regra de cada uma).' : '', ok: label, danger: st === 'cancelled', fields: [{ name: 'reason', label: 'Motivo (fica no histórico)', required: true }] });
+      if (!v) return; reason = v.reason;
+    }
+    await api(A(`/fs-promotions/${el.dataset.id}/status`), { method: 'POST', body: { status: st, reason } });
+    toast('Promoção atualizada', label); load();
+  },
+  async 'fsp-grant'(el) {
+    const v = await ask({ title: 'Atribuir Free Spins', text: 'Os jogadores recebem a promoção já, se cumprirem as condições.', ok: 'Atribuir', fields: [{ name: 'players', label: 'Jogadores (nº de conta ou email, separados por vírgula)', type: 'textarea', required: true }] });
+    if (!v) return;
+    const { results } = await api(A(`/fs-promotions/${el.dataset.id}/grant`), { method: 'POST', body: { players: v.players } });
+    const ok = results.filter((r) => r.ok).length;
+    const bad = results.filter((r) => !r.ok).map((r) => `${r.player}: ${r.reason}`);
+    toast(ok ? `Atribuída a ${ok} jogador(es)` : 'Não atribuída', bad.join(' · '), !ok && bad.length);
+    load();
+  },
+  async 'fsp-history'(el) {
+    const { history } = await api(A(`/fs-promotions/${el.dataset.id}/history`));
+    const box = openModal(`${modalHead('Histórico da promoção')}${history.length ? history.map((h) => `<div class="feed-item"><div class="grow"><b>${esc(h.action)}</b><small>${esc(h.admin || '')}${h.changes ? ` · ${esc(JSON.stringify(h.changes))}` : ''}</small></div><small class="muted">${esc(dt(h.at))}</small></div>`).join('') : empty('eye', 'Sem alterações')}`, { wide: true });
+    box.querySelector('[data-close]').addEventListener('click', closeModal);
+  },
+  async 'wheel-reset'() {
+    if (!await confirmBox('Repor o teste da sua conta?', 'Limpa o resultado desta semana e o que os seus testes geraram, para poder girar outra vez.', 'Repor')) return;
+    await api(A('/casino-rewards/reset-test'), { method: 'POST', body: {} });
+    toast('Teste reposto');
+  },
+  // Affiliates: manual assignment and costs
+  'aff-choose'(el) {
+    S.affPick = { id: Number(el.dataset.id), name: el.dataset.name };
+    $('#affPicked').innerHTML = `<div class="notice blue">${ic('share')}<div>Afiliado escolhido: <b>${esc(el.dataset.name)}</b></div></div>`;
+  },
+  async 'aff-assign'() {
+    if (!S.affPick) throw new Error('Procure e escolha primeiro o afiliado.');
+    const userIds = $$('input[data-aff-player]:checked').map((x) => Number(x.value));
+    if (!userIds.length) throw new Error('Escolha pelo menos um jogador sem afiliado.');
+    const effectiveFrom = $('#affFrom')?.value;
+    if (!await confirmBox(`Associar ${userIds.length} jogador(es) a ${S.affPick.name}?`, `Com efeitos desde ${effectiveFrom}. Não substitui associações que já existam.`, 'Associar')) return;
+    const r = await api(A('/affiliates/manual-assign'), { method: 'POST', body: { affiliateUserId: S.affPick.id, userIds, effectiveFrom } });
+    toast('Associação feita', `${r.count} jogador(es) no código ${r.affiliate.code}.`);
+    S.affPick = null; load();
+  },
+  async 'aff-cost'(el) {
+    const v = await ask({ title: 'Registar custo do afiliado', text: `Mês ${el.dataset.period}. O custo é descontado antes da comissão.`, ok: 'Registar', fields: [
+      { name: 'cost', label: 'Custo (€)', type: 'number', step: '0.01', min: 0, required: true }, { name: 'reason', label: 'Justificação / referência', required: true, minlength: 5 }] });
+    if (!v) return;
+    await api(A('/affiliates/revshare/cost'), { method: 'POST', body: { affiliateUserId: Number(el.dataset.id), period: el.dataset.period, cost: Number(String(v.cost).replace(',', '.')), reason: v.reason } });
+    toast('Custo registado', 'A simulação foi recalculada.');
+    $('#affPeriod').value = el.dataset.period;
+    await ACTS['aff-sim']();
+  },
   // Withdrawals
   async wd(el) {
     const v = el.dataset.v;
@@ -1005,8 +1209,9 @@ const ACTS = {
     const period = $('#affPeriod')?.value;
     const rep = await api(A('/affiliates/revshare/simulate'), { method: 'POST', body: { period } });
     $('#affSim').innerHTML = `<div class="notice blue">${ic('coins')}<div>Simulação de ${esc(rep.period)}: <b>${money(rep.totals.commission)}</b> em comissões. Nada foi pago.${rep.costsWarning ? `<br>${esc(rep.costsWarning)}` : ''}</div></div>
-      ${rep.rows.length ? `<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Afiliado</th><th class="num">Depósito perdido</th><th class="num">Custos</th><th class="num">Comissão</th></tr></thead><tbody>
-        ${rep.rows.map((x) => `<tr><td data-l="Afiliado">${esc(x.name)} <small class="muted">${esc(x.code)}</small></td><td class="num" data-l="Depósito perdido">${money(x.amounts.ggr)}</td><td class="num" data-l="Custos">${money(x.amounts.costs)}</td><td class="num" data-l="Comissão"><b>${money(x.amounts.commission)}</b></td></tr>`).join('')}
+      ${rep.rows.length ? `<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Afiliado</th><th class="num">Depósito perdido</th><th class="num">Custos</th><th class="num">Comissão</th><th></th></tr></thead><tbody>
+        ${rep.rows.map((x) => `<tr><td data-l="Afiliado">${esc(x.name)} <small class="muted">${esc(x.code)}</small></td><td class="num" data-l="Depósito perdido">${money(x.amounts.ggr)}</td><td class="num" data-l="Custos">${money(x.amounts.costs)}</td><td class="num" data-l="Comissão"><b>${money(x.amounts.commission)}</b></td>
+          <td><button class="btn sm ghost" data-act="aff-cost" data-id="${x.affiliateUserId}" data-period="${esc(rep.period)}">Registar custo</button></td></tr>`).join('')}
       </tbody></table></div>` : ''}`;
   },
   async 'aff-close'() {
@@ -1169,6 +1374,59 @@ const FORMS = {
     S.tab.cp = 'sent'; load();
   },
   async 'aff-search'(form) { S.affQ = String(new FormData(form).get('q') || ''); load(); },
+  async cashout(form) {
+    const d = Object.fromEntries(new FormData(form).entries());
+    const body = { enabled: form.enabled.checked, prematch: form.prematch.checked, live: form.live.checked };
+    for (const k of ['factor', 'minAgeSeconds', 'liveDelaySeconds', 'goalLockSeconds', 'minValue', 'maxValue', 'liveFactor', 'liveMinAgeSeconds', 'lateLockPct', 'liveMaxPct']) body[k] = d[k] === '' ? null : Number(d[k]);
+    await api(A('/cashout'), { method: 'PUT', body });
+    toast('Regras do cash out guardadas'); load();
+  },
+  async races(form) {
+    await api(A('/races'), { method: 'PUT', body: { races: { daily: form.daily.value, weekly: form.weekly.value, monthly: form.monthly.value }, vip: { casinoEdge: form.casinoEdge.value, sportsEdge: form.sportsEdge.value } } });
+    toast('Corridas e VIP guardados'); load();
+  },
+  async wheel(form) {
+    let prizes;
+    try { prizes = JSON.parse(form.prizes.value); } catch { throw new Error('O JSON dos prémios não é válido.'); }
+    await api(A('/casino-rewards/config'), { method: 'PUT', body: { wheel: { active: form.active.checked, prizes }, testOnly: form.testOnly.checked, weekdaysOnly: form.weekdaysOnly.checked } });
+    toast('Giro da sorte guardado'); load();
+  },
+  async 'fsp-save'(form) {
+    const d = Object.fromEntries(new FormData(form).entries());
+    const iso = (v) => (v ? new Date(v).toISOString() : null);
+    const wagering = d['conv.type'] === 'wagering';
+    const body = {
+      name: d.name, description: d.description, terms: d.terms, spins: Number(d.spins), spinValue: Number(d.spinValue), validityDays: Number(d.validityDays),
+      startsAt: iso(d.startsAt), endsAt: iso(d.endsAt), maxUses: d.maxUses === '' ? null : Number(d.maxUses), maxPerUser: Number(d.maxPerUser) || 1,
+      games: String(d.games || '').split(/[\s,;]+/).map(Number).filter(Boolean),
+      eligibility: { kyc: form['elig.kyc'].checked, newOnly: form['elig.newOnly'].checked, minDeposits: Number(d['elig.minDeposits']) || 0, autoDeposit: form['elig.autoDeposit'].checked, autoDepositMin: Number(d['elig.autoDepositMin']) || 0 },
+      conversion: wagering ? { type: 'wagering', multiplier: Number(d['conv.multiplier']), days: Number(d['conv.days']), games: d['conv.games'], maxCount: d['conv.maxCount'] === '' ? null : Number(d['conv.maxCount']), approved: form['conv.approved'].checked } : { type: 'none' },
+    };
+    const id = form.dataset.id;
+    if (id) await api(A(`/fs-promotions/${id}`), { method: 'PUT', body });
+    else await api(A('/fs-promotions'), { method: 'POST', body });
+    closeModal(); toast(id ? 'Promoção alterada' : 'Promoção criada em rascunho'); load();
+  },
+  async spins(form) {
+    const d = Object.fromEntries(new FormData(form).entries());
+    if (!S.spinGames.length) throw new Error('Escolha pelo menos um jogo.');
+    const r = await api(A(`/users/${form.dataset.id}/free-spins`), { method: 'POST', body: { spins: Number(d.spins), spinValue: d.spinValue, days: Number(d.days) || 7, note: d.note, games: S.spinGames.map((g) => g.id) } });
+    closeModal(); toast('Free spins atribuídas', `${r.freeSpins.spins} rodadas.`); load();
+  },
+  async 'aff-pick'(form) {
+    const q = String(new FormData(form).get('q') || '').trim();
+    const r = await api(A(`/affiliates/manual-users?q=${encodeURIComponent(q)}`));
+    const affs = r.users.filter((u) => u.enrolled);
+    $('#affPicked').innerHTML = affs.length ? `<div class="tbl-wrap"><table class="tbl cards"><tbody>${affs.map((u) => `<tr><td class="who" data-l="Afiliado"><b>${esc(u.name)}</b><small>${esc(u.email)} · ${esc(u.affiliateCode || '')}</small></td><td><button class="btn sm primary" type="button" data-act="aff-choose" data-id="${u.id}" data-name="${esc(u.name)}">Escolher</button></td></tr>`).join('')}</tbody></table></div>`
+      : empty('share', 'Nenhum afiliado encontrado');
+  },
+  async 'aff-players'(form) {
+    const q = String(new FormData(form).get('q') || '').trim();
+    const r = await api(A(`/affiliates/manual-users?q=${encodeURIComponent(q)}`));
+    $('#affPlayers').innerHTML = r.users.length ? `<div class="tbl-wrap"><table class="tbl cards"><tbody>${r.users.map((u) => `<tr><td>${u.assignedAffiliate ? '' : `<input type="checkbox" data-aff-player value="${u.id}" aria-label="Escolher">`}</td><td class="who" data-l="Jogador"><b>${esc(u.name)}</b><small>#${u.id} · ${esc(u.email)}</small></td>
+        <td data-l="Afiliado">${u.assignedAffiliate ? `<span class="pill plain">Já de ${esc(u.assignedAffiliate.name)}</span>` : '<span class="muted small">sem afiliado</span>'}</td></tr>`).join('')}</tbody></table></div>`
+      : empty('users', 'Nenhum jogador encontrado');
+  },
   async 'aff-find'(form) {
     const q = String(new FormData(form).get('q') || '').trim();
     const r = await api(A(`/affiliates/manual-users?q=${encodeURIComponent(q)}`));

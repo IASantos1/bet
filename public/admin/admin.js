@@ -51,29 +51,14 @@ const adminIcon = (name, size = 18) => `<svg viewBox="0 0 24 24" width="${size}"
 // The panel's 22 pages, grouped by what the operator is doing (7 groups instead of the old
 // "Operações / Avançado" split, which put unrelated things together). Order here is the sidebar order.
 const TABS = [
-  { id: 'painel', label: 'Painel', icon: 'dashboard', section: 'Geral' },
+  { id: 'painel', label: 'Sistema', icon: 'dashboard', section: 'Geral' },
   { id: 'equipa', label: 'Equipa e acessos', icon: 'shield', section: 'Geral' },
 
-  // Sportsbook: the day-to-day of the betting side.
-  { id: 'eventos', label: 'Eventos', icon: 'calendar', section: 'Apostas' },
-  { id: 'novo', label: 'Novo evento', icon: 'plus', section: 'Apostas' },
-  { id: 'apostas', label: 'Apostas', icon: 'ticket', section: 'Apostas' },
-  { id: 'liquidacao', label: 'Liquidação', icon: 'scale', section: 'Apostas' },
-  { id: 'risco', label: 'Risco', icon: 'warning', section: 'Apostas' },
-  { id: 'mercados', label: 'Mercados', icon: 'catalog', section: 'Apostas' },
-  { id: 'ligas', label: 'Ligas', icon: 'catalog', section: 'Apostas' },
-
-  // Whoever signs up and plays.
-  { id: 'utilizadores', label: 'Utilizadores', icon: 'users', section: 'Jogadores' },
-
-  // Money going out.
-  { id: 'levantamentos', label: 'Levantamentos', icon: 'wallet', section: 'Finanças' },
-
-  // Promotions, bonuses, partners and channels.
-  { id: 'promocoes', label: 'Promoções', icon: 'gift', section: 'Marketing' },
-  { id: 'campanhas', label: 'Campanhas', icon: 'megaphone', section: 'Marketing' },
-  { id: 'afiliados', label: 'Afiliados', icon: 'affiliate', section: 'Marketing' },
-  { id: 'telegram', label: 'Telegram', icon: 'megaphone', section: 'Marketing' },
+  // Games and markets on the site (the operations panel settles them; here they are set up).
+  { id: 'eventos', label: 'Eventos', icon: 'calendar', section: 'Desporto' },
+  { id: 'novo', label: 'Novo evento', icon: 'plus', section: 'Desporto' },
+  { id: 'mercados', label: 'Mercados', icon: 'catalog', section: 'Desporto' },
+  { id: 'ligas', label: 'Ligas', icon: 'catalog', section: 'Desporto' },
 
   // Everything that shapes the casino lobby.
   { id: 'casino', label: 'Casino', icon: 'casino', section: 'Casino' },
@@ -82,14 +67,14 @@ const TABS = [
   { id: 'colecoes', label: 'Coleções do casino', icon: 'casino', section: 'Casino' },
   { id: 'destaques', label: 'Destaques do casino', icon: 'megaphone', section: 'Casino' },
 
-  { id: 'auditoria', label: 'Auditoria', icon: 'shield', section: 'Jogadores' },
-
   // Live data providers and engines.
   { id: 'feed', label: 'Dados ao vivo', icon: 'radio', section: 'Integrações' },
   { id: 'sportscore', label: 'SportScore', icon: 'radio', section: 'Integrações' },
   { id: 'thesports', label: 'TheSports ao vivo', icon: 'radio', section: 'Integrações' },
 ];
-const MOBILE_TABS = ['painel', 'eventos', 'apostas', 'levantamentos'];
+// Players, bets, settlement, risk, withdrawals, the audit trail, promotions, campaigns, affiliates and
+// Telegram are run from the operations panel (/operacao); this panel is the technical one.
+const MOBILE_TABS = ['painel', 'eventos', 'casino', 'feed'];
 
 const state = { user: null, config: null, tab: 'painel', stats: null, userDetail: null, alerts: { ready: false, seen: new Set(), list: [], unread: 0, wh: 'online', timer: null } };
 
@@ -1044,6 +1029,26 @@ function visitsPanel(v) {
 /** The bars' heights (set from JS: no inline styles under the CSP). */
 function applyVisitBars() { for (const i of document.querySelectorAll('.vs-bar i[data-h]')) i.style.setProperty('height', `${Math.max(2, Number(i.dataset.h) || 0)}%`); }
 
+/** The technical panel's home: what keeps the site running (storage, security, backups, payments set-up). */
+function systemPage(s, backups, totp, rv, rm, junk) {
+  const storage = s.storage && !s.storage.persistent
+    ? `<div class="adm-alert"><span class="adm-alert-icon">${adminIcon('warning', 17)}</span><span>A base de dados está no disco temporário do servidor (${esc(s.storage.path)}): saldos, apostas e utilizadores são apagados em cada deploy. No Railway, crie um <strong>Volume</strong> neste serviço (Settings → Volumes, por exemplo em /data) e faça redeploy.</span></div>`
+    : '';
+  const rvPanel = `<div class="panel rv-panel"><h3>Revolut Business (levantamentos) ${rv?.configured ? `<span class="pill won">LIGADA · ${rv.environment === 'production' ? 'produção' : 'sandbox'}</span>` : '<span class="pill void">NÃO CONFIGURADA</span>'}</h3>
+    <p class="muted">${rv?.configured ? `Levantamentos de ${money(rv.autoMin)} a ${money(rv.autoMax)} são pagos automaticamente; os restantes são aprovados no painel de operação. ${rv.webhook ? 'Webhook configurado.' : '⚠ Falta REVOLUT_WEBHOOK_SIGNING_SECRET.'}`
+      : 'Defina no Railway: REVOLUT_ENVIRONMENT, REVOLUT_CLIENT_ID, REVOLUT_JWT_ISSUER, REVOLUT_PRIVATE_KEY, REVOLUT_REFRESH_TOKEN, REVOLUT_PAYOUT_ACCOUNT_ID e REVOLUT_WEBHOOK_SIGNING_SECRET.'}</p>
+    ${rv ? rvDiagnostics(rv.diagnostics) : ''}</div>`;
+  return `${storage}
+    <div class="adm-overview"><div><span class="adm-eyebrow">PAINEL TÉCNICO</span><p>Integrações, casino, eventos e mercados, segurança e a equipa. A operação do dia a dia (jogadores, apostas, levantamentos, promoções…) está no painel de operação.</p></div>
+      <a class="primary-btn btn-sm" href="/operacao">Abrir o painel de operação</a></div>
+    ${securityPanel(totp)}
+    ${backupsPanel(backups)}
+    ${rvPanel}
+    ${rvMerchantPanel(rm)}
+    ${junkPanel(junk)}
+    ${novoPanel()}`;
+}
+
 function dashboard(s, settle, backups = null, totp = null, visits = null) {
   const card = (icon, label, value, sub = '', tone = '') => `<div class="adm-card ${tone}"><span class="adm-card-icon">${adminIcon(icon, 19)}</span><small>${esc(label)}</small><strong>${esc(value)}</strong>${sub ? `<em>${esc(sub)}</em>` : ''}</div>`;
   const alert = s.pendingWithdrawals ? `<button class="adm-alert" data-tab="levantamentos"><span class="adm-alert-icon">${adminIcon('warning', 17)}</span><span>${s.pendingWithdrawals} levantamento(s) pendente(s) a aguardar aprovação — total ${esc(money(s.pendingWithdrawalAmount))}</span><span class="adm-alert-arrow">→</span></button>` : '';
@@ -1199,22 +1204,12 @@ async function loadTab() {
     const tab = state.tab;
     if (tab !== 'afiliados') state.affNewLink = null; // the "just created" link shows until another tab
     if (tab === 'painel') {
-      const [s, settle, backups, totp, visits] = await Promise.all([
-        api('/api/admin/stats'), api('/api/admin/settlement').catch(() => null),
-        api('/api/admin/backups').catch(() => null), api('/api/admin/2fa').catch(() => null),
-        api('/api/admin/visits').catch(() => null),
+      const [st, backups, totp, wd, rm, us] = await Promise.all([
+        api('/api/admin/stats'), api('/api/admin/backups').catch(() => null), api('/api/admin/2fa').catch(() => null),
+        api('/api/admin/withdrawals').catch(() => null), api('/api/admin/revolut-merchant').catch(() => null), api('/api/admin/users').catch(() => null),
       ]);
-      state.stats = s;
-      main.innerHTML = dashboard(s, settle, backups, totp, visits);
-      applyVisitBars();
-      // "Online now" refreshes on its own while the Painel is open.
-      clearInterval(state.visitsTimer);
-      state.visitsTimer = setInterval(async () => {
-        const box = $('#visitsPanel');
-        if (!box || state.tab !== 'painel') { clearInterval(state.visitsTimer); return; }
-        const v = await api('/api/admin/visits').catch(() => null);
-        if (v) { box.outerHTML = visitsPanel(v); applyVisitBars(); }
-      }, 30_000);
+      state.stats = st;
+      main.innerHTML = systemPage(st, backups, totp, wd?.revolut, rm, us?.junk || []);
     }
     else if (tab === 'equipa') main.innerHTML = adminTeam(await api('/api/admin/staff'));
     else if (tab === 'novo') main.innerHTML = adminNewEvent();
@@ -1250,50 +1245,7 @@ async function loadTab() {
       main.innerHTML = marketCatalog(cat);
     }
     else if (tab === 'ligas') { lastLeagues = await api('/api/admin/leagues'); main.innerHTML = adminLeagues(lastLeagues); }
-    else if (tab === 'liquidacao') main.innerHTML = adminSettlement(await api('/api/admin/settlement'));
-    else if (tab === 'promocoes') {
-      const [pr, fsp, rc] = await Promise.all([api('/api/admin/promotions'), api('/api/admin/fs-promotions'), api('/api/admin/races').catch(() => null)]);
-      main.innerHTML = (rc ? racesPanel(rc) : '') + fsPromosPanel(fsp.promotions) + adminPromos(pr);
-    }
-    else if (tab === 'risco') main.innerHTML = adminRisk(await api('/api/admin/risk'));
-    else if (tab === 'telegram') main.innerHTML = adminTelegram(await api('/api/admin/telegram'));
-    else if (tab === 'auditoria') main.innerHTML = adminAudit(await api('/api/admin/audit'));
-    else if (tab === 'campanhas') { main.innerHTML = adminCampaigns(await api('/api/admin/campaigns')); campaignCount(); }
-    else if (tab === 'afiliados') {
-      const [a, c, l, h] = await Promise.all([api(`/api/admin/affiliates?q=${encodeURIComponent(state.affQ || '')}`), api('/api/admin/affiliates/commissions'), api('/api/admin/affiliates/audit'), api('/api/admin/affiliates/revshare/history')]);
-      main.innerHTML = adminAffiliates(a, c, l, h);
-    }
-    else if (tab === 'levantamentos') {
-      const [{ withdrawals, revolut: rv }, rm] = await Promise.all([api('/api/admin/withdrawals'), api('/api/admin/revolut-merchant').catch(() => null)]);
-      state.revolutOn = !!rv?.configured;
-      const rvPanel = `<div class="panel rv-panel"><h3>Revolut Business ${rv?.configured ? `<span class="pill won">LIGADA · ${rv.environment === 'production' ? 'produção' : 'sandbox'}</span>` : '<span class="pill void">NÃO CONFIGURADA</span>'}</h3>
-        <p class="muted">${rv?.configured
-          ? `Levantamentos de ${money(rv.autoMin)} a ${money(rv.autoMax)} são pagos automaticamente para o IBAN do jogador. Os restantes ficam aqui: “Aprovar e pagar” envia pela Revolut. ${rv.webhook ? 'Webhook configurado.' : '⚠ Falta REVOLUT_WEBHOOK_SIGNING_SECRET: o estado “Pago” só chega pelo webhook.'}`
-          : 'Defina no Railway → Variables: REVOLUT_ENVIRONMENT, REVOLUT_CLIENT_ID, REVOLUT_JWT_ISSUER, REVOLUT_PRIVATE_KEY, REVOLUT_REFRESH_TOKEN, REVOLUT_PAYOUT_ACCOUNT_ID e REVOLUT_WEBHOOK_SIGNING_SECRET (as mesmas do Bet62Novo). Enquanto não estiver ligada, aprove só depois de fazer a transferência à mão.'}</p>
-        ${rv ? rvDiagnostics(rv.diagnostics) : ''}</div>`;
-      const payout = (w) => (w.payout === 'paid' ? '<span class="pill won">Pago (Revolut)</span>' : w.payout === 'processing' ? '<span class="pill open">A pagar (Revolut)</span>'
-        : w.payout === 'failed' ? `<span class="pill lost">Revolut falhou</span><br><small class="muted">${esc(w.payoutError || '')}</small>` : '');
-      const acts = (w) => (w.status === 'pending' ? `<div class="form-actions">${state.revolutOn ? `<button class="primary-btn btn-sm" data-action="wd-approve" data-id="${w.id}">Aprovar e pagar</button><button class="ghost-btn btn-sm" data-action="wd-manual" data-id="${w.id}">Pago à mão</button>` : `<button class="primary-btn btn-sm" data-action="wd-approve" data-id="${w.id}">Aprovar</button>`}<button class="danger-btn btn-sm" data-action="wd-reject" data-id="${w.id}">Rejeitar</button></div>`
-        : w.status === 'approved' && state.revolutOn && !w.payout ? `<button class="ghost-btn btn-sm" data-action="wd-pay" data-id="${w.id}">Pagar pela Revolut</button>` : esc(fmtDateTime(w.decidedAt)));
-      main.innerHTML = rvPanel + rvMerchantPanel(rm) + (withdrawals.length ? `<div class="table-wrap"><table><thead><tr><th>Data</th><th>Jogador</th><th>IBAN</th><th class="num">Valor</th><th>Estado</th><th></th></tr></thead><tbody>
-        ${withdrawals.map((w) => `<tr><td>${esc(fmtDateTime(w.createdAt))}</td><td>${esc(w.user)}<br><small class="muted">${esc(w.email)}</small></td><td>${esc(w.iban)}</td><td class="num">${money(w.amount)}</td>
-          <td><span class="pill ${w.status}">${STATUS_LABEL[w.status]}</span> ${payout(w)}</td>
-          <td>${acts(w)}</td></tr>`).join('')}
-      </tbody></table></div>` : '<div class="panel empty">Sem pedidos de levantamento.</div>');
-    } else if (tab === 'apostas') {
-      const onlyOpen = state.betsFilter === 'open';
-      const [{ bets }, co] = await Promise.all([api(`/api/admin/bets${onlyOpen ? '?status=open' : ''}`), api('/api/admin/cashout')]);
-      const filter = `<div class="form-actions bets-filter"><button class="${onlyOpen ? 'ghost-btn' : 'primary-btn'} btn-sm" data-action="bets-filter" data-filter="all">Todas</button>
-        <button class="${onlyOpen ? 'primary-btn' : 'ghost-btn'} btn-sm" data-action="bets-filter" data-filter="open">Em aberto (liquidar manualmente)</button></div>`;
-      main.innerHTML = cashoutPanel(co) + filter + (bets.length ? bets.map((b) => betCard(b, { showUser: true, settle: true })).join('') : `<div class="panel empty">${onlyOpen ? 'Sem bilhetes em aberto.' : 'Sem apostas.'}</div>`);
-    } else if (tab === 'utilizadores') {
-      if (state.userDetail) {
-        main.innerHTML = userDetailView(await api(`/api/admin/users/${state.userDetail}`));
-      } else {
-        const { users, kycPending, junk } = await api('/api/admin/users');
-        main.innerHTML = kycPendingPanel(kycPending) + junkPanel(junk) + usersTable(users) + novoPanel();
-      }
-    } else {
+    else {
       const { events } = await api('/api/admin/events');
       main.innerHTML = events.length ? events.map(adminEventCard).join('') : '<div class="panel empty">Sem eventos. Crie um em "Novo evento".</div>';
     }

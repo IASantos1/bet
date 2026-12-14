@@ -590,7 +590,7 @@ export function createApp(db, {
   // promotions, campaigns, affiliates, Telegram and its own two-step sign-in. Never the feeds, markets,
   // leagues, casino set-up, backups, maintenance or the team.
   const OPS_PATHS = new RegExp('^/(?:' + [
-    'stats', 'visits', 'alerts', 'audit', 'cashout', 'races', 'casino/search',
+    'stats', 'visits', 'alerts', 'audit', 'cashout', 'races', 'casino/search', 'casino-rewards/(?:config|reset-test)',
     'settlement(?:/run)?', 'bets(?:/\\d+/(?:settle|reopen))?', 'risk(?:/[\\w/-]+)?',
     'users(?:/\\d+(?:/(?:balance|ban|freebet|free-spins|kyc|promo-block))?)?', 'kyc/\\d+(?:/file)?',
     '(?:bonuses|freebets)/\\d+/cancel', 'free-spins/\\d+/(?:cancel|audit)', 'events/\\d+/(?:result|cancel|special)',
