@@ -3197,9 +3197,9 @@ export function createApp(db, {
     skipPush: adminAlerts ? ['winhouse'] : [], // WinHouse outages are already pushed by the admin alerts
   });
   app.locals.feedWatch = feedWatch;
-  // BETBY games that left the feed without "ended" and nobody bet on: closed by themselves every 10 minutes.
+  // Games stuck "live" that nobody bet on (any source): closed by themselves every 10 minutes.
   app.locals.startStuckFix = () => {
-    const run = () => { try { fixStuck(db, { sources: ['betby'], log: (m) => console.log(`[presos] ${m}`) }); } catch (err) { console.warn(`[presos] ${err.message}`); } };
+    const run = () => { try { fixStuck(db, { log: (m) => console.log(`[presos] ${m}`) }); } catch (err) { console.warn(`[presos] ${err.message}`); } };
     setTimeout(run, 90_000).unref?.();
     setInterval(run, 10 * 60_000).unref?.();
   };
@@ -3334,7 +3334,7 @@ export function createApp(db, {
       },
     },
     corrigir_jogos_presos: {
-      description: 'Jogos presos “ao vivo” (começaram há mais de 5 h; o fornecedor deixou de os enviar). Com confirmar=false mostra o que há e o que seria feito; '
+      description: 'Jogos presos “ao vivo” (o fornecedor deixou de os enviar ou marcou-os como terminados/incompletos, ou já passaram da duração do desporto). Com confirmar=false mostra o que há e o que seria feito; '
         + 'com confirmar=true FECHA os que não têm apostas (como terminados; nada é pago nem cobrado). Só usa confirmar=true depois de a pessoa dizer claramente que sim '
         + 'nesta conversa. Os que têm apostas NUNCA são fechados com resultado inventado: ficam em Operação → Liquidação para alguém pôr o resultado real.',
       parameters: { type: 'object', properties: { confirmar: { type: 'boolean' } }, required: ['confirmar'], additionalProperties: false },

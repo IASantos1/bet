@@ -168,19 +168,13 @@ tried first.
 
 ## Games stuck "live" (Jarvis can fix them)
 
-A provider sometimes stops sending a game without the "ended" signal; our copy stayed "live" for ever (hidden from
-the site). `server/stuckfix.js`: a game is stuck when it started over 5 h ago and the provider no longer sends it
-(or it started over 12 h ago). Those WITHOUT open bets are closed as finished — by themselves every 10 minutes for
-BETBY, or on request: Jarvis's tool `corrigir_jogos_presos` first shows what it found, and only after the person
-confirms in the conversation closes them (all sources). Games WITH open bets are never closed with an invented score:
-they stay in Operação → Liquidação for the real result (or the usual automatic void 72 h after the start).
-Routes: `GET/POST /api/admin/fix/stuck`. The watchdog no longer counts games the provider stopped sending as
-"live without updates".
-
-## Team badges on the banners
-
-The banner takes each team's badge from: the feed (BETBY / WinHouse), GOAL API (football), the badge already kept
-from API-Football / TheSportsDB (`teamlogos.js`) — and when none is known yet, it is looked up at that moment
-(`teamLogos.fetchNow`: TheSportsDB, then API-Football — basketball, ice hockey… — within API_FOOTBALL_KEY's daily
-quota). Badges kept on our server (`/team-logo/<id>`) are read directly (they were ignored before, which is why
-basketball posters came without crests). For other sports the league emblem (NBA, NHL…) comes from API-Sports too.
+A provider sometimes stops sending a game without the "ended" signal, and games left from a provider that is no
+longer the main one (WinHouse's after the switch to BETBY) are imported by nothing; our copies stayed "live" for ever.
+`server/stuckfix.js` (`isStuck`): still live and either dropped/flagged by the provider (left the feed, or a WinHouse
+review note: incomplete, retirement…) at least 3 h after the start, or older than its sport can last (football,
+basketball, hockey 4 h; futsal, handball 3 h; volleyball 5 h; tennis 8 h; anything else 12 h) — unless the provider
+is still updating it and it is under 12 h. Those WITHOUT open bets are closed as finished (any source): by themselves
+every 10 minutes, with the "Fechar jogos sem apostas" button in Operação → Liquidação, or by Jarvis
+(`corrigir_jogos_presos`, after the person confirms). Games WITH open bets are never closed with an invented score:
+they stay in Liquidação for the real result (or the usual automatic void 72 h after the start).
+Routes: `GET/POST /api/admin/fix/stuck`.

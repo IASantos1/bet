@@ -727,6 +727,7 @@ VIEWS.liquidacao = async () => {
     <div class="notice blue">${ic('bolt')}<div>A liquidação é automática quando o jogo termina. Aqui ficam só os jogos sem resultado do fornecedor ou com mercados que precisam de decisão.
       ${s.lastRun ? `Última verificação: ${esc(dt(s.lastRun))}.` : ''}</div></div>
     <div class="toolbar">${tabsBar('settle', [['queue', 'Por decidir', queue.length], ['history', 'Histórico', history.length]], 'queue')}<span class="grow"></span>
+      ${queue.some((e) => e.status === 'live' && !e.openBets) ? `<button class="btn" data-act="fix-stuck" title="Jogos ao vivo que já acabaram e em que ninguém apostou">${ic('check', 16)} Fechar jogos sem apostas</button>` : ''}
       <button class="btn" data-act="settle-run">${ic('refresh', 16)} Verificar agora</button></div>
     ${tab === 'queue'
       ? (queue.length ? queue.map((e) => (e.specials?.length ? special(e) : normal(e))).join('') : `<div class="card"><div class="all-clear">${ic('check')} Nada por decidir.</div></div>`)
@@ -1429,6 +1430,16 @@ const ACTS = {
   'ai-open'() { S.ai.open = true; renderAi(); $('#aiInput')?.focus(); },
   'ai-close'() { S.ai.open = false; if (S.ai.rec) S.ai.rec.stop(); callEnd(); renderAi(); },
   'call-start'() { callStart(); },
+  async 'fix-stuck'(el) {
+    await withBtn(el, async () => {
+      const p = await api(A('/fix/stuck'));
+      if (!p.semApostas) { toast('Nada para fechar', p.comApostas ? `${p.comApostas} jogo(s) com apostas precisam do resultado real.` : 'Os restantes ainda podem estar a decorrer.'); return; }
+      if (!await confirmBox(`Fechar ${p.semApostas} jogo(s) sem apostas?`, 'Já acabaram (o fornecedor deixou de os enviar ou passaram da duração do jogo) e ninguém apostou neles: saem da lista como terminados. Nada é pago nem cobrado. Os jogos com apostas ficam para liquidar com o resultado real.', 'Fechar')) return;
+      const r = await api(A('/fix/stuck'), { method: 'POST', body: {} });
+      toast('Jogos fechados', `${r.fechados} fechado(s)${r.comApostas ? ` · ${r.comApostas} com apostas continuam aqui` : ''}.`);
+      load();
+    });
+  },
   'feed-ask'() { S.ai.open = true; renderAi(); aiAsk('O que se passa com os fornecedores de dados? Explica o problema e o que devo verificar.'); },
   'call-end'() { callEnd(); },
   'call-orb'() { const c = S.call; if (c?.state === 'speak') { c.player.pause(); callSet('listen'); callRecord(); } else if (c?.state === 'muted') ACTS['call-mute'](); },
