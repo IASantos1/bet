@@ -133,4 +133,7 @@ transcribes it (`gpt-4o-mini-transcribe`, then `gpt-transcribe` / `whisper-1`) a
 conversation: the microphone stays open, the browser detects when the person stops talking (~1.1 s of silence), and
 `POST /api/admin/assistant/talk` transcribes it, asks the assistant in voice mode (short spoken answers, no lists or
 links) and returns the answer's audio in the same reply; the panel plays it and listens again. Talking over the answer
-(or tapping the circle) interrupts it. Nothing is sent while nobody talks. Uses the same OPENAI_API_KEY; the text model is the one in the Instagram configuration.
+(or tapping the circle) interrupts it. Nothing is sent while nobody talks. Asked to create something, it does it: `criar_imagem_promocao`
+(new, or `alterar_ultima` to change the last studio image), `ver_criacoes` (status) and `enviar_imagem_para_aprovacao`
+(the last verified studio image into "Para aprovar" — not published). During a call the panel follows a studio request,
+shows the picture when it is ready and says so. Uses the same OPENAI_API_KEY; the text model is the one in the Instagram configuration.

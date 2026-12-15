@@ -437,8 +437,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 }
 /* Conversation by voice: a big circle that reacts to the voice, the last exchange, and the call buttons. */
 .ai-call-btn { padding: 6px 10px; }
-.call { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px 20px; overflow-y: auto; text-align: center; }
-.call-orb { --lvl: 0; position: relative; width: 168px; height: 168px; border-radius: 50%; border: 0; cursor: pointer; color: #fff;
+.call { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 24px 20px; overflow-y: auto; text-align: center; }
+.call-orb { --lvl: 0; position: relative; flex: none; width: 168px; height: 168px; border-radius: 50%; border: 0; cursor: pointer; color: #fff;
   background: radial-gradient(circle at 35% 30%, #8fb0ff, #5b8cff 45%, #7a4dff); box-shadow: 0 18px 50px rgba(91, 140, 255, .45);
   display: grid; place-items: center; transform: scale(calc(1 + var(--lvl) * .14)); transition: transform .08s linear, filter .3s; }
 .call-orb i { position: absolute; inset: -14px; border-radius: 50%; border: 2px solid rgba(122, 162, 255, .35); opacity: calc(.25 + var(--lvl)); }
@@ -474,3 +474,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
   .studio-input textarea { min-width: 0; min-height: 44px; resize: none; }
   .studio-input .btn.primary { width: 46px; height: 46px; padding: 0; justify-content: center; border-radius: 12px; }
 }
+.call-img { display: block; flex: none; width: 150px; aspect-ratio: 9 / 16; border-radius: 12px; overflow: hidden; background: #000; margin-top: 10px; box-shadow: 0 10px 30px rgba(0, 0, 0, .4); }
+.call-img.sq { width: 200px; aspect-ratio: 1; }
+.call-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.call-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+.ai-top.in-call, .ai-fab.in-call { background: linear-gradient(135deg, #2bb673, #1f9e8a); animation: aiPulse 1.4s infinite; }
+.call.has-img .call-orb { width: 84px; height: 84px; } .call.has-img .call-orb svg { width: 26px; height: 26px; } .call.has-img .call-state { margin-top: 6px; font-size: 17px; }
+.call.has-img { gap: 6px; padding-top: 22px; } .call.has-img > .call-hint { display: none; } .call.has-img .call-img { width: 112px; } .call.has-img .call-img.sq { width: 170px; }

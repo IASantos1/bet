@@ -94,3 +94,39 @@ test('in the panel: the site figures reach OpenAI as totals only (no player e-ma
     server.close(); db.close(); globalThis.fetch = realFetch; delete process.env.OPENAI_API_KEY;
   }
 });
+
+test('in the panel: asked to create, it acts — the studio tools (new, change the last one, status, to approval) are offered and answer sensibly', async () => {
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  let step = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (!u.startsWith('https://api.openai.com/')) return realFetch(url, init);
+    const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (!u.endsWith('/v1/responses')) return json({}); // the studio's own work runs in the background
+    const req = JSON.parse(init.body);
+    asked.push(req);
+    const outs = req.input.filter((i) => i.type === 'function_call_output').map((o) => JSON.parse(o.output));
+    if (step === 0 && !outs.length) return json({ output: [{ type: 'function_call', call_id: 'a', name: 'ver_criacoes', arguments: '{}' }, { type: 'function_call', call_id: 'b', name: 'enviar_imagem_para_aprovacao', arguments: '{}' }] });
+    step += 1;
+    return json({ output: [message(outs.map((o) => o.mensagem || `estudio:${o.estudio?.length}`).join(' | '))] });
+  };
+  process.env.OPENAI_API_KEY = 'sk-test';
+  const { createApp } = await import('../server/app.js');
+  const db = openDb(':memory:');
+  seed(db);
+  const server = createApp(db, { loginAttempts: 100 }).listen(0);
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const login = await realFetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'admin@classicbet.local', password: 'admin12345' }) });
+    const Cookie = login.headers.get('set-cookie').split(';')[0];
+    const r = await (await realFetch(`${base}/api/admin/assistant/ask`, { method: 'POST', headers: { Cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'Já está pronta? Manda para aprovação.' }] }) })).json();
+    assert.equal(r.text, 'estudio:0 | Ainda não há imagens no Estúdio.');
+    const names = asked[0].tools.filter((t) => t.type === 'function').map((t) => t.name);
+    for (const n of ['criar_imagem_promocao', 'ver_criacoes', 'enviar_imagem_para_aprovacao']) assert.ok(names.includes(n), n);
+    assert.ok(asked[0].tools.find((t) => t.name === 'criar_imagem_promocao').parameters.properties.alterar_ultima);
+    assert.match(asked[0].instructions, /FAZ logo/);
+  } finally {
+    server.close(); db.close(); globalThis.fetch = realFetch; delete process.env.OPENAI_API_KEY;
+  }
+});

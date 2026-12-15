@@ -3270,11 +3270,38 @@ export function createApp(db, {
         : { ok: false, mensagem: 'Já está a correr uma análise.' }),
     },
     criar_imagem_promocao: {
-      description: 'Pede ao Estúdio IA uma imagem de promoção (ex.: “Story do 1.º depósito: 20 € dá 100 free spins, fundo dourado”). Fica na conversa do Estúdio para rever e enviar para aprovação.',
-      parameters: { type: 'object', properties: { pedido: { type: 'string' } }, required: ['pedido'], additionalProperties: false },
-      run: ({ pedido }, { actor }) => {
-        const r = studio.send(null, String(pedido || ''), { actor });
-        return { ok: true, mensagem: 'Pedido enviado ao Estúdio IA (1–2 min).', acao: { pagina: 'instagram', tab: 'criar', chat: r.chatId, texto: 'Abrir o Estúdio IA' } };
+      description: 'Pede ao Estúdio IA uma imagem de promoção (ex.: “Story do 1.º depósito: 20 € dá 100 free spins, fundo dourado”). '
+        + 'Para mudar a última imagem criada (“muda o fundo para azul”, “põe o texto maior”) usa alterar_ultima=true. Fica no Estúdio para rever.',
+      parameters: { type: 'object', properties: { pedido: { type: 'string' }, alterar_ultima: { type: 'boolean', description: 'true = alterar a última imagem/conversa do Estúdio em vez de começar uma nova' } }, required: ['pedido'], additionalProperties: false },
+      run: ({ pedido, alterar_ultima: edit }, { actor }) => {
+        const last = edit ? studio.chats()[0] : null;
+        if (last?.working) return { ok: false, mensagem: 'A última imagem ainda está a ser feita; espera um pouco.' };
+        const r = studio.send(last ? last.id : null, String(pedido || ''), { actor });
+        return { ok: true, mensagem: `${last ? 'Alteração pedida' : 'Pedido enviado'} ao Estúdio IA (1–2 min). Aviso quando estiver pronta.`, acao: { pagina: 'instagram', tab: 'criar', chat: r.chatId, texto: 'Abrir o Estúdio IA' } };
+      },
+    },
+    ver_criacoes: {
+      description: 'Estado das últimas imagens pedidas ao Estúdio IA (a fazer, pronta, textos verificados, já na fila de aprovação) e quantas publicações esperam aprovação.',
+      run: () => ({
+        estudio: studio.chats().slice(0, 3).map((c) => {
+          const m = studio.chat(c.id).messages.filter((x) => x.role === 'assistant').pop();
+          return { conversa: c.title, a_fazer: c.working, ultima_resposta: String(m?.text || '').slice(0, 300), imagem_pronta: !!m?.image,
+            textos_verificados: m?.image ? !!m.verify?.ok : null, problemas: m?.verify?.ok ? [] : (m?.verify?.problems || []).slice(0, 3), na_fila_de_aprovacao: !!m?.postId };
+        }),
+        publicacoes_por_aprovar: db.prepare("SELECT COUNT(*) AS n FROM ig_posts WHERE status = 'pending'").get().n,
+      }),
+    },
+    enviar_imagem_para_aprovacao: {
+      description: 'Envia a última imagem pronta do Estúdio IA para a fila “Para aprovar” do Instagram (não publica: uma pessoa aprova depois). Só se os textos da imagem estiverem verificados.',
+      run: (_a, { actor }) => {
+        const c = studio.chats()[0];
+        if (!c) return { ok: false, mensagem: 'Ainda não há imagens no Estúdio.' };
+        if (c.working) return { ok: false, mensagem: 'A imagem ainda está a ser feita.' };
+        const m = studio.chat(c.id).messages.filter((x) => x.role === 'assistant' && x.image).pop();
+        if (!m) return { ok: false, mensagem: 'A última conversa do Estúdio não tem imagem.' };
+        if (m.postId) return { ok: true, mensagem: `Já está na fila de aprovação (#${m.postId}).`, acao: { pagina: 'instagram', tab: 'fila', texto: 'Abrir “Para aprovar”' } };
+        const post = studio.toApproval(m.id, { actor });
+        return { ok: true, mensagem: `Enviada para aprovação (#${post.id}). Ainda não foi publicada.`, acao: { pagina: 'instagram', tab: 'fila', texto: 'Abrir “Para aprovar”' } };
       },
     },
   };

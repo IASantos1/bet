@@ -264,13 +264,14 @@ const aiSave = () => { try { sessionStorage.setItem('ops_ai', JSON.stringify(S.a
 // A little formatting for the answers: **bold**, "- " lists and line breaks (everything escaped first).
 const aiFormat = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^\s*[-•*] (.*)$/gm, '<span class="ai-li">• $1</span>')
   .replace(/\n{2,}/g, '\n').replace(/<\/span>\n/g, '</span>').replace(/\n/g, '<br>');
-const AI_TOOL = { 'pesquisa na web': 'Pesquisa na web', estatisticas_site: 'Estatísticas do site', tarefas_pendentes: 'Tarefas pendentes', jogos_do_site: 'Jogos do site', instagram_conta: 'Conta do Instagram', criar_publicacoes_instagram: 'Análise Instagram', criar_imagem_promocao: 'Estúdio IA' };
-const AI_SUGGEST = ['Como estão as estatísticas de hoje?', 'Quantas pessoas estão no site agora?', 'O que está pendente para tratar?', 'Que jogos grandes há hoje no futebol europeu?', 'Dá-me 5 ideias para ganhar seguidores no Instagram', 'Cria as publicações de hoje para o Instagram'];
+const AI_TOOL = { 'pesquisa na web': 'Pesquisa na web', estatisticas_site: 'Estatísticas do site', tarefas_pendentes: 'Tarefas pendentes', jogos_do_site: 'Jogos do site', instagram_conta: 'Conta do Instagram', criar_publicacoes_instagram: 'Análise Instagram', criar_imagem_promocao: 'Estúdio IA', ver_criacoes: 'Estado das criações', enviar_imagem_para_aprovacao: 'Enviada para aprovação' };
+const AI_SUGGEST = ['Como estão as estatísticas de hoje?', 'Quantas pessoas estão no site agora?', 'O que está pendente para tratar?', 'Que jogos grandes há hoje no futebol europeu?', 'Dá-me 5 ideias para ganhar seguidores no Instagram', 'Cria as publicações de hoje para o Instagram', 'Cria um Story da promoção de 1.º depósito'];
 function renderAi() {
   const box = $('#aiDrawer');
   if (!box) return;
   box.classList.toggle('hidden', !S.ai.open);
   $('.ai-fab')?.classList.toggle('hidden', S.ai.open);
+  document.querySelectorAll('.ai-top, .ai-fab').forEach((b) => b.classList.toggle('in-call', !!S.call)); // a call goes on while you look around
   if (!S.ai.open) return;
   if (S.call) { renderCall(box); return; }
   const msgs = S.ai.messages.map((m, i) => (m.role === 'user' ? `<div class="ai-msg me">${aiFormat(m.content)}</div>`
@@ -362,11 +363,14 @@ function renderCall(box) {
   const c = S.call;
   box.innerHTML = `<div class="ai-head">${ic('phone', 17)}<b class="grow">Conversa por voz</b>
       <button class="btn icon ghost sm" data-act="call-end" title="Terminar" aria-label="Terminar">${ic('x', 17)}</button></div>
-    <div class="call">
+    <div class="call${c.image ? ' has-img' : ''}">
       <button class="call-orb is-${c.state}" id="callOrb" data-act="call-orb" aria-label="${c.state === 'speak' ? 'Interromper' : CALL_STATE[c.state]}"><i></i><span>${ic(c.state === 'muted' ? 'micoff' : c.state === 'speak' ? 'pulse' : c.state === 'think' ? 'bolt' : 'mic', 34)}</span></button>
       <p class="call-state">${CALL_STATE[c.state]}</p>
       <p class="call-hint">${c.state === 'speak' ? 'Pode interromper: basta falar (ou tocar no círculo).' : c.state === 'think' ? (c.heard ? '' : 'A perceber o que disse…') : c.state === 'muted' ? 'Toque no microfone para continuar.' : 'Fale à vontade. Quando parar, eu respondo.'}</p>
       <div class="call-lines">${c.heard ? `<p class="you"><b>Você</b>${esc(c.heard)}</p>` : ''}${c.said ? `<p class="bot"><b>IA</b>${esc(c.said)}</p>` : ''}</div>
+      ${c.watch ? `<p class="call-hint">${ic('refresh', 13)} A criar a imagem… aviso quando estiver pronta.</p>` : ''}
+      ${c.image ? `<a class="call-img${c.image.format === 'feed' ? ' sq' : ''}" href="${esc(c.image.url)}" target="_blank" rel="noopener"><img src="${esc(c.image.url)}" alt="Imagem criada"></a>` : ''}
+      ${c.actions?.length ? `<div class="call-acts">${c.actions.map((a, j) => `<button class="btn sm" data-act="ai-action" data-i="${c.msgIndex}" data-j="${j}">${esc(a.texto || 'Abrir')}</button>`).join('')}</div>` : ''}
     </div>
     <div class="call-ctl">
       <button class="btn icon call-mute${c.state === 'muted' ? ' on' : ''}" data-act="call-mute" title="${c.state === 'muted' ? 'Ligar microfone' : 'Desligar microfone'}" aria-label="Microfone">${ic(c.state === 'muted' ? 'micoff' : 'mic', 20)}</button>
@@ -395,7 +399,7 @@ async function callStart() {
 function callEnd() {
   const c = S.call; if (!c) return;
   S.call = null;
-  clearInterval(c.timer);
+  clearInterval(c.timer); clearInterval(c.watch?.timer);
   if (c.rec && c.rec.state !== 'inactive') { c.rec.discard = true; c.rec.stop(); }
   c.player.pause();
   c.stream.getTracks().forEach((t) => t.stop());
@@ -424,6 +428,7 @@ function callTick() {
   const orb = $('#callOrb');
   if (orb) orb.style.setProperty('--lvl', String(Math.min(1, lvl * 9).toFixed(3)));
   const thr = Math.max(0.018, c.noise * 3);
+  if (c.state === 'listen' && c.notice && !c.speech) { const t = c.notice; c.notice = ''; callSay(t); return; }
   if (c.state === 'listen' && c.rec) {
     if (!c.speech) c.noise = c.noise * 0.97 + Math.min(lvl, 0.05) * 0.03; // learn the room's noise
     if (lvl > thr) { c.loud += 1; c.voiceAt = Date.now(); } else c.loud = 0;
@@ -450,6 +455,9 @@ async function callSend(blob) {
     S.ai.messages.push({ role: 'assistant', content: r.text, sources: r.sources || [], used: r.used || [], actions: r.actions || [] });
     aiSave();
     c.heard = r.heard; c.said = r.text;
+    c.actions = r.actions || []; c.msgIndex = S.ai.messages.length - 1;
+    const made = c.actions.find((a) => a.chat);
+    if (made) callWatch(made.chat);
     if (!r.audio) { callSet('listen'); callRecord(); return; }
     const bytes = Uint8Array.from(atob(r.audio), (ch) => ch.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
@@ -462,6 +470,46 @@ async function callSend(blob) {
     c.said = `Não foi possível: ${err.message}`;
     callSet('listen'); callRecord();
   }
+}
+// Something was asked of the AI studio: follow it, show the picture here when it is ready and say so.
+function callWatch(chatId) {
+  const c = S.call; if (!c) return;
+  clearInterval(c.watch?.timer);
+  const since = Date.now();
+  const check = async () => {
+    if (S.call !== c) return;
+    if (Date.now() - since > 5 * 60_000) { clearInterval(c.watch?.timer); c.watch = null; renderAi(); return; }
+    try {
+      const chat = await api(A(`/ig-content/studio/${chatId}`));
+      if (chat.working || S.call !== c) return;
+      clearInterval(c.watch?.timer); c.watch = null;
+      const m = chat.messages.filter((x) => x.role === 'assistant').pop();
+      let say;
+      if (m?.image) {
+        c.image = { url: m.image, format: m.format };
+        say = m.verify?.ok ? 'A imagem está pronta, já a pode ver aqui. Quer que mude alguma coisa ou que a envie para aprovação?'
+          : 'A imagem está pronta, mas alguns textos não conferem com a promoção. Quer que a corrija?';
+      } else say = String(m?.text || 'O Estúdio respondeu sem imagem; veja no Estúdio IA.').slice(0, 600);
+      S.ai.messages.push({ role: 'assistant', content: say, actions: [{ pagina: 'instagram', tab: 'criar', chat: chatId, texto: 'Abrir o Estúdio IA' }] }); aiSave();
+      c.actions = S.ai.messages[S.ai.messages.length - 1].actions; c.msgIndex = S.ai.messages.length - 1;
+      c.notice = say; renderAi();
+    } catch { /* tries again */ }
+  };
+  c.watch = { timer: setInterval(check, 5000) };
+}
+async function callSay(text) { // the assistant speaks first (e.g. "the picture is ready"), then listens again
+  const c = S.call; if (!c) return;
+  if (c.rec && c.rec.state !== 'inactive') { c.rec.discard = true; c.rec.stop(); }
+  c.said = text; c.heard = ''; callSet('think');
+  try {
+    const res = await fetch(A('/assistant/speak'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    if (!res.ok || S.call !== c) throw new Error('voz');
+    const url = URL.createObjectURL(await res.blob());
+    c.player.onended = () => { URL.revokeObjectURL(url); if (S.call === c && c.state === 'speak') { callSet('listen'); callRecord(); } };
+    c.player.src = url;
+    callSet('speak');
+    await c.player.play();
+  } catch { if (S.call === c) { callSet('listen'); callRecord(); } }
 }
 
 document.addEventListener('keydown', (e) => {
