@@ -3165,7 +3165,11 @@ export function createApp(db, {
   admin.post('/ig-content/posts/:id/retry', igWrap(async (req, res) => { const post = await igc.publish(igId(req), { actor: who(req) }); res.json({ post: { id: post.id, status: post.status, error: post.error, permalink: post.permalink }, ...igc.overview() }); }));
   admin.post('/ig-content/posts/:id/reject', igWrap(async (req, res) => { igc.reject(igId(req), { actor: who(req), reason: String(req.body?.reason || '') }); res.json(igc.overview()); }));
   admin.post('/ig-content/posts/:id/caption', igWrap(async (req, res) => { igc.editCaption(igId(req), String(req.body?.caption || ''), { actor: who(req) }); res.json(igc.overview()); }));
-  admin.post('/ig-content/posts/:id/redo', igWrap(async (req, res) => { await igc.redo(igId(req), { actor: who(req) }); res.json(igc.overview()); }));
+  admin.post('/ig-content/posts/:id/redo', igWrap(async (req, res) => {
+    const style = ['crests', 'players'].includes(req.body?.style) ? req.body.style : null;
+    await igc.redo(igId(req), { actor: who(req), style });
+    res.json(igc.overview());
+  }));
   // ---------- AI studio: a chat with OpenAI that makes promotion images (igstudio.js) ----------
   const studio = createIgStudio(db, {
     openai: igcOpenAI, igContent: igc,
@@ -3233,6 +3237,7 @@ export function createApp(db, {
     if (p === '30dias') return { from: new Date(t - 30 * 86_400_000).toISOString(), to: new Date(t + 1000).toISOString(), label: 'últimos 30 dias' };
     return { from: today, to: new Date(t + 1000).toISOString(), label: 'hoje (desde as 00:00 de Lisboa)' };
   };
+  const STYLE_OF = { so_emblemas: 'crests', com_atletas: 'players' };
   const assistantTools = {
     estatisticas_site: {
       description: 'Números do site num período: registos, utilizadores online agora, visitas, depósitos, levantamentos, apostas desportivas, casino, receita bruta, saldos. Só totais.',
@@ -3314,10 +3319,23 @@ export function createApp(db, {
       },
     },
     criar_publicacoes_instagram: {
-      description: 'Começa agora uma análise dos jogos do site que cria publicações (Stories) para o Instagram. Ficam à espera de aprovação; nada é publicado.',
-      run: (_a, { actor }) => (igc.analyseInBackground({ trigger: 'assistente', actor })
-        ? { ok: true, mensagem: 'Análise iniciada (1–2 min). As publicações aparecem em Instagram → Para aprovar.', acao: { pagina: 'instagram', tab: 'fila', texto: 'Abrir “Para aprovar”' } }
+      description: 'Começa agora uma análise dos jogos do site que cria publicações (Stories) para o Instagram. Ficam à espera de aprovação; nada é publicado. '
+        + 'estilo: "so_emblemas" = cartaz só com os emblemas dos clubes, sem pessoas; "com_atletas" = com dois atletas fictícios; omitido = o da Configuração.',
+      parameters: { type: 'object', properties: { estilo: { type: 'string', enum: ['so_emblemas', 'com_atletas'] } }, additionalProperties: false },
+      run: ({ estilo } = {}, { actor }) => (igc.analyseInBackground({ trigger: 'assistente', actor, style: STYLE_OF[estilo] || null })
+        ? { ok: true, mensagem: `Análise iniciada (1–2 min)${estilo ? `, cartazes ${estilo === 'so_emblemas' ? 'só com emblemas' : 'com atletas'}` : ''}. As publicações aparecem em Instagram → Para aprovar.`, acao: { pagina: 'instagram', tab: 'fila', texto: 'Abrir “Para aprovar”' } }
         : { ok: false, mensagem: 'Já está a correr uma análise.' }),
+    },
+    refazer_cartazes: {
+      description: 'Refaz os cartazes das publicações de jogos que estão em “Para aprovar”, com o estilo pedido ("so_emblemas" = só emblemas, sem pessoas; "com_atletas"). '
+        + 'Cada cartaz custa uma imagem da OpenAI. Pode indicar o número (id) de uma publicação; sem id refaz todas as que esperam aprovação (até 8).',
+      parameters: { type: 'object', properties: { estilo: { type: 'string', enum: ['so_emblemas', 'com_atletas'] }, id: { type: 'integer' } }, required: ['estilo'], additionalProperties: false },
+      run: ({ estilo, id }, { actor }) => {
+        const ids = id ? [Number(id)] : db.prepare("SELECT id FROM ig_posts WHERE status = 'pending' AND COALESCE(kind, 'game') <> 'promo' ORDER BY id DESC LIMIT 8").all().map((r) => r.id);
+        if (!ids.length) return { ok: false, mensagem: 'Não há publicações de jogos à espera de aprovação.' };
+        (async () => { for (const x of ids) { try { await igc.redo(x, { actor, style: STYLE_OF[estilo] }); } catch (err) { console.warn(`[jarvis] refazer ${x}: ${err.message}`); } } })();
+        return { ok: true, mensagem: `A refazer ${ids.length} cartaz(es) ${estilo === 'so_emblemas' ? 'só com emblemas' : 'com atletas'} (1–2 min cada). Aparecem em Instagram → Para aprovar.`, acao: { pagina: 'instagram', tab: 'fila', texto: 'Abrir “Para aprovar”' } };
+      },
     },
     criar_imagem_promocao: {
       description: 'Pede ao Estúdio IA uma imagem de promoção (ex.: “Story do 1.º depósito: 20 € dá 100 free spins, fundo dourado”). '

@@ -44,7 +44,9 @@ export const IG_DEFAULTS = Object.freeze({
   model: '',
   format: 'story', // 'story' (9:16, Instagram Stories) | 'feed' (4:5 post)
   design: 'ai', // 'ai': OpenAI draws the whole poster (then checked against the data) | 'template': our layout
-  aiArt: true, // template design: the scene behind it drawn by OpenAI (two fictional players); off = the stadium
+  aiArt: true, // template design: the scene behind it drawn by OpenAI; off = the stadium
+  // What the AI pictures show: 'crests' = only the clubs' crests, no people at all; 'players' = two fictional athletes.
+  posterStyle: 'crests',
   imageModel: '',
   // OpenAI credits: the quality of the AI pictures (high ≈ 3–4× the cost of medium) and daily caps.
   imageQuality: 'high',
@@ -123,6 +125,7 @@ export function igConfig(db) {
   c.format = c.format === 'feed' ? 'feed' : 'story';
   c.design = c.design === 'template' ? 'template' : 'ai';
   c.aiArt = c.aiArt !== false;
+  c.posterStyle = c.posterStyle === 'players' ? 'players' : 'crests';
   c.imageQuality = ['low', 'medium', 'high'].includes(c.imageQuality) ? c.imageQuality : IG_DEFAULTS.imageQuality;
   c.maxImagesPerDay = num(c.maxImagesPerDay, 0, 500, IG_DEFAULTS.maxImagesPerDay);
   c.maxTextPerDay = num(c.maxTextPerDay, 0, 5000, IG_DEFAULTS.maxTextPerDay);
@@ -133,7 +136,7 @@ export function saveIgConfig(db, input, { canAuto = false } = {}) {
   const cur = igConfig(db);
   const next = { ...cur };
   for (const k of ['enabled', 'aiArt']) if (input?.[k] !== undefined) next[k] = !!input[k];
-  for (const k of ['postsPerRun', 'hoursAhead', 'minLeadMinutes', 'maxAgeHours', 'model', 'format', 'imageModel', 'design', 'imageQuality', 'maxImagesPerDay', 'maxTextPerDay']) if (input?.[k] !== undefined) next[k] = input[k];
+  for (const k of ['postsPerRun', 'hoursAhead', 'minLeadMinutes', 'maxAgeHours', 'model', 'format', 'imageModel', 'design', 'imageQuality', 'maxImagesPerDay', 'maxTextPerDay', 'posterStyle']) if (input?.[k] !== undefined) next[k] = input[k];
   if (Array.isArray(input?.times)) next.times = input.times;
   if (Array.isArray(input?.sports)) next.sports = input.sports;
   if (input?.mode !== undefined) {
@@ -291,13 +294,23 @@ const kitWords = (kit, garment = 'shirt') => {
   if (kind === 'stripes' && colourName(c)) return `${a} and ${colourName(c)} vertical-striped ${garment}`;
   return `${a} ${garment}${b && b !== a ? ` with ${b} details` : ''}`;
 };
+const SPORT_EN = { futebol: 'football', basquetebol: 'basketball', tenis: 'tennis', hoquei: 'ice hockey' };
+const emptyScene = (sp) => sp.scene.replace(/\bpacked\s+/, '').replace(/^a ([aeiou])/i, 'an $1');
 /** The prompt for the scene: no text, no badges, no real people — the real data is drawn on top by igbanner.js. */
-export function artPrompt(homeKit, awayKit, sport = 'futebol') {
+export function artPrompt(homeKit, awayKit, sport = 'futebol', style = 'players') {
   const sp = IG_SPORTS[sport] || IG_SPORTS.futebol;
+  if (style !== 'players') {
+    return [
+      `Premium ${SPORT_EN[sport] || 'football'} match-day poster background, vertical, photorealistic, cinematic.`,
+      `${emptyScene(sp)[0].toUpperCase()}${emptyScene(sp).slice(1)}, EMPTY — absolutely no people: no players, athletes, fans, faces, bodies or silhouettes.`,
+      'Blue floodlights, light beams, haze, sparkles and bokeh; the upper half glows for two club crests to be placed on it; the lower 40% fades into dark, left clear for graphics.',
+      'Absolutely no text, letters, numbers, logos or crests anywhere in the image. High contrast, ultra detailed.',
+    ].join(' ');
+  }
   const h = kitWords(homeKit, sp.kit) || `a light-coloured ${sp.kit}`;
   const a = kitWords(awayKit, sp.kit) || `a dark-coloured ${sp.kit}`;
   return [
-    `Premium ${sport === 'futebol' ? 'football' : sp.label.toLowerCase()} match-day poster artwork, vertical, photorealistic, cinematic sports-campaign style.`,
+    `Premium ${SPORT_EN[sport] || 'football'} match-day poster artwork, vertical, photorealistic, cinematic sports-campaign style.`,
     `Two different fictional professional ${sp.players} (invented people, not resembling any real athlete or celebrity), heroic low-angle portraits from the chest up, standing side by side and slightly turned towards each other, confident serious expressions looking into the distance: the one on the left wears ${h}, the one on the right wears ${a}.`,
     `Behind them ${sp.scene} with blue lights, light beams, haze, sparkles and bokeh.`,
     'Plain shirts with no club badges, no crests, no logos, no sponsors, no numbers, no names. Absolutely no text, letters, numbers or logos anywhere in the image.',
@@ -321,20 +334,22 @@ export function posterFacts(cand, stats, now = Date.now()) {
   };
 }
 /** The prompt for the full poster (the reference pictures: 1st the home crest, 2nd the away crest, when given). */
-export function posterPrompt(f, { homeKit, awayKit, crests = false, leagueEmblem = false } = {}) {
+export function posterPrompt(f, { homeKit, awayKit, crests = false, leagueEmblem = false, style = 'crests' } = {}) {
+  const people = style === 'players';
   const sp = IG_SPORTS[f.sport] || IG_SPORTS.futebol;
   const kitH = kitWords(homeKit, sp.kit) || `a light-coloured ${sp.kit}`;
   const kitA = kitWords(awayKit, sp.kit) || `a dark-coloured ${sp.kit}`;
   const formLine = (team, form, g) => (form ? `a card titled "ÚLTIMOS 5 JOGOS" with "${team}" under it and exactly ${form.length} round badges reading, left to right, ${form.split('').map((x) => `"${x}"`).join(', ')} (green for "V", amber for "E", red for "D")${g ? `, and below "Golos: ${g.for} | Sofridos: ${g.against}"` : ''}` : null);
   const cards = [formLine(f.home, f.formHome, f.goalsHome), formLine(f.away, f.formAway, f.goalsAway)].filter(Boolean);
   return [
-    `Design a premium vertical ${f.sport && f.sport !== 'futebol' ? sp.label.toLowerCase() : 'football'} match-day poster for the sports-betting brand BET62, for an Instagram Story (portrait 2:3). Photorealistic, cinematic, top-tier sports-campaign look: ${sp.scene}, blue lights, light beams, sparkles, metallic silver bold italic typography, thin gold frames.`,
-    `Two fictional ${sp.players} (invented people — they must not resemble any real athlete or celebrity), heroic chest-up portraits behind the top part, left one wearing ${kitH}, right one wearing ${kitA}; plain clothing with no badges, sponsors or numbers.`,
+    `Design a premium vertical ${SPORT_EN[f.sport] || 'football'} match-day poster for the sports-betting brand BET62, for an Instagram Story (portrait 2:3). Photorealistic, cinematic, top-tier sports-campaign look: ${people ? sp.scene : `${emptyScene(sp)}, empty`}, blue lights, light beams, sparkles, metallic silver bold italic typography, thin gold frames.`,
+    people ? `Two fictional ${sp.players} (invented people — they must not resemble any real athlete or celebrity), heroic chest-up portraits behind the top part, left one wearing ${kitH}, right one wearing ${kitA}; plain clothing with no badges, sponsors or numbers.`
+      : `ABSOLUTELY NO PEOPLE anywhere: no players, athletes, fans, faces, bodies, hands or silhouettes. The heroes of the poster are ${crests ? 'the two club crests, large and glowing, each on a pedestal of light' : 'the two team names in huge metallic letters'}, over ${emptyScene(sp)} that is empty, with dramatic lights.`,
     'Layout from top to bottom, compact, with every text written EXACTLY as given inside quotes (Portuguese, same digits, same punctuation) and no other words or numbers anywhere:',
     leagueEmblem ? '1) at the very top, centred, the competition emblem copied faithfully from the third reference image (no competition name text);'
       : `1) at the very top the competition name "${f.league}" in metallic letters (no official competition logo);`,
-    crests ? '2) right below it, in the upper part of the poster, the two club crests side by side, copied faithfully from the reference images (first image = left/home club, second image = right/away club), with a large metallic "VS" between them;'
-      : '2) right below it, in the upper part, a large metallic "VS" between the two players (no club crests);',
+    crests ? `2) right below it, in the upper part of the poster, the two club crests side by side${people ? '' : ', LARGE (each about a third of the poster\'s width)'}, copied faithfully from the reference images (first image = left/home club, second image = right/away club), with a large metallic "VS" between them;`
+      : `2) right below it, in the upper part, a large metallic "VS" between ${people ? 'the two players' : 'the two team names'} (no club crests);`,
     `3) directly under each crest, side by side on ONE line, the team names in medium bold capitals: "${f.home}" under the left crest and "${f.away}" under the right crest;`,
     `4) then a dark band with a calendar icon and "${f.day}", a divider, a clock icon and "${f.time}";`,
     f.odds.X ? `5) a gold-framed odds panel with three columns labelled "1", "X", "2" showing exactly "${f.odds[1]}", "${f.odds.X}", "${f.odds[2]}";`
@@ -515,7 +530,7 @@ export function createIgContent(db, {
       const refs = [badgePng(homeLogo), badgePng(awayLogo)];
       const crests = !!(refs[0] && refs[1]);
       const leagueRef = crests ? badgePng(leagueLogo) : null;
-      const prompt = posterPrompt(facts, { homeKit, awayKit, crests, leagueEmblem: !!leagueRef });
+      const prompt = posterPrompt(facts, { homeKit, awayKit, crests, leagueEmblem: !!leagueRef, style: cfg.posterStyle });
       let last = null;
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
@@ -545,7 +560,7 @@ export function createIgContent(db, {
     let art = null; let artModel = null;
     if (cfg.aiArt && openai?.image) {
       try {
-        const r = await openai.image({ prompt: artPrompt(homeKit, awayKit, cand.sport || cand.ev.sport), model: cfg.imageModel || DEFAULT_IMAGE_MODEL, quality: cfg.imageQuality === 'high' ? 'medium' : cfg.imageQuality, feature: 'arte' });
+        const r = await openai.image({ prompt: artPrompt(homeKit, awayKit, cand.sport || cand.ev.sport, cfg.posterStyle), model: cfg.imageModel || DEFAULT_IMAGE_MODEL, quality: cfg.imageQuality === 'high' ? 'medium' : cfg.imageQuality, feature: 'arte' });
         art = `data:image/png;base64,${r.png.toString('base64')}`; artModel = r.model;
       } catch (err) { notes.push(`${cand.home} - ${cand.away}: imagem IA indisponível (${String(err?.message || err).slice(0, 160)}) — usado o fundo do estádio`); }
     }
@@ -553,8 +568,8 @@ export function createIgContent(db, {
     return { image: renderStoryImpl({ ...base, art, ...extra }, { now: now() }), artModel, verify: { ok: true, design: 'template', problems: [] } };
   }
 
-  async function makePost({ runId, cand, caption, reason, model, notes = [] }) {
-    const cfg = igConfig(db);
+  async function makePost({ runId, cand, caption, reason, model, notes = [], style = null }) {
+    const cfg = { ...igConfig(db), ...(['crests', 'players'].includes(style) ? { posterStyle: style } : {}) };
     const { image, artModel, verify = null } = await drawPost(cand, cfg, notes);
     const snap = snapshotOf(cand);
     try {
@@ -583,7 +598,7 @@ export function createIgContent(db, {
     analysing = true;
     try { return await analyseNow(opts); } finally { analysing = false; }
   }
-  async function analyseNow({ trigger = 'manual', slot = null, actor = null } = {}) {
+  async function analyseNow({ trigger = 'manual', slot = null, actor = null, style = null } = {}) {
     const cfg = igConfig(db);
     const win = slotWindow(cfg.times, slot, now());
     const { lastInsertRowid } = db.prepare("INSERT INTO ig_runs (slot, trigger, status, started_at) VALUES (?, ?, 'running', ?)").run(slot, trigger, at());
@@ -632,7 +647,7 @@ export function createIgContent(db, {
         const bt = checkBannerText(p.banner_text, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds }, cand.stats);
         cand.bannerText = bt.ok ? bt.text : null;
         if (!bt.ok && p.banner_text) problems.push(`${cand.home} - ${cand.away}: texto do cartaz recusado (${bt.problems.join('; ')}) — cartaz sem texto`);
-        const id = await makePost({ runId, cand, caption: chk.caption, reason: String(p.reason || '').slice(0, 500), model, notes: problems });
+        const id = await makePost({ runId, cand, caption: chk.caption, reason: String(p.reason || '').slice(0, 500), model, notes: problems, style });
         if (id) { created.push(id); used.add(cand.key); used.add(`sport:${cand.sport}`); }
       }
       const analysis = [String(data?.analysis || '').slice(0, 2000), ...problems.map((x) => `⚠ ${x}`)].filter(Boolean).join('\n');
@@ -821,8 +836,12 @@ export function createIgContent(db, {
   }
 
   /** An outdated / failed post redone with today's prices: a new analysis for that game alone (fresh banner + caption). */
-  async function redo(id, { actor = null } = {}) {
+  async function redo(id, { actor = null, style = null } = {}) {
     const post = postRow(id);
+    if (style && post?.status === 'pending' && post.kind !== 'promo') { // a new look for a post still waiting: the old one is set aside
+      setPost(id, { status: 'stale', error: style === 'crests' ? 'Refeito só com os emblemas.' : 'Refeito com atletas.' });
+      post.status = 'stale';
+    }
     if (post?.kind === 'promo') throw Object.assign(new Error('Uma promoção refaz-se no Estúdio IA (peça a alteração no chat).'), { status: 409 });
     const badCheck = post?.status === 'pending' && post.verify && !JSON.parse(post.verify).ok;
     if (!post || (!['stale', 'failed'].includes(post.status) && !badCheck)) throw Object.assign(new Error('Só se refaz uma publicação desatualizada, falhada ou com o cartaz errado.'), { status: 409 });
@@ -841,7 +860,7 @@ export function createIgContent(db, {
     await statsOf(cand);
     const bt = checkBannerText(p?.banner_text, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds }, cand.stats);
     cand.bannerText = bt.ok ? bt.text : null;
-    const newId = await makePost({ runId: post.run_id, cand, caption: chk.caption, reason: p.reason, model });
+    const newId = await makePost({ runId: post.run_id, cand, caption: chk.caption, reason: p.reason, model, style });
     note('refeita', { post: id, actor, detail: `nova publicação ${newId}` });
     return postRow(newId);
   }

@@ -283,10 +283,10 @@ test('Story: real stats (GOAL API) to OpenAI and on the image, both badges downl
   assert.match(g.awayLogo, /^data:image\/png;base64,/);
   assert.deepEqual(g.stats, { form: { home: ['W', 'W', 'D', 'L', 'W'], away: ['L', 'L', 'D'] }, table: { home: { position: 2, points: 30 }, away: { position: 5, points: 22 } }, h2h: { total: 6, homeWins: 4, draws: 1, awayWins: 1 } });
   assert.deepEqual(g.odds, { 1: 1.41, X: 5.1, 2: 6.9 });
-  // The scene prompt: the kits' colours, never text, badges or real people.
-  assert.match(imageCalls[0].prompt, /fictional professional footballers/);
-  assert.match(imageCalls[0].prompt, /no text|Absolutely no text/);
-  assert.match(imageCalls[0].prompt, /no club badges, no crests, no logos/);
+  // The scene prompt (default style: crests only): an empty stadium, no people, never text or badges.
+  assert.match(imageCalls[0].prompt, /EMPTY — absolutely no people/);
+  assert.doesNotMatch(imageCalls[0].prompt, /fictional|packed/);
+  assert.match(imageCalls[0].prompt, /Absolutely no text, letters, numbers, logos or crests/);
   const post = db.prepare('SELECT snapshot, model, format FROM ig_posts').get();
   assert.equal(post.format, 'story');
   assert.equal(post.model, 'test-model + test-image');
@@ -365,7 +365,7 @@ test('AI poster: drawn by OpenAI with the exact data and the crests as reference
   const run = await igc.analyse();
   assert.equal(run.created, 1, run.analysis);
   const prompt = imageCalls[0].prompt;
-  for (const t of ['"LIGA PORTUGAL"', '"SL BENFICA"', '"SC BRAGA"', '"HOJE, 15/12"', '"20:00"', '"1.41"', '"5.10"', '"6.90"', '"V", "V", "E"', 'Golos: 5 | Sofridos: 2', '"APOSTAS COM RESPONSABILIDADE"', '"18+"', 'fictional footballers']) {
+  for (const t of ['"LIGA PORTUGAL"', '"SL BENFICA"', '"SC BRAGA"', '"HOJE, 15/12"', '"20:00"', '"1.41"', '"5.10"', '"6.90"', '"V", "V", "E"', 'Golos: 5 | Sofridos: 2', '"APOSTAS COM RESPONSABILIDADE"', '"18+"', 'ABSOLUTELY NO PEOPLE', 'two club crests, large and glowing', 'LARGE (each about a third']) {
     assert.ok(prompt.includes(t), `prompt has ${t}`);
   }
   assert.match(prompt, /copied faithfully from the reference images/);
@@ -538,4 +538,34 @@ test('badges kept on our server (API-Football, looked up on demand) reach the AI
   assert.deepEqual(asked, ['/team-logo/0123456789abcdef0123', '/team-logo/abcdefabcdefabcdef01']);
   assert.equal(imageCalls[0].references.length, 2, 'both crests sent to OpenAI');
   assert.doesNotMatch(run.analysis, /sem emblema/);
+});
+
+test('poster style: "only crests" (default) has no people; "with athletes" when chosen in the configuration or asked for one run', async () => {
+  const { posterPrompt, artPrompt: art } = await import('../server/igcontent.js');
+  const f = { sport: 'basquetebol', league: 'NBA', home: 'LAKERS', away: 'CELTICS', day: 'HOJE, 15/12', time: '20:00', odds: { 1: '1.85', 2: '1.95' }, formHome: '', formAway: '' };
+  const crests = posterPrompt(f, { crests: true });
+  assert.match(crests, /ABSOLUTELY NO PEOPLE/);
+  assert.doesNotMatch(crests, /fictional|portraits|packed/);
+  const noCrests = posterPrompt(f, { crests: false });
+  assert.match(noCrests, /team names in huge metallic letters/);
+  assert.match(noCrests, /"VS" between the two team names/);
+  const players = posterPrompt(f, { crests: true, style: 'players' });
+  assert.match(players, /Two fictional basketball players/);
+  assert.match(art(null, null, 'hoquei', 'players'), /fictional professional ice hockey players/);
+  assert.match(art(null, null, 'hoquei', 'crests'), /An ice hockey arena with the rink lit, EMPTY/);
+  // The configuration and a one-run choice (Jarvis: "só com os logos").
+  const { db, igc, game, answer, imageCalls } = setup({ design: 'ai', art: ICON, read: goodRead, insights: aiInsights, badges: { home: 'https://badges.test/a.png', away: 'https://badges.test/b.png' } });
+  assert.equal(igConfig(db).posterStyle, 'crests');
+  saveIgConfig(db, { posterStyle: 'players' });
+  const id = game('SL Benfica', 'SC Braga', 'Portugal. Liga Portugal', 9);
+  answer({ analysis: 'x', posts: [{ event_id: id, reason: 'r', caption: caption('SL Benfica', 'SC Braga') }] });
+  await igc.analyse({ style: 'crests' });
+  assert.match(imageCalls[0].prompt, /ABSOLUTELY NO PEOPLE/, 'the one-run choice wins');
+  // Redo a post still waiting, with athletes: a new poster, the old one set aside.
+  const old = db.prepare('SELECT id FROM ig_posts').get().id;
+  await igc.redo(old, { style: 'players' });
+  assert.match(imageCalls.at(-1).prompt, /Two fictional footballers/);
+  assert.equal(db.prepare('SELECT status FROM ig_posts WHERE id = ?').get(old).status, 'stale');
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ig_posts WHERE status = 'pending'").get().n, 1);
+  db.close();
 });

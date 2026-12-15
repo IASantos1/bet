@@ -1370,7 +1370,7 @@ VIEWS.instagram = async () => {
     fila: () => (d.pending.length ? `<div class="ig-grid">${d.pending.map((p) => igCard(p, p.verify && !p.verify.ok
         ? `<button class="btn primary" data-act="ig-redo" data-id="${p.id}">${ic('refresh', 16)} Gerar outra vez</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`
         : `<button class="btn primary" data-act="ig-approve" data-id="${p.id}">${ic('check', 16)} Aprovar e publicar</button>
-        ${p.kind === 'promo' ? '' : `<button class="btn" data-act="ig-redo" data-id="${p.id}">Gerar outra vez</button>`}<button class="btn" data-act="ig-edit" data-id="${p.id}">Editar legenda</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
+        ${p.kind === 'promo' ? '' : `<button class="btn" data-act="ig-redo" data-id="${p.id}">Gerar outra vez</button><button class="btn" data-act="ig-redo" data-style="crests" data-id="${p.id}">Só emblemas</button>`}<button class="btn" data-act="ig-edit" data-id="${p.id}">Editar legenda</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
       : empty('insta', 'Nada à espera de aprovação')),
     problemas: () => (d.problems.length ? `<div class="ig-grid">${d.problems.map((p) => igCard(p, p.status === 'publishing' ? '' : `${p.status === 'failed' ? `<button class="btn primary" data-act="ig-retry" data-id="${p.id}">${ic('refresh', 16)} Repetir publicação</button>` : ''}
         ${p.kind === 'promo' ? '' : `<button class="btn" data-act="ig-redo" data-id="${p.id}">Refazer com odds atuais</button>`}<button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
@@ -1396,7 +1396,8 @@ VIEWS.instagram = async () => {
           <label class="field"><span>Desenho do Story</span><select name="design"><option value="ai"${c.design === 'ai' ? ' selected' : ''}>Cartaz gerado pela IA (verificado contra os dados)</option><option value="template"${c.design === 'template' ? ' selected' : ''}>Modelo BET62 (texto desenhado pelo site)</option></select></label>
           <label class="field"><span>Formato</span><select name="format"><option value="story"${c.format === 'story' ? ' selected' : ''}>Story 9:16 (emblemas, estatísticas, imagem IA)</option><option value="feed"${c.format === 'feed' ? ' selected' : ''}>Publicação no feed 4:5</option></select></label>
           <label class="field"><span>Modelo de imagem (vazio = predefinido)</span><input name="imageModel" maxlength="60" value="${esc(c.imageModel)}" placeholder="automático"></label>
-          <label class="check"><span class="switch"><input type="checkbox" name="aiArt"${c.aiArt ? ' checked' : ''}><i></i></span> No modelo BET62: fundo gerado por IA (dois jogadores fictícios)</label></div>
+          <label class="field"><span>Imagens IA dos cartazes</span><select name="posterStyle"><option value="crests"${c.posterStyle !== 'players' ? ' selected' : ''}>Só os emblemas dos clubes (sem pessoas)</option><option value="players"${c.posterStyle === 'players' ? ' selected' : ''}>Com dois atletas fictícios</option></select></label>
+          <label class="check"><span class="switch"><input type="checkbox" name="aiArt"${c.aiArt ? ' checked' : ''}><i></i></span> No modelo BET62: fundo gerado por IA</label></div>
         <label class="field"><span>Modo de publicação</span><select name="mode"><option value="approval"${c.mode === 'approval' ? ' selected' : ''}>Aprovação obrigatória (recomendado)</option><option value="auto"${c.mode === 'auto' ? ' selected' : ''}>Automático: publica sem aprovação (só administrador técnico)</option></select></label>
         <h4 class="ig-sub">Consumo da OpenAI (créditos)</h4>
         ${usage ? `<div class="ig-usage">
@@ -1781,8 +1782,9 @@ const ACTS = {
     toast('Legenda guardada'); load();
   },
   async 'ig-redo'(el) {
-    toast('A gerar outra vez…', 'Novo cartaz e nova legenda com as odds de agora (pode demorar 1–2 min).');
-    await api(A(`/ig-content/posts/${el.dataset.id}/redo`), { method: 'POST', body: {} });
+    const style = el.dataset.style || null;
+    toast(style === 'crests' ? 'A refazer só com os emblemas…' : 'A gerar outra vez…', 'Novo cartaz e nova legenda com as odds de agora (pode demorar 1–2 min).');
+    await api(A(`/ig-content/posts/${el.dataset.id}/redo`), { method: 'POST', body: style ? { style } : {} });
     toast('Refeita', 'Está no separador "Para aprovar".'); S.tab.ig = 'fila'; load();
   },
   // Telegram
@@ -2005,7 +2007,7 @@ const FORMS = {
       enabled: form.enabled.checked, mode: d.mode, times: String(d.times || '').split(/[,;\s]+/).filter(Boolean),
       postsPerRun: d.postsPerRun, hoursAhead: d.hoursAhead, minLeadMinutes: d.minLeadMinutes, maxAgeHours: d.maxAgeHours, model: d.model,
       format: d.format, imageModel: d.imageModel, aiArt: form.aiArt.checked, design: d.design,
-      imageQuality: d.imageQuality, maxImagesPerDay: d.maxImagesPerDay, maxTextPerDay: d.maxTextPerDay,
+      imageQuality: d.imageQuality, posterStyle: d.posterStyle, maxImagesPerDay: d.maxImagesPerDay, maxTextPerDay: d.maxTextPerDay,
       sports: [...form.querySelectorAll('input[name="sport"]:checked')].map((x) => x.value),
     } });
     toast('Configuração guardada'); load();

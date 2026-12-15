@@ -191,3 +191,12 @@ from API-Football / TheSportsDB (`teamlogos.js`) — and when none is known yet,
 API_FOOTBALL_KEY's daily quota applies; the background keeps up to 15 of each day's requests for the banners. Badges
 kept on our server (`/team-logo/<id>`) are read directly. For other sports the league emblem (NBA, NHL…) comes from
 API-Sports too. Tennis has no API-Sports source: players are shown with their initials.
+
+## Poster style: only crests (default) or with athletes
+
+Instagram → Configuração → "Imagens IA dos cartazes": "Só os emblemas dos clubes (sem pessoas)" (default) or "Com dois
+atletas fictícios". With crests only, the AI poster and the AI background of the BET62 template show an empty
+stadium/arena and the two crests large (or the team names when there are no crests) — the prompt forbids any person,
+crowd or silhouette. A post waiting for approval has a "Só emblemas" button (redone with crests only), and Jarvis
+accepts the style for one run (`criar_publicacoes_instagram` with `estilo`) or redoes the waiting posters
+(`refazer_cartazes`).
