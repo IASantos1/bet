@@ -79,6 +79,8 @@ import { createInstagramTokenStore } from './instagram-store.js';
 import { createIgContent, saveIgConfig, igConfig } from './igcontent.js';
 import { createIgStudio } from './igstudio.js';
 import { createOpsAssistant } from './opsassistant.js';
+import { createFeedWatch } from './feedwatch.js';
+import { searchGuide } from './panelguide.js';
 import { createOpenAI } from './openai.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -603,7 +605,7 @@ export function createApp(db, {
     'users(?:/\\d+(?:/(?:balance|ban|freebet|free-spins|kyc|promo-block))?)?', 'kyc/\\d+(?:/file)?',
     '(?:bonuses|freebets)/\\d+/cancel', 'free-spins/\\d+/(?:cancel|audit)', 'events/\\d+/(?:result|cancel|special)',
     'withdrawals(?:/\\d+/[a-z-]+)?', 'promotions(?:/config)?', 'fs-promotions(?:/[\\w/-]+)?',
-    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', 'assistant/(?:ask|transcribe|speak|talk)', '2fa(?:/[\\w-]+)?',
+    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', 'assistant/(?:ask|transcribe|speak|talk)', 'feedwatch', '2fa(?:/[\\w-]+)?',
   ].join('|') + ')/?$');
   const requireAdmin = (req, _res, next) => {
     if (!req.user) return next(new HttpError(401, 'Inicie sessão para continuar.'));
@@ -3166,6 +3168,18 @@ export function createApp(db, {
     const post = studio.toApproval(igId(req), { actor: who(req), caption: req.body?.caption ? String(req.body.caption).slice(0, 2200) : null });
     res.json({ postId: post.id });
   }));
+  // ---------- Jarvis's watch over the data providers (feedwatch.js): incidents, push alerts, a diagnosis ----------
+  const feedWatch = createFeedWatch(db, {
+    sources: () => ({ primary: primarySource(db), betby: betbyCollector, betbyFeed, winhouseFeed }),
+    push, openai: igcOpenAI, model: () => igConfig(db).model, log: (m) => console.warn(`[vigia] ${m}`),
+    skipPush: adminAlerts ? ['winhouse'] : [], // WinHouse outages are already pushed by the admin alerts
+  });
+  app.locals.feedWatch = feedWatch;
+  admin.get('/feedwatch', igWrap(async (_req, res) => {
+    if (!feedWatch.report().checkedAt) await feedWatch.tick();
+    res.json(feedWatch.report());
+  }));
+
   // ---------- the panel's AI assistant (opsassistant.js): web search + the site's own figures, voice ----------
   // Totals only (never a player's personal data) and drafts only (nothing published, no money moved).
   const lisbonDayStart = (ms) => {
@@ -3278,6 +3292,25 @@ export function createApp(db, {
         if (last?.working) return { ok: false, mensagem: 'A última imagem ainda está a ser feita; espera um pouco.' };
         const r = studio.send(last ? last.id : null, String(pedido || ''), { actor });
         return { ok: true, mensagem: `${last ? 'Alteração pedida' : 'Pedido enviado'} ao Estúdio IA (1–2 min). Aviso quando estiver pronta.`, acao: { pagina: 'instagram', tab: 'criar', chat: r.chatId, texto: 'Abrir o Estúdio IA' } };
+      },
+    },
+    estado_fornecedores: {
+      description: 'Estado dos fornecedores de dados desportivos (BETBY, WinHouse) e do que o site faz com eles: se respondem, se a importação corre, '
+        + 'se os jogos ao vivo se atualizam, se há jogos para apostar, se as apostas são liquidadas. Inclui incidentes abertos e recentes com diagnóstico.',
+      run: async () => {
+        if (!feedWatch.report().checkedAt) await feedWatch.tick();
+        const r = feedWatch.report();
+        return { verificado_em: r.checkedAt, fonte_principal: primarySource(db), verificacoes: r.checks.map(({ title, ok, detail }) => ({ verificacao: title, ok, detalhe: detail })),
+          incidentes_abertos: r.open.map((i) => ({ problema: i.title, desde: i.startedAt, detalhe: i.detail, diagnostico: i.diagnosis })),
+          resolvidos_recentes: r.recent.slice(0, 5).map((i) => ({ problema: i.title, de: i.startedAt, ate: i.endedAt })) };
+      },
+    },
+    ajuda_painel: {
+      description: 'Onde e como se faz/configura algo nos painéis da BET62 (operação /operacao e técnico /admin): promoções, levantamentos, equipa, Instagram, ligas, manutenção, chaves… Usa ANTES da pesquisa na web para perguntas sobre o nosso painel.',
+      parameters: { type: 'object', properties: { pergunta: { type: 'string' } }, required: ['pergunta'], additionalProperties: false },
+      run: ({ pergunta }) => {
+        const found = searchGuide(pergunta);
+        return found.length ? { encontrado: found } : { encontrado: [], nota: 'Nada no guia do painel para isto: diz que não sabes onde fica ou pesquisa na web se for um serviço externo.' };
       },
     },
     ver_criacoes: {
@@ -3425,6 +3458,7 @@ export function createApp(db, {
       users, openBets: open.n, openStake: cents(open.s), settledStake: cents(settled.s), settledPayout: cents(settled.p),
       grossRevenue: cents(settled.s - settled.p), pendingWithdrawals: pending.n, pendingWithdrawalAmount: cents(pending.s),
       customerBalances: cents(balances),
+      feedIncidents: feedWatch.openCount(), // providers' problems Jarvis has open
       // Where the data lives, and whether it survives a deploy.
       storage: { path: config.dbPath, persistent: config.dbPersistent },
     });

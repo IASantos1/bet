@@ -7,7 +7,7 @@ const RESPONSES = 'https://api.openai.com/v1/responses';
 const TRANSCRIBE = 'https://api.openai.com/v1/audio/transcriptions';
 const SPEECH = 'https://api.openai.com/v1/audio/speech';
 // Speech to text: the first model the account has (OpenAI is replacing the older ones).
-export const SPEECH_VOICE = 'coral';
+export const SPEECH_VOICE = 'ash'; // Jarvis: a calm male voice
 export const SPEECH_STYLE = 'Fala em português de Portugal (pronúncia europeia, não brasileira), num tom caloroso, natural e descontraído, '
   + 'como numa conversa ao telefone com um colega. Ritmo ligeiramente rápido, sem soar a leitura.';
 export const TRANSCRIBE_MODELS = ['gpt-4o-mini-transcribe', 'gpt-transcribe', 'whisper-1'];

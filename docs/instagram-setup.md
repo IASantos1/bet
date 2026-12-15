@@ -137,3 +137,17 @@ links) and returns the answer's audio in the same reply; the panel plays it and 
 (new, or `alterar_ultima` to change the last studio image), `ver_criacoes` (status) and `enviar_imagem_para_aprovacao`
 (the last verified studio image into "Para aprovar" — not published). During a call the panel follows a studio request,
 shows the picture when it is ready and says so. Uses the same OPENAI_API_KEY; the text model is the one in the Instagram configuration.
+
+## Jarvis (the panel's AI assistant) and the providers' watch
+
+The assistant is called **Jarvis** (button "Jarvis" on every page of /operacao). It searches the web by itself for
+outside or current questions, answers "how do I set up X" from a guide of our two panels (`server/panelguide.js`,
+tool `ajuda_painel`) and reports on the data providers (tool `estado_fornecedores`). Spoken answers use the "ash" voice.
+
+`server/feedwatch.js` checks every 2 minutes: WinHouse answering (its health monitor), BETBY reads fresh (< 6 min),
+the BETBY import running (< 12 min, when BETBY is the main source), games starting in the next 24 h, live games
+updating (15 min), games stuck "live" for 5 h, and finished games with open bets for over an hour. Two failed checks
+in a row open an incident (`feed_incidents`): the administrators get a push notification, every page of /operacao
+shows a red "Jarvis" bar, and with OPENAI_API_KEY a short diagnosis is written from the figures (no player data).
+Two good checks close it and a "Resolvido" push is sent. It only reads; it never changes the feed, games or bets.
+`GET /api/admin/feedwatch` returns the checks and the open/recent incidents.

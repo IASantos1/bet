@@ -247,13 +247,14 @@ function shell() {
       <header class="top">
         <button class="btn icon ghost menu-btn" data-act="menu" aria-label="Menu">${ic('menu')}</button>
         <div class="grow"><h1 id="pageTitle"></h1><div class="crumb" id="pageSub"></div></div>
-        <button class="btn ai-top" data-act="ai-open" aria-label="Assistente IA">${ic('bolt', 16)} IA</button>
+        <button class="btn ai-top" data-act="ai-open" aria-label="Jarvis, o assistente IA">${ic('bolt', 16)} Jarvis</button>
         <button class="btn icon ghost" data-act="reload" title="Atualizar" aria-label="Atualizar">${ic('refresh', 17)}</button>
       </header>
+      <div class="feed-alert hidden" id="feedAlert"></div>
       <main class="content" id="content"></main>
     </div></div>
-    <button class="ai-fab" data-act="ai-open" aria-label="Assistente IA">${ic('bolt', 18)}<span>IA</span></button>
-    <div class="ai-drawer${S.ai.open ? '' : ' hidden'}" id="aiDrawer" role="dialog" aria-label="Assistente IA"></div>`;
+    <button class="ai-fab" data-act="ai-open" aria-label="Jarvis, o assistente IA">${ic('bolt', 18)}<span>Jarvis</span></button>
+    <div class="ai-drawer${S.ai.open ? '' : ' hidden'}" id="aiDrawer" role="dialog" aria-label="Jarvis"></div>`;
   renderAi();
 }
 
@@ -264,8 +265,8 @@ const aiSave = () => { try { sessionStorage.setItem('ops_ai', JSON.stringify(S.a
 // A little formatting for the answers: **bold**, "- " lists and line breaks (everything escaped first).
 const aiFormat = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^\s*[-•*] (.*)$/gm, '<span class="ai-li">• $1</span>')
   .replace(/\n{2,}/g, '\n').replace(/<\/span>\n/g, '</span>').replace(/\n/g, '<br>');
-const AI_TOOL = { 'pesquisa na web': 'Pesquisa na web', estatisticas_site: 'Estatísticas do site', tarefas_pendentes: 'Tarefas pendentes', jogos_do_site: 'Jogos do site', instagram_conta: 'Conta do Instagram', criar_publicacoes_instagram: 'Análise Instagram', criar_imagem_promocao: 'Estúdio IA', ver_criacoes: 'Estado das criações', enviar_imagem_para_aprovacao: 'Enviada para aprovação' };
-const AI_SUGGEST = ['Como estão as estatísticas de hoje?', 'Quantas pessoas estão no site agora?', 'O que está pendente para tratar?', 'Que jogos grandes há hoje no futebol europeu?', 'Dá-me 5 ideias para ganhar seguidores no Instagram', 'Cria as publicações de hoje para o Instagram', 'Cria um Story da promoção de 1.º depósito'];
+const AI_TOOL = { 'pesquisa na web': 'Pesquisa na web', estatisticas_site: 'Estatísticas do site', tarefas_pendentes: 'Tarefas pendentes', jogos_do_site: 'Jogos do site', instagram_conta: 'Conta do Instagram', criar_publicacoes_instagram: 'Análise Instagram', criar_imagem_promocao: 'Estúdio IA', ver_criacoes: 'Estado das criações', enviar_imagem_para_aprovacao: 'Enviada para aprovação', estado_fornecedores: 'Estado dos fornecedores', ajuda_painel: 'Guia do painel' };
+const AI_SUGGEST = ['Os fornecedores (BETBY e WinHouse) estão a funcionar?', 'Como estão as estatísticas de hoje?', 'Quantas pessoas estão no site agora?', 'O que está pendente para tratar?', 'Que jogos grandes há hoje no futebol europeu?', 'Dá-me 5 ideias para ganhar seguidores no Instagram', 'Cria as publicações de hoje para o Instagram', 'Cria um Story da promoção de 1.º depósito'];
 function renderAi() {
   const box = $('#aiDrawer');
   if (!box) return;
@@ -280,12 +281,12 @@ function renderAi() {
         ${m.sources?.length ? `<div class="ai-src"><b>Fontes</b>${m.sources.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>`).join('')}</div>` : ''}
         ${(m.actions || []).map((a, j) => `<button class="btn sm" data-act="ai-action" data-i="${i}" data-j="${j}">${esc(a.texto || 'Abrir')}</button>`).join('')}
         ${m.error ? '' : `<button class="ai-say" data-act="ai-say" data-i="${i}" title="Ouvir" aria-label="Ouvir">${ic('pulse', 14)}</button>`}</div>`)).join('');
-  box.innerHTML = `<div class="ai-head">${ic('bolt', 17)}<b class="grow">Assistente IA</b>
+  box.innerHTML = `<div class="ai-head">${ic('bolt', 17)}<b class="grow">Jarvis</b>
       <button class="btn sm primary ai-call-btn" data-act="call-start" title="Conversar por voz, como ao telefone">${ic('phone', 15)} Conversar</button>
       <label class="check small" title="Ler as respostas em voz alta"><span class="switch"><input type="checkbox" data-ai-speak${S.ai.speak ? ' checked' : ''}><i></i></span> Voz</label>
       <button class="btn icon ghost sm" data-act="ai-clear" title="Nova conversa" aria-label="Nova conversa">${ic('refresh', 16)}</button>
       <button class="btn icon ghost sm" data-act="ai-close" title="Fechar" aria-label="Fechar">${ic('x', 17)}</button></div>
-    <div class="ai-msgs" id="aiMsgs">${msgs || `<div class="ai-hello"><p>Pergunte o que quiser: números do site, jogos e notícias (pesquiso na internet), ideias para o Instagram… Toque em <b>Conversar</b> para falarmos por voz, como ao telefone.</p>
+    <div class="ai-msgs" id="aiMsgs">${msgs || `<div class="ai-hello"><p>Olá, sou o <b>Jarvis</b>. Pergunte o que quiser: números do site, jogos e notícias (pesquiso na internet sozinho), como configurar algo no painel, o estado dos fornecedores… ou peça-me para criar. Toque em <b>Conversar</b> para falarmos por voz.</p>
         <div class="ai-sugs">${AI_SUGGEST.map((t) => `<button class="btn sm" data-act="ai-suggest" data-text="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`}
       ${S.ai.busy ? `<div class="ai-msg bot"><span class="ai-typing">${S.ai.busy === 'voice' ? 'A ouvir o áudio…' : 'A pensar…'}</span></div>` : ''}</div>
     <form class="ai-input" data-form="ai-send"><textarea id="aiInput" name="text" rows="1" maxlength="4000" placeholder="${S.ai.rec ? 'A gravar… toque no microfone para parar' : 'Escreva ou fale…'}"${S.ai.busy ? ' disabled' : ''}></textarea>
@@ -361,13 +362,13 @@ function silentWav() { // a tiny silent clip played inside the tap, so the phone
 }
 function renderCall(box) {
   const c = S.call;
-  box.innerHTML = `<div class="ai-head">${ic('phone', 17)}<b class="grow">Conversa por voz</b>
+  box.innerHTML = `<div class="ai-head">${ic('phone', 17)}<b class="grow">Jarvis · conversa por voz</b>
       <button class="btn icon ghost sm" data-act="call-end" title="Terminar" aria-label="Terminar">${ic('x', 17)}</button></div>
     <div class="call${c.image ? ' has-img' : ''}">
       <button class="call-orb is-${c.state}" id="callOrb" data-act="call-orb" aria-label="${c.state === 'speak' ? 'Interromper' : CALL_STATE[c.state]}"><i></i><span>${ic(c.state === 'muted' ? 'micoff' : c.state === 'speak' ? 'pulse' : c.state === 'think' ? 'bolt' : 'mic', 34)}</span></button>
       <p class="call-state">${CALL_STATE[c.state]}</p>
       <p class="call-hint">${c.state === 'speak' ? 'Pode interromper: basta falar (ou tocar no círculo).' : c.state === 'think' ? (c.heard ? '' : 'A perceber o que disse…') : c.state === 'muted' ? 'Toque no microfone para continuar.' : 'Fale à vontade. Quando parar, eu respondo.'}</p>
-      <div class="call-lines">${c.heard ? `<p class="you"><b>Você</b>${esc(c.heard)}</p>` : ''}${c.said ? `<p class="bot"><b>IA</b>${esc(c.said)}</p>` : ''}</div>
+      <div class="call-lines">${c.heard ? `<p class="you"><b>Você</b>${esc(c.heard)}</p>` : ''}${c.said ? `<p class="bot"><b>Jarvis</b>${esc(c.said)}</p>` : ''}</div>
       ${c.watch ? `<p class="call-hint">${ic('refresh', 13)} A criar a imagem… aviso quando estiver pronta.</p>` : ''}
       ${c.image ? `<a class="call-img${c.image.format === 'feed' ? ' sq' : ''}" href="${esc(c.image.url)}" target="_blank" rel="noopener"><img src="${esc(c.image.url)}" alt="Imagem criada"></a>` : ''}
       ${c.actions?.length ? `<div class="call-acts">${c.actions.map((a, j) => `<button class="btn sm" data-act="ai-action" data-i="${c.msgIndex}" data-j="${j}">${esc(a.texto || 'Abrir')}</button>`).join('')}</div>` : ''}
@@ -527,6 +528,13 @@ function syncNav() {
   $('.ops')?.classList.remove('menu-open');
 }
 function setBadges() {
+  // Jarvis's alert: a provider is failing (BETBY / WinHouse / the import / live games / settlement).
+  const fa = $('#feedAlert');
+  if (fa) {
+    fa.classList.toggle('hidden', !S.badges.feed);
+    fa.innerHTML = S.badges.feed ? `${ic('alert', 16)}<span class="grow"><b>Jarvis:</b> ${S.badges.feed === 1 ? 'há um problema' : `há ${S.badges.feed} problemas`} com os fornecedores de dados.</span>
+      <button class="btn sm" data-act="feed-ask">Ver</button>` : '';
+  }
   for (const [id, n] of [['levantamentos', S.badges.wd], ['utilizadores', S.badges.kyc]]) {
     const b = $(`.nav[data-go="${id}"]`);
     if (!b) continue;
@@ -540,6 +548,7 @@ async function pollBadges() {
   try {
     const s = await api(A('/stats'));
     S.badges.wd = s.pendingWithdrawals || 0;
+    S.badges.feed = s.feedIncidents || 0;
     setBadges();
   } catch { /* next time */ }
 }
@@ -1407,6 +1416,7 @@ const ACTS = {
   'ai-open'() { S.ai.open = true; renderAi(); $('#aiInput')?.focus(); },
   'ai-close'() { S.ai.open = false; if (S.ai.rec) S.ai.rec.stop(); callEnd(); renderAi(); },
   'call-start'() { callStart(); },
+  'feed-ask'() { S.ai.open = true; renderAi(); aiAsk('O que se passa com os fornecedores de dados? Explica o problema e o que devo verificar.'); },
   'call-end'() { callEnd(); },
   'call-orb'() { const c = S.call; if (c?.state === 'speak') { c.player.pause(); callSet('listen'); callRecord(); } else if (c?.state === 'muted') ACTS['call-mute'](); },
   'call-mute'() {
@@ -2005,6 +2015,7 @@ function start(user) {
   route();
   clearInterval(S.timer);
   S.timer = setInterval(pollBadges, 30_000);
+  pollBadges();
 }
 async function init() {
   const me = await api('/api/me').catch(() => ({ user: null }));
