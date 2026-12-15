@@ -115,3 +115,14 @@ a 9:16 Story or a 1:1 feed post. A change request edits the last image (sent bac
 texts are read back: every required text must be there and no other number may appear (retried once); only a checked
 image can be sent to the approval queue, where it goes through the same approval and confirmed publishing as the
 game posters (as a 'promo' post: no game or odds to re-check). Images can also be downloaded. Code: `server/igstudio.js`.
+
+## AI assistant (every page of /operacao: the "IA" button)
+
+`server/opsassistant.js`: OpenAI's Responses API with its `web_search` tool (answers cite their sources) and the
+site's own functions — `estatisticas_site` (registrations, people online now, visits, deposits, withdrawals, sports
+bets, casino, gross revenue, balances: totals only), `tarefas_pendentes`, `jogos_do_site` (games and odds on the
+site), `instagram_conta` (followers, posts) — plus two draft actions: `criar_publicacoes_instagram` (an analysis whose
+posts wait for approval) and `criar_imagem_promocao` (a request to the AI studio). It never publishes, approves,
+moves money, changes settings or sees a player's personal data. Voice: the panel records the microphone, OpenAI
+transcribes it (`gpt-4o-mini-transcribe`, then `gpt-transcribe` / `whisper-1`) and an answer can be read aloud
+(`gpt-4o-mini-tts`). Uses the same OPENAI_API_KEY; the text model is the one in the Instagram configuration.

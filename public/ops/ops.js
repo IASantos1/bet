@@ -62,6 +62,7 @@ const PATHS = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   share: '<circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="m8.7 10.6 6.6-3.2m-6.6 6 6.6 3.2"/>',
   send: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   insta: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/>',
   logout: '<path d="M10 17l5-5-5-5m5 5H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/>',
   refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17 6.4L20 12M4 12l3 5.6A7 7 0 0 0 18.4 15"/>',
@@ -244,11 +245,108 @@ function shell() {
       <header class="top">
         <button class="btn icon ghost menu-btn" data-act="menu" aria-label="Menu">${ic('menu')}</button>
         <div class="grow"><h1 id="pageTitle"></h1><div class="crumb" id="pageSub"></div></div>
+        <button class="btn ai-top" data-act="ai-open" aria-label="Assistente IA">${ic('bolt', 16)} IA</button>
         <button class="btn icon ghost" data-act="reload" title="Atualizar" aria-label="Atualizar">${ic('refresh', 17)}</button>
       </header>
       <main class="content" id="content"></main>
-    </div></div>`;
+    </div></div>
+    <button class="ai-fab" data-act="ai-open" aria-label="Assistente IA">${ic('bolt', 18)}<span>IA</span></button>
+    <div class="ai-drawer${S.ai.open ? '' : ' hidden'}" id="aiDrawer" role="dialog" aria-label="Assistente IA"></div>`;
+  renderAi();
 }
+
+// ---------- the AI assistant (every page): web search, the site's figures, voice ----------
+S.ai = { open: false, busy: false, rec: null, speak: false, messages: [] };
+try { S.ai.messages = JSON.parse(sessionStorage.getItem('ops_ai') || '[]').slice(-30); S.ai.speak = localStorage.getItem('ops_ai_speak') === '1'; } catch { /* storage off */ }
+const aiSave = () => { try { sessionStorage.setItem('ops_ai', JSON.stringify(S.ai.messages.slice(-30))); } catch { /* storage off */ } };
+// A little formatting for the answers: **bold**, "- " lists and line breaks (everything escaped first).
+const aiFormat = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^\s*[-•*] (.*)$/gm, '<span class="ai-li">• $1</span>')
+  .replace(/\n{2,}/g, '\n').replace(/<\/span>\n/g, '</span>').replace(/\n/g, '<br>');
+const AI_TOOL = { 'pesquisa na web': 'Pesquisa na web', estatisticas_site: 'Estatísticas do site', tarefas_pendentes: 'Tarefas pendentes', jogos_do_site: 'Jogos do site', instagram_conta: 'Conta do Instagram', criar_publicacoes_instagram: 'Análise Instagram', criar_imagem_promocao: 'Estúdio IA' };
+const AI_SUGGEST = ['Como estão as estatísticas de hoje?', 'Quantas pessoas estão no site agora?', 'O que está pendente para tratar?', 'Que jogos grandes há hoje no futebol europeu?', 'Dá-me 5 ideias para ganhar seguidores no Instagram', 'Cria as publicações de hoje para o Instagram'];
+function renderAi() {
+  const box = $('#aiDrawer');
+  if (!box) return;
+  box.classList.toggle('hidden', !S.ai.open);
+  $('.ai-fab')?.classList.toggle('hidden', S.ai.open);
+  if (!S.ai.open) return;
+  const msgs = S.ai.messages.map((m, i) => (m.role === 'user' ? `<div class="ai-msg me">${aiFormat(m.content)}</div>`
+    : `<div class="ai-msg bot${m.error ? ' err' : ''}">${aiFormat(m.content)}
+        ${m.used?.length ? `<div class="ai-used">${m.used.map((u) => `<span>${esc(AI_TOOL[u] || u)}</span>`).join('')}</div>` : ''}
+        ${m.sources?.length ? `<div class="ai-src"><b>Fontes</b>${m.sources.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>`).join('')}</div>` : ''}
+        ${(m.actions || []).map((a, j) => `<button class="btn sm" data-act="ai-action" data-i="${i}" data-j="${j}">${esc(a.texto || 'Abrir')}</button>`).join('')}
+        ${m.error ? '' : `<button class="ai-say" data-act="ai-say" data-i="${i}" title="Ouvir" aria-label="Ouvir">${ic('pulse', 14)}</button>`}</div>`)).join('');
+  box.innerHTML = `<div class="ai-head">${ic('bolt', 17)}<b class="grow">Assistente IA</b>
+      <label class="check small" title="Ler as respostas em voz alta"><span class="switch"><input type="checkbox" data-ai-speak${S.ai.speak ? ' checked' : ''}><i></i></span> Voz</label>
+      <button class="btn icon ghost sm" data-act="ai-clear" title="Nova conversa" aria-label="Nova conversa">${ic('refresh', 16)}</button>
+      <button class="btn icon ghost sm" data-act="ai-close" title="Fechar" aria-label="Fechar">${ic('x', 17)}</button></div>
+    <div class="ai-msgs" id="aiMsgs">${msgs || `<div class="ai-hello"><p>Pergunte o que quiser: números do site, jogos e notícias (pesquiso na internet), ideias para o Instagram… Pode também <b>falar</b> no microfone.</p>
+        <div class="ai-sugs">${AI_SUGGEST.map((t) => `<button class="btn sm" data-act="ai-suggest" data-text="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`}
+      ${S.ai.busy ? `<div class="ai-msg bot"><span class="ai-typing">${S.ai.busy === 'voice' ? 'A ouvir o áudio…' : 'A pensar…'}</span></div>` : ''}</div>
+    <form class="ai-input" data-form="ai-send"><textarea id="aiInput" name="text" rows="1" maxlength="4000" placeholder="${S.ai.rec ? 'A gravar… toque no microfone para parar' : 'Escreva ou fale…'}"${S.ai.busy ? ' disabled' : ''}></textarea>
+      <button type="button" class="btn icon ai-mic${S.ai.rec ? ' rec' : ''}" data-act="ai-mic" title="${S.ai.rec ? 'Parar e enviar' : 'Falar'}" aria-label="Microfone"${S.ai.busy ? ' disabled' : ''}>${ic('mic', 18)}</button>
+      <button class="btn icon primary" aria-label="Enviar"${S.ai.busy ? ' disabled' : ''}>${ic('send', 17)}</button></form>
+    <p class="ai-note">As respostas da IA podem ter erros: confirme os números importantes no painel.</p>`;
+  const list = $('#aiMsgs');
+  if (list) list.scrollTop = list.scrollHeight;
+}
+async function aiAsk(text) {
+  const q = String(text || '').trim();
+  if (!q || S.ai.busy) return;
+  S.ai.messages.push({ role: 'user', content: q });
+  S.ai.busy = true; aiSave(); renderAi();
+  try {
+    const r = await api(A('/assistant/ask'), { method: 'POST', body: { messages: S.ai.messages.filter((m) => !m.error).map((m) => ({ role: m.role, content: m.content })) } });
+    S.ai.messages.push({ role: 'assistant', content: r.text, sources: r.sources || [], used: r.used || [], actions: r.actions || [] });
+    if (S.ai.speak) aiSpeak(r.text);
+  } catch (err) {
+    S.ai.messages.push({ role: 'assistant', content: `Não foi possível: ${err.message}`, error: true });
+  } finally { S.ai.busy = false; aiSave(); renderAi(); }
+}
+let aiAudio = null;
+async function aiSpeak(text) {
+  try {
+    const res = await fetch(A('/assistant/speak'), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Voz indisponível');
+    aiAudio?.pause();
+    aiAudio = new Audio(URL.createObjectURL(await res.blob()));
+    await aiAudio.play();
+  } catch (err) { toast('Voz', err.message, true); }
+}
+// The microphone: record (up to 60 s), then OpenAI turns it into text and the question is sent.
+async function aiMic() {
+  if (S.ai.rec) { S.ai.rec.stop(); return; }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { toast('Microfone', 'Este browser não permite gravar áudio aqui.', true); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { toast('Microfone', 'Sem acesso ao microfone: autorize-o nas definições do browser.', true); return; }
+  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
+  const rec = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+  rec.onstop = async () => {
+    stream.getTracks().forEach((t) => t.stop());
+    clearTimeout(S.ai.recTimer); S.ai.rec = null;
+    const blob = new Blob(chunks, { type: rec.mimeType || type || 'audio/webm' });
+    if (blob.size < 1200) { renderAi(); return; }
+    S.ai.busy = 'voice'; renderAi();
+    try {
+      const b64 = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1] || ''); fr.onerror = ko; fr.readAsDataURL(blob); });
+      const r = await api(A('/assistant/transcribe'), { method: 'POST', body: { audio: b64, mime: blob.type } });
+      S.ai.busy = false;
+      if (r.text) await aiAsk(r.text); else { toast('Microfone', 'Não percebi o áudio. Tente outra vez.', true); renderAi(); }
+    } catch (err) { S.ai.busy = false; toast('Microfone', err.message, true); renderAi(); }
+  };
+  rec.start();
+  S.ai.rec = rec;
+  S.ai.recTimer = setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 60_000);
+  renderAi();
+}
+document.addEventListener('keydown', (e) => {
+  if (e.target?.id === 'aiInput' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const t = e.target.value; e.target.value = ''; aiAsk(t); }
+});
+document.addEventListener('change', (e) => {
+  if (e.target?.matches?.('[data-ai-speak]')) { S.ai.speak = e.target.checked; try { localStorage.setItem('ops_ai_speak', S.ai.speak ? '1' : '0'); } catch { /* storage off */ } }
+});
 function syncNav() {
   $$('.nav[data-go]').forEach((b) => b.classList.toggle('on', b.dataset.go === S.page));
   const p = PAGES.find((x) => x.id === S.page);
@@ -1133,6 +1231,19 @@ const ACTS = {
     $('#app').innerHTML = loginView();
   },
   menu() { $('.ops')?.classList.toggle('menu-open'); },
+  'ai-open'() { S.ai.open = true; renderAi(); $('#aiInput')?.focus(); },
+  'ai-close'() { S.ai.open = false; if (S.ai.rec) S.ai.rec.stop(); renderAi(); },
+  'ai-clear'() { S.ai.messages = []; aiSave(); renderAi(); },
+  'ai-suggest'(el) { aiAsk(el.dataset.text); },
+  'ai-mic'() { aiMic(); },
+  'ai-say'(el) { const m = S.ai.messages[Number(el.dataset.i)]; if (m) aiSpeak(m.content); },
+  'ai-action'(el) {
+    const a = S.ai.messages[Number(el.dataset.i)]?.actions?.[Number(el.dataset.j)];
+    if (!a) return;
+    if (a.pagina === 'instagram') { S.tab.ig = a.tab || 'fila'; if (a.chat) S.studioChat = a.chat; }
+    if (window.matchMedia('(max-width: 860px)').matches) { S.ai.open = false; renderAi(); }
+    if (location.hash === `#/${a.pagina}`) load(); else location.hash = `#/${a.pagina}`;
+  },
   async install() {
     const p = S.install;
     if (!p) return;
@@ -1660,6 +1771,10 @@ const FORMS = {
     $('#affFound').innerHTML = r.users.length ? `<div class="tbl-wrap"><table class="tbl cards"><tbody>${r.users.map((u) => `<tr><td class="who" data-l="Jogador"><b>${esc(u.name)}</b><small>#${u.id} · ${esc(u.email)}</small></td>
         <td>${u.enrolled ? '<span class="pill green">Já é afiliado</span>' : `<button class="btn sm primary" data-act="aff-enroll" data-id="${u.id}" data-name="${esc(u.name)}">Inscrever</button>`}</td></tr>`).join('')}</tbody></table></div>`
       : empty('users', 'Nenhum jogador encontrado');
+  },
+  'ai-send'(form) {
+    const t = form.text.value; form.text.value = '';
+    aiAsk(t);
   },
   async 'studio-send'(form) {
     const text = String(new FormData(form).get('text') || '').trim();

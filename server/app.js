@@ -78,6 +78,7 @@ import { mountInstagramRoutes } from './instagram-routes.js';
 import { createInstagramTokenStore } from './instagram-store.js';
 import { createIgContent, saveIgConfig, igConfig } from './igcontent.js';
 import { createIgStudio } from './igstudio.js';
+import { createOpsAssistant } from './opsassistant.js';
 import { createOpenAI } from './openai.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -543,6 +544,8 @@ export function createApp(db, {
   // Admin → Películas sends pictures (the cover, the screenshots): a larger body there only.
   app.use('/api/admin/skins', express.json({ limit: '16mb' }));
   app.use('/api/admin/banners', express.json({ limit: '36mb' }));
+  // The assistant's voice messages (a few seconds of audio, base64).
+  app.use('/api/admin/assistant/transcribe', express.json({ limit: '12mb' }));
   app.use('/api/admin/spotlights', express.json({ limit: '36mb' }));
   app.use('/api', express.json({ limit: '32kb' }));
   // API answers are live data: never kept by the browser, a proxy or the installed app (PWA).
@@ -600,7 +603,7 @@ export function createApp(db, {
     'users(?:/\\d+(?:/(?:balance|ban|freebet|free-spins|kyc|promo-block))?)?', 'kyc/\\d+(?:/file)?',
     '(?:bonuses|freebets)/\\d+/cancel', 'free-spins/\\d+/(?:cancel|audit)', 'events/\\d+/(?:result|cancel|special)',
     'withdrawals(?:/\\d+/[a-z-]+)?', 'promotions(?:/config)?', 'fs-promotions(?:/[\\w/-]+)?',
-    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', '2fa(?:/[\\w-]+)?',
+    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', 'assistant/(?:ask|transcribe|speak)', '2fa(?:/[\\w-]+)?',
   ].join('|') + ')/?$');
   const requireAdmin = (req, _res, next) => {
     if (!req.user) return next(new HttpError(401, 'Inicie sessão para continuar.'));
@@ -3163,6 +3166,135 @@ export function createApp(db, {
     const post = studio.toApproval(igId(req), { actor: who(req), caption: req.body?.caption ? String(req.body.caption).slice(0, 2200) : null });
     res.json({ postId: post.id });
   }));
+  // ---------- the panel's AI assistant (opsassistant.js): web search + the site's own figures, voice ----------
+  // Totals only (never a player's personal data) and drafts only (nothing published, no money moved).
+  const lisbonDayStart = (ms) => {
+    const d = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+    const off = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Lisbon', timeZoneName: 'shortOffset' }).formatToParts(new Date(ms)).find((x) => x.type === 'timeZoneName')?.value || 'GMT';
+    const m = /GMT([+-]\d+)?/.exec(off);
+    return new Date(Date.parse(`${d}T00:00:00Z`) - (Number(m?.[1] || 0) * 3_600_000)).toISOString();
+  };
+  const eur = (c) => Math.round(Number(c || 0)) / 100;
+  const periodRange = (p) => {
+    const t = Date.now();
+    const today = lisbonDayStart(t);
+    if (p === 'ontem') return { from: lisbonDayStart(Date.parse(today) - 3_600_000), to: today, label: 'ontem' };
+    if (p === '7dias') return { from: new Date(t - 7 * 86_400_000).toISOString(), to: new Date(t + 1000).toISOString(), label: 'últimos 7 dias' };
+    if (p === '30dias') return { from: new Date(t - 30 * 86_400_000).toISOString(), to: new Date(t + 1000).toISOString(), label: 'últimos 30 dias' };
+    return { from: today, to: new Date(t + 1000).toISOString(), label: 'hoje (desde as 00:00 de Lisboa)' };
+  };
+  const assistantTools = {
+    estatisticas_site: {
+      description: 'Números do site num período: registos, utilizadores online agora, visitas, depósitos, levantamentos, apostas desportivas, casino, receita bruta, saldos. Só totais.',
+      parameters: { type: 'object', properties: { periodo: { type: 'string', enum: ['hoje', 'ontem', '7dias', '30dias'] } }, required: ['periodo'], additionalProperties: false },
+      run: ({ periodo }) => {
+        const { from, to, label } = periodRange(periodo);
+        const one = (sql, ...p) => db.prepare(sql).get(...p);
+        const tx = (type) => one('SELECT COUNT(*) AS n, COALESCE(SUM(ABS(amount_cents)), 0) AS s FROM transactions WHERE type = ? AND created_at >= ? AND created_at < ?', type, from, to);
+        const dep = tx('deposit'); const cb = tx('casino_bet'); const cw = tx('casino_win');
+        const bets = one('SELECT COUNT(*) AS n, COALESCE(SUM(stake_cents), 0) AS s FROM bets WHERE created_at >= ? AND created_at < ?', from, to);
+        const settled = one("SELECT COALESCE(SUM(stake_cents), 0) AS s, COALESCE(SUM(payout_cents), 0) AS p FROM bets WHERE status <> 'open' AND created_at >= ? AND created_at < ?", from, to);
+        const wdDone = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS s FROM withdrawals WHERE status = 'approved' AND decided_at >= ? AND decided_at < ?", from, to);
+        const wdPending = one("SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS s FROM withdrawals WHERE status = 'pending'");
+        const v = visits.report();
+        return {
+          periodo: label,
+          registos_novos: one("SELECT COUNT(*) AS n FROM users WHERE role = 'user' AND created_at >= ? AND created_at < ?", from, to).n,
+          utilizadores_total: one("SELECT COUNT(*) AS n FROM users WHERE role = 'user'").n,
+          online_agora: { pessoas_no_site: v.online?.now ?? null, com_sessao_iniciada: v.online?.signed ?? null, paginas_mais_vistas: v.online?.pages || [] },
+          visitas: { hoje: v.today ?? null, ontem: v.yesterday ?? null },
+          jogadores_ativos: one("SELECT COUNT(DISTINCT user_id) AS n FROM transactions WHERE type IN ('bet', 'casino_bet') AND created_at >= ? AND created_at < ?", from, to).n,
+          depositos: { quantidade: dep.n, total_eur: eur(dep.s) },
+          levantamentos_pagos: { quantidade: wdDone.n, total_eur: eur(wdDone.s) },
+          levantamentos_pendentes_agora: { quantidade: wdPending.n, total_eur: eur(wdPending.s) },
+          apostas_desportivas: { quantidade: bets.n, apostado_eur: eur(bets.s), receita_bruta_das_ja_resolvidas_eur: eur(settled.s - settled.p) },
+          casino: { apostado_eur: eur(cb.s), ganhos_pagos_eur: eur(cw.s), receita_bruta_eur: eur(cb.s - cw.s) },
+          apostas_em_aberto_agora: one("SELECT COUNT(*) AS n FROM bets WHERE status = 'open'").n,
+          saldos_dos_clientes_eur: eur(one('SELECT COALESCE(SUM(balance_cents), 0) AS s FROM users').s),
+        };
+      },
+    },
+    tarefas_pendentes: {
+      description: 'O que está à espera da equipa agora: levantamentos por aprovar, documentos KYC por validar, jogos acabados com apostas por liquidar, publicações do Instagram por aprovar.',
+      run: () => {
+        const one = (sql) => db.prepare(sql).get();
+        return {
+          levantamentos_por_aprovar: one("SELECT COUNT(*) AS n FROM withdrawals WHERE status = 'pending'").n,
+          kyc_por_validar: one("SELECT COUNT(*) AS n FROM users WHERE kyc_status = 'pending'").n,
+          jogos_terminados_com_apostas_por_liquidar: one("SELECT COUNT(DISTINCT l.event_id) AS n FROM bet_legs l JOIN events e ON e.id = l.event_id WHERE l.status = 'open' AND e.status IN ('finished', 'cancelled')").n,
+          instagram_por_aprovar: one("SELECT COUNT(*) AS n FROM ig_posts WHERE status = 'pending'").n,
+          instagram_com_falha: one("SELECT COUNT(*) AS n FROM ig_posts WHERE status IN ('failed', 'stale')").n,
+        };
+      },
+    },
+    jogos_do_site: {
+      description: 'Jogos que estão no site (a decorrer ou a começar nas próximas horas) com as odds do mercado principal. Pode filtrar por texto (equipa ou competição).',
+      parameters: { type: 'object', properties: { horas: { type: 'integer', minimum: 1, maximum: 72 }, texto: { type: 'string' } }, required: ['horas', 'texto'], additionalProperties: false },
+      run: ({ horas = 12, texto = '' }) => {
+        const until = new Date(Date.now() + Math.min(72, Math.max(1, Number(horas) || 12)) * 3_600_000).toISOString();
+        const q = `%${String(texto || '').trim().toLowerCase()}%`;
+        const rows = db.prepare(`SELECT e.id, e.sport, e.competition, e.home, e.away, e.start_time, e.status, e.home_score, e.away_score FROM events e
+          WHERE (e.status = 'live' OR (e.status = 'scheduled' AND e.start_time > ? AND e.start_time < ?)) AND ${shownSql('e.')}
+            AND (? = '%%' OR lower(e.home || ' ' || e.away || ' ' || e.competition) LIKE ?)
+          ORDER BY e.status = 'live' DESC, e.start_time LIMIT 30`).all(new Date().toISOString(), until, q, q);
+        const odds = db.prepare("SELECT market, code, odds_x100 FROM selections WHERE event_id = ? AND market IN ('1x2', 'ml') AND active = 1");
+        const hm = (iso) => new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/Lisbon', dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
+        return { jogos: rows.map((e) => ({ desporto: e.sport, competicao: e.competition, jogo: `${e.home} - ${e.away}`, inicio_lisboa: hm(e.start_time), estado: e.status,
+          resultado: e.status === 'live' ? `${e.home_score ?? 0}-${e.away_score ?? 0}` : undefined,
+          odds: Object.fromEntries(odds.all(e.id).map((o) => [o.code, o.odds_x100 / 100])) })), total: rows.length };
+      },
+    },
+    instagram_conta: {
+      description: 'A conta de Instagram ligada: seguidores, número de publicações e o estado das publicações da central de conteúdos.',
+      run: async () => {
+        const ours = db.prepare("SELECT status, COUNT(*) AS n FROM ig_posts GROUP BY status").all();
+        const out = { publicacoes_da_central: Object.fromEntries(ours.map((r) => [r.status, r.n])) };
+        try {
+          const saved = createInstagramTokenStore(db, { key: process.env.INSTAGRAM_TOKEN_ENCRYPTION_KEY }).read();
+          const igIdNow = saved?.instagramAccounts?.[0]?.id || saved?.userId;
+          if (!saved?.accessToken || !igIdNow) return { ...out, ligada: false };
+          const u = new URL(`https://graph.facebook.com/v27.0/${igIdNow}`);
+          u.searchParams.set('fields', 'username,followers_count,follows_count,media_count');
+          u.searchParams.set('access_token', saved.accessToken);
+          const r = await fetch(u);
+          const b = await r.json().catch(() => ({}));
+          if (!r.ok || b.error) return { ...out, ligada: true, erro_meta: String(b.error?.message || r.status).slice(0, 200) };
+          return { ...out, ligada: true, conta: b.username, seguidores: b.followers_count, a_seguir: b.follows_count, publicacoes: b.media_count };
+        } catch (err) { return { ...out, erro: String(err?.message || err).slice(0, 200) }; }
+      },
+    },
+    criar_publicacoes_instagram: {
+      description: 'Começa agora uma análise dos jogos do site que cria publicações (Stories) para o Instagram. Ficam à espera de aprovação; nada é publicado.',
+      run: (_a, { actor }) => (igc.analyseInBackground({ trigger: 'assistente', actor })
+        ? { ok: true, mensagem: 'Análise iniciada (1–2 min). As publicações aparecem em Instagram → Para aprovar.', acao: { pagina: 'instagram', tab: 'fila', texto: 'Abrir “Para aprovar”' } }
+        : { ok: false, mensagem: 'Já está a correr uma análise.' }),
+    },
+    criar_imagem_promocao: {
+      description: 'Pede ao Estúdio IA uma imagem de promoção (ex.: “Story do 1.º depósito: 20 € dá 100 free spins, fundo dourado”). Fica na conversa do Estúdio para rever e enviar para aprovação.',
+      parameters: { type: 'object', properties: { pedido: { type: 'string' } }, required: ['pedido'], additionalProperties: false },
+      run: ({ pedido }, { actor }) => {
+        const r = studio.send(null, String(pedido || ''), { actor });
+        return { ok: true, mensagem: 'Pedido enviado ao Estúdio IA (1–2 min).', acao: { pagina: 'instagram', tab: 'criar', chat: r.chatId, texto: 'Abrir o Estúdio IA' } };
+      },
+    },
+  };
+  const assistant = createOpsAssistant({ openai: igcOpenAI, tools: assistantTools, model: () => igConfig(db).model, log: (m) => console.warn(`[assistente] ${m}`) });
+  admin.post('/assistant/ask', igWrap(async (req, res) => {
+    res.json(await assistant.ask({ messages: req.body?.messages, actor: who(req), staff: req.user.admin_scope === 'ops' ? 'ops' : 'full' }));
+  }));
+  admin.post('/assistant/transcribe', igWrap(async (req, res) => {
+    const b64 = String(req.body?.audio || '');
+    if (!b64 || b64.length > 11_000_000) throw new HttpError(400, 'Áudio em falta ou longo demais (máx. ~1 minuto).');
+    const mime = /^audio\/[\w.+-]+$/.test(String(req.body?.mime || '').split(';')[0]) ? String(req.body.mime).split(';')[0] : 'audio/webm';
+    const r = await igcOpenAI.transcribe({ audio: Buffer.from(b64, 'base64'), mime });
+    res.json({ text: r.text });
+  }));
+  admin.post('/assistant/speak', igWrap(async (req, res) => {
+    const text = String(req.body?.text || '').replace(/https?:\/\/\S+/g, '').slice(0, 3800);
+    if (!text.trim()) throw new HttpError(400, 'Sem texto.');
+    res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store' }).send(await igcOpenAI.speech({ text }));
+  }));
+
   admin.get('/ig-content/posts/:id/image', (req, res) => {
     const img = igc.image(Number(req.params.id));
     if (!img) return res.status(404).end();
@@ -3184,7 +3316,7 @@ export function createApp(db, {
   };
   admin.use((req, _res, next) => {
     // Reads sent as POST (counting a campaign's recipients, simulating commissions) are not changes.
-    if (req.method !== 'GET' && req.method !== 'HEAD' && !/\/2fa(\/|$)/.test(req.path) && !/^\/(?:campaigns\/count|affiliates\/revshare\/simulate)$/.test(req.path)) {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !/\/2fa(\/|$)/.test(req.path) && !/^\/(?:campaigns\/count|affiliates\/revshare\/simulate|assistant\/(?:ask|transcribe|speak))$/.test(req.path)) {
       try {
         db.prepare('INSERT INTO admin_audit (admin_id, admin_email, method, path, detail, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(req.user.id, req.user.email, req.method, req.path, auditDetail(req.body), req.ip || null, nowIso());

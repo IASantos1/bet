@@ -3,14 +3,73 @@
 const API = 'https://api.openai.com/v1/chat/completions';
 const IMAGES = 'https://api.openai.com/v1/images/generations';
 const EDITS = 'https://api.openai.com/v1/images/edits';
+const RESPONSES = 'https://api.openai.com/v1/responses';
+const TRANSCRIBE = 'https://api.openai.com/v1/audio/transcriptions';
+const SPEECH = 'https://api.openai.com/v1/audio/speech';
+// Speech to text: the first model the account has (OpenAI is replacing the older ones).
+export const TRANSCRIBE_MODELS = ['gpt-4o-mini-transcribe', 'gpt-transcribe', 'whisper-1'];
 export const DEFAULT_OPENAI_MODEL = 'gpt-4.1-mini';
 export const DEFAULT_IMAGE_MODEL = 'gpt-image-1';
 
 export function createOpenAI({ apiKey, model = DEFAULT_OPENAI_MODEL, fetchImpl = globalThis.fetch, timeoutMs = 60_000 } = {}) {
   const key = typeof apiKey === 'string' ? apiKey.trim() : '';
+  // One authenticated call with a time limit; OpenAI's own error message on failure.
+  async function call(url, init, { label = 'OpenAI', limitMs = timeoutMs } = {}) {
+    if (!key) throw new Error('OPENAI_API_KEY em falta no Railway.');
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), limitMs);
+    try {
+      const res = await fetchImpl(url, { ...init, signal: ctl.signal, headers: { Authorization: `Bearer ${key}`, ...(init.headers || {}) } });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const err = new Error(`${label} ${res.status}: ${String(body?.error?.message || 'erro').slice(0, 300)}`);
+        err.status = res.status; err.code = body?.error?.code || null;
+        throw err;
+      }
+      return res;
+    } catch (err) {
+      if (err?.name === 'AbortError') throw new Error(`${label}: sem resposta a tempo.`);
+      throw err;
+    } finally { clearTimeout(timer); }
+  }
+
   return Object.freeze({
     enabled: !!key,
     model,
+    /**
+     * A Responses API turn (tools: OpenAI's own web_search and our functions): the raw answer, whose `output` holds
+     * function_call / web_search_call / message items.
+     */
+    async responses({ instructions, input, tools = [], model: use = model }) {
+      const res = await call(RESPONSES, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: use, instructions, input, tools, store: false }) }, { label: 'OpenAI', limitMs: Math.max(timeoutMs, 120_000) });
+      return res.json();
+    },
+    /** Speech to text (the panel's microphone): the words, in Portuguese. Tries the models in turn. */
+    async transcribe({ audio, mime = 'audio/webm', models = TRANSCRIBE_MODELS }) {
+      const ext = /mp4|m4a|aac/.test(mime) ? 'mp4' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : /mpeg|mp3/.test(mime) ? 'mp3' : 'webm';
+      let last = null;
+      for (const m of models) {
+        const form = new FormData();
+        form.append('model', m); form.append('language', 'pt');
+        form.append('file', new Blob([audio], { type: mime }), `voz.${ext}`);
+        try {
+          const res = await call(TRANSCRIBE, { method: 'POST', body: form }, { label: 'OpenAI voz' });
+          const body = await res.json().catch(() => ({}));
+          return { text: String(body.text || '').trim(), model: m };
+        } catch (err) {
+          last = err;
+          if (!(err.status === 404 || err.status === 400 || /model/i.test(err.message))) throw err; // only an unknown model moves on
+        }
+      }
+      throw last || new Error('Transcrição indisponível.');
+    },
+    /** Text to speech (an mp3 Buffer), for answers read aloud. */
+    async speech({ text, voice = 'alloy', model: use = 'gpt-4o-mini-tts' }) {
+      const res = await call(SPEECH, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: use, voice, input: String(text || '').slice(0, 3800), response_format: 'mp3' }) }, { label: 'OpenAI voz' });
+      return Buffer.from(await res.arrayBuffer());
+    },
     /**
      * { data, model } — `schema` is a JSON schema for the answer; throws with OpenAI's own message on failure. `user` is
      * the text, or a list of content parts ({ type: 'text' } / { type: 'image_url' }) to have a picture read.
