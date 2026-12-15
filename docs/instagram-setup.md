@@ -54,9 +54,13 @@ Store it only in the hosting provider's secret manager. Back it up securely: if 
 
 ## Instagram content centre (operations panel → Instagram)
 
-`server/igcontent.js` analyses the site's own games at the configured Lisbon times (default 10:00, 13:00, 17:00,
-20:00; switched off until enabled in the panel), asks OpenAI to pick the most relevant ones and write the captions,
-draws each banner (`server/igbanner.js`, 1080×1350 JPEG in BET62's look) and queues the posts.
+`server/igcontent.js` analyses the site's own games at the configured Lisbon times (default 07:00, 13:00, 17:00;
+switched off until enabled in the panel). Each time covers the games that start before the next time (the last one
+until midnight), so 07:00 → 07:00–13:00, 13:00 → 13:00–17:00, 17:00 → 17:00–24:00. For each chosen sport (football,
+basketball, tennis, ice hockey) the candidates come from big leagues (`leagueTier` / `promoTier` 1), or from medium
+leagues only when no big league plays in that period; OpenAI picks the one most relevant game per sport and writes the
+caption. Winner-only markets (no draw) show two odds. Each banner is drawn (`server/igbanner.js`) and the posts are
+queued.
 
 - **Approval mode (default):** nothing is published until a person clicks "Aprovar e publicar". Automatic mode can
   only be switched on by a technical admin (an operations login gets 403).

@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { getSetting, setSetting } from './db.js';
 import { promoTier, lisbonNow } from './telegram.js';
 import { isBigTeam } from './featured.js';
+import { leagueTier } from './leagues.js';
 import { houseKit } from './kits.js';
 import { nationalSides } from './nations.js';
 import { readableTeam } from './teamnames.js';
@@ -31,9 +32,12 @@ const RAN_KEY = 'igcontent.ran';
 export const IG_DEFAULTS = Object.freeze({
   enabled: false,
   mode: 'approval', // 'approval' | 'auto'
-  times: ['10:00', '13:00', '17:00', '20:00'],
+  // Each time covers the games starting until the next one (the last until midnight): 07:00 → 07:00–13:00, …
+  times: ['07:00', '13:00', '17:00'],
   timezone: 'Europe/Lisbon',
-  postsPerRun: 2,
+  // One poster per sport at each time: the best game of a big league, else of a medium one.
+  sports: ['futebol', 'basquetebol', 'tenis', 'hoquei'],
+  postsPerRun: 4,
   hoursAhead: 24,
   minLeadMinutes: 30,
   maxAgeHours: 8,
@@ -50,6 +54,53 @@ const lisbonHm = (iso) => new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/L
 /** One key per real-world game: its teams and Lisbon day (the same game from two feeds is one game). */
 export const dedupeKey = (ev) => `match:${fold(ev.home)}|${fold(ev.away)}|${lisbonDay(ev.start_time)}`;
 
+/** The sports the centre posts, with the words its prompts use. */
+export const IG_SPORTS = {
+  futebol: { label: 'Futebol', players: 'footballers', scene: 'a huge packed football stadium at night', kit: 'shirt' },
+  basquetebol: { label: 'Basquetebol', players: 'basketball players', scene: 'a packed basketball arena with bright court lights', kit: 'jersey' },
+  tenis: { label: 'Ténis', players: 'tennis players', scene: 'a packed tennis stadium court under lights', kit: 'tennis outfit' },
+  hoquei: { label: 'Hóquei no gelo', players: 'ice hockey players wearing helmets', scene: 'a packed ice hockey arena with the rink lit', kit: 'hockey jersey' },
+};
+// Never a youth, reserve, amateur, lower-tour or simulated competition.
+const NOT_PROMOTED = /\bsub-?\d{1,2}\b|\bu-?\d{2}\b|junior|youth|juvenil|amador|amateur|reserv|\bitf\b|challenger|\butr\b|e-?sports?|virtual|simulat|\bsrl\b|\bcyber/i;
+/** 'grande' (a big league: tier 1) / 'média' (tier 2) / null for a game of any of the centre's sports. */
+export function sportTier(ev) {
+  if (!IG_SPORTS[ev?.sport] || NOT_PROMOTED.test(`${ev.competition} ${ev.home} ${ev.away}`)) return null;
+  if (ev.sport === 'futebol') {
+    const t = promoTier(ev.competition, ev.home, ev.away);
+    if (t) return t;
+  }
+  const n = leagueTier(ev.sport, ev.competition);
+  return n === 1 ? 'grande' : n === 2 ? 'média' : null;
+}
+
+/** A Lisbon wall-clock time ("2026-12-16", "07:00") as a UTC ms instant. */
+export function lisbonInstant(date, hm) {
+  const guess = Date.parse(`${date}T${hm}:00Z`);
+  const off = (ms) => {
+    const v = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Lisbon', timeZoneName: 'shortOffset' }).formatToParts(new Date(ms)).find((x) => x.type === 'timeZoneName')?.value || 'GMT';
+    const m = /GMT([+-]\d+)(?::(\d+))?/.exec(v);
+    return m ? (Number(m[1]) * 60 + Math.sign(Number(m[1])) * Number(m[2] || 0)) * 60_000 : 0;
+  };
+  return guess - off(guess - off(guess));
+}
+/**
+ * The games a time covers: from it until the next configured time, the last one until midnight (Lisbon). Without a
+ * time (an analysis started by hand: "Analisar agora") from now until the end of the day (at least 6 hours).
+ * { from, to, label } in ms.
+ */
+export function slotWindow(times, slot, nowMs) {
+  const { date, time } = lisbonNow(nowMs);
+  const nextDay = new Date(Date.parse(`${date}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const midnight = lisbonInstant(nextDay, '00:00');
+  if (!slot) return { from: nowMs, to: Math.max(midnight, nowMs + 6 * 3_600_000), label: `${time}–24:00` };
+  const list = [...(times || [])].sort();
+  const next = list.find((t) => t > slot);
+  const from = lisbonInstant(date, slot);
+  const to = next ? lisbonInstant(date, next) : midnight;
+  return { from, to: Math.max(to, from + 3_600_000), label: `${slot}–${next || '24:00'}` };
+}
+
 /** The configuration, cleaned (times "HH:MM", sorted, at most 8; numbers within sane bounds). */
 export function igConfig(db) {
   const c = { ...IG_DEFAULTS, ...(getSetting(db, CONFIG_KEY, {}) || {}) };
@@ -57,7 +108,9 @@ export function igConfig(db) {
   c.mode = c.mode === 'auto' ? 'auto' : 'approval';
   c.timezone = 'Europe/Lisbon';
   const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Math.round(Number(v)))) : d);
-  c.postsPerRun = num(c.postsPerRun, 1, 5, IG_DEFAULTS.postsPerRun);
+  c.postsPerRun = num(c.postsPerRun, 1, 8, IG_DEFAULTS.postsPerRun);
+  c.sports = [...new Set((Array.isArray(c.sports) ? c.sports : IG_DEFAULTS.sports).filter((x) => IG_SPORTS[x]))];
+  if (!c.sports.length) c.sports = [...IG_DEFAULTS.sports];
   c.hoursAhead = num(c.hoursAhead, 2, 48, IG_DEFAULTS.hoursAhead);
   c.minLeadMinutes = num(c.minLeadMinutes, 5, 240, IG_DEFAULTS.minLeadMinutes);
   c.maxAgeHours = num(c.maxAgeHours, 1, 24, IG_DEFAULTS.maxAgeHours);
@@ -75,6 +128,7 @@ export function saveIgConfig(db, input, { canAuto = false } = {}) {
   for (const k of ['enabled', 'aiArt']) if (input?.[k] !== undefined) next[k] = !!input[k];
   for (const k of ['postsPerRun', 'hoursAhead', 'minLeadMinutes', 'maxAgeHours', 'model', 'format', 'imageModel', 'design']) if (input?.[k] !== undefined) next[k] = input[k];
   if (Array.isArray(input?.times)) next.times = input.times;
+  if (Array.isArray(input?.sports)) next.sports = input.sports;
   if (input?.mode !== undefined) {
     if (input.mode === 'auto' && cur.mode !== 'auto' && !canAuto) {
       throw Object.assign(new Error('Só um administrador técnico pode ligar a publicação automática.'), { status: 403 });
@@ -165,7 +219,8 @@ const ANALYSIS_SCHEMA = {
   },
 };
 const SYSTEM = `És o gestor de redes sociais da BET62, uma casa de apostas desportivas em Portugal. Escreves em português de Portugal.
-Recebes uma lista de jogos REAIS do site, cada um com o seu id, competição, equipas, hora (Lisboa) e odds 1X2 atuais; alguns trazem
+Recebes uma lista de jogos REAIS do site (futebol, basquetebol, ténis, hóquei no gelo), cada um com o seu id, desporto, competição,
+equipas ou jogadores, hora (Lisboa) e odds atuais (1 X 2, ou só 1 e 2 quando não há empate); alguns trazem
 estatísticas reais (últimos 5 jogos: V vitória, E empate, D derrota; classificação; confronto direto). Usa-as na escolha e podes citá-las.
 Regras obrigatórias:
 - Escolhe apenas jogos da lista, pelo id. Nunca inventes jogos, horários, odds, lesões, notícias, estatísticas, classificações ou resultados:
@@ -221,22 +276,23 @@ export function colourName(hex) {
   for (const [h, name] of COLOUR_NAMES) { const [x, y, z] = rgb(h); const e = (r - x) ** 2 + (g - y) ** 2 + (b - z) ** 2; if (e < d) { d = e; best = name; } }
   return best;
 }
-const kitWords = (kit) => {
+const kitWords = (kit, garment = 'shirt') => {
   if (!Array.isArray(kit)) return null;
   const a = colourName(kit[0]); const b = colourName(kit[1]);
   const [kind, c] = String(kit[2] || '').split(':');
   if (!a) return null;
-  if (kind === 'stripes' && colourName(c)) return `${a} and ${colourName(c)} vertical-striped shirt`;
-  return `${a} shirt${b && b !== a ? ` with ${b} details` : ''}`;
+  if (kind === 'stripes' && colourName(c)) return `${a} and ${colourName(c)} vertical-striped ${garment}`;
+  return `${a} ${garment}${b && b !== a ? ` with ${b} details` : ''}`;
 };
 /** The prompt for the scene: no text, no badges, no real people — the real data is drawn on top by igbanner.js. */
-export function artPrompt(homeKit, awayKit) {
-  const h = kitWords(homeKit) || 'a light-coloured shirt';
-  const a = kitWords(awayKit) || 'a dark-coloured shirt';
+export function artPrompt(homeKit, awayKit, sport = 'futebol') {
+  const sp = IG_SPORTS[sport] || IG_SPORTS.futebol;
+  const h = kitWords(homeKit, sp.kit) || `a light-coloured ${sp.kit}`;
+  const a = kitWords(awayKit, sp.kit) || `a dark-coloured ${sp.kit}`;
   return [
-    'Premium football match-day poster artwork, vertical, photorealistic, cinematic sports-campaign style.',
-    `Two different fictional professional footballers (invented people, not resembling any real player or celebrity), heroic low-angle portraits from the chest up, standing side by side and slightly turned towards each other, confident serious expressions looking into the distance: the one on the left wears ${h}, the one on the right wears ${a}.`,
-    'Behind them a huge packed stadium at night with blue floodlights, light beams, haze, sparkles and bokeh.',
+    `Premium ${sport === 'futebol' ? 'football' : sp.label.toLowerCase()} match-day poster artwork, vertical, photorealistic, cinematic sports-campaign style.`,
+    `Two different fictional professional ${sp.players} (invented people, not resembling any real athlete or celebrity), heroic low-angle portraits from the chest up, standing side by side and slightly turned towards each other, confident serious expressions looking into the distance: the one on the left wears ${h}, the one on the right wears ${a}.`,
+    `Behind them ${sp.scene} with blue lights, light beams, haze, sparkles and bokeh.`,
     'Plain shirts with no club badges, no crests, no logos, no sponsors, no numbers, no names. Absolutely no text, letters, numbers or logos anywhere in the image.',
     'The two players occupy the upper 60% of the frame; the lower 40% fades into dark stadium and grass, left clear for graphics. Dramatic rim lighting, high contrast, ultra detailed.',
   ].join(' ');
@@ -252,20 +308,21 @@ export function posterFacts(cand, stats, now = Date.now()) {
   const { day, time } = storyWhen(cand.ev.start_time, now);
   return {
     league: upPt(cut > 0 ? comp.slice(cut + 2) : comp), home: upPt(cand.home), away: upPt(cand.away), day, time,
-    odds: { 1: cand.odds[1].toFixed(2), X: cand.odds.X.toFixed(2), 2: cand.odds[2].toFixed(2) },
+    odds: Object.fromEntries(Object.entries(cand.odds).map(([k, v]) => [k, v.toFixed(2)])), sport: cand.sport || cand.ev.sport,
     formHome: (stats?.form?.home || []).map((r) => LETTER[r]).join(''), formAway: (stats?.form?.away || []).map((r) => LETTER[r]).join(''),
     goalsHome: stats?.goals?.home || null, goalsAway: stats?.goals?.away || null,
   };
 }
 /** The prompt for the full poster (the reference pictures: 1st the home crest, 2nd the away crest, when given). */
 export function posterPrompt(f, { homeKit, awayKit, crests = false, leagueEmblem = false } = {}) {
-  const kitH = kitWords(homeKit) || 'a light-coloured shirt';
-  const kitA = kitWords(awayKit) || 'a dark-coloured shirt';
+  const sp = IG_SPORTS[f.sport] || IG_SPORTS.futebol;
+  const kitH = kitWords(homeKit, sp.kit) || `a light-coloured ${sp.kit}`;
+  const kitA = kitWords(awayKit, sp.kit) || `a dark-coloured ${sp.kit}`;
   const formLine = (team, form, g) => (form ? `a card titled "ÚLTIMOS 5 JOGOS" with "${team}" under it and exactly ${form.length} round badges reading, left to right, ${form.split('').map((x) => `"${x}"`).join(', ')} (green for "V", amber for "E", red for "D")${g ? `, and below "Golos: ${g.for} | Sofridos: ${g.against}"` : ''}` : null);
   const cards = [formLine(f.home, f.formHome, f.goalsHome), formLine(f.away, f.formAway, f.goalsAway)].filter(Boolean);
   return [
-    'Design a premium vertical football match-day poster for the sports-betting brand BET62, for an Instagram Story (portrait 2:3). Photorealistic, cinematic, top-tier sports-campaign look: night stadium full of fans, blue floodlights, light beams, sparkles, metallic silver bold italic typography, thin gold frames.',
-    `Two fictional footballers (invented people — they must not resemble any real player or celebrity), heroic chest-up portraits behind the top part, left one wearing ${kitH}, right one wearing ${kitA}; plain shirts with no badges, sponsors or numbers.`,
+    `Design a premium vertical ${f.sport && f.sport !== 'futebol' ? sp.label.toLowerCase() : 'football'} match-day poster for the sports-betting brand BET62, for an Instagram Story (portrait 2:3). Photorealistic, cinematic, top-tier sports-campaign look: ${sp.scene}, blue lights, light beams, sparkles, metallic silver bold italic typography, thin gold frames.`,
+    `Two fictional ${sp.players} (invented people — they must not resemble any real athlete or celebrity), heroic chest-up portraits behind the top part, left one wearing ${kitH}, right one wearing ${kitA}; plain clothing with no badges, sponsors or numbers.`,
     'Layout from top to bottom, compact, with every text written EXACTLY as given inside quotes (Portuguese, same digits, same punctuation) and no other words or numbers anywhere:',
     leagueEmblem ? '1) at the very top, centred, the competition emblem copied faithfully from the third reference image (no competition name text);'
       : `1) at the very top the competition name "${f.league}" in metallic letters (no official competition logo);`,
@@ -273,7 +330,8 @@ export function posterPrompt(f, { homeKit, awayKit, crests = false, leagueEmblem
       : '2) right below it, in the upper part, a large metallic "VS" between the two players (no club crests);',
     `3) directly under each crest, side by side on ONE line, the team names in medium bold capitals: "${f.home}" under the left crest and "${f.away}" under the right crest;`,
     `4) then a dark band with a calendar icon and "${f.day}", a divider, a clock icon and "${f.time}";`,
-    `5) a gold-framed odds panel with three columns labelled "1", "X", "2" showing exactly "${f.odds[1]}", "${f.odds.X}", "${f.odds[2]}";`,
+    f.odds.X ? `5) a gold-framed odds panel with three columns labelled "1", "X", "2" showing exactly "${f.odds[1]}", "${f.odds.X}", "${f.odds[2]}";`
+      : `5) a gold-framed odds panel with two columns labelled "1" and "2" showing exactly "${f.odds[1]}" and "${f.odds[2]}" (no draw);`,
     cards.length ? `6) ${cards.join('; and ')};` : '',
     f.bannerText ? `7) below them a dark text box titled "ANÁLISE BET62" containing exactly this text, in clear white letters: "${f.bannerText}";` : '',
     '8) at the bottom the logo "BET62" in heavy italic letters ("BET" metallic white, "62" bright green #7CFF6B), under it "APOSTAS COM RESPONSABILIDADE", and a round "18+" badge on the right, with gold diagonal stripes in the corners.',
@@ -295,7 +353,7 @@ const READ_SCHEMA = {
 export function checkPoster(read, f) {
   const problems = [];
   const num = (v) => String(v || '').replace(',', '.').replace(/[^\d.]/g, '');
-  for (const [k, label] of [['1', 'odd 1'], ['X', 'odd X'], ['2', 'odd 2']]) {
+  for (const [k, label] of [['1', 'odd 1'], ['X', 'odd X'], ['2', 'odd 2']].filter(([k]) => f.odds[k])) {
     const got = num(read[`odds_${k.toLowerCase()}`]);
     if (got !== f.odds[k]) problems.push(`${label}: mostra "${read[`odds_${k.toLowerCase()}`] || '—'}" em vez de ${f.odds[k]}`);
   }
@@ -352,11 +410,15 @@ export function createIgContent(db, {
   const base = () => String(publicBase || (() => { try { return new URL(env.INSTAGRAM_REDIRECT_URI).origin; } catch { return ''; } })()).replace(/\/$/, '');
 
   /** The 1X2 of a game as it is now: { odds: { 1, X, 2 }, ids } (only open prices), or null. */
+  /** The game's main market as it is now: the full 1X2, else the winner (1 / 2, sports without a draw); null if closed. */
   function pricesNow(eventId) {
-    const rows = db.prepare("SELECT id, code, odds_x100, active FROM selections WHERE event_id = ? AND market = '1x2' AND code IN ('1', 'X', '2')").all(eventId);
-    const by = Object.fromEntries(rows.filter((r) => r.active && r.odds_x100 > 100).map((r) => [r.code, r]));
-    if (!by['1'] || !by.X || !by['2']) return null;
-    return { odds: { 1: by['1'].odds_x100 / 100, X: by.X.odds_x100 / 100, 2: by['2'].odds_x100 / 100 } };
+    const rows = db.prepare("SELECT market, code, odds_x100, active FROM selections WHERE event_id = ? AND market IN ('1x2', 'ml') AND code IN ('1', 'X', '2')").all(eventId);
+    const open = (m) => Object.fromEntries(rows.filter((r) => r.market === m && r.active && r.odds_x100 > 100).map((r) => [r.code, r.odds_x100 / 100]));
+    const x = open('1x2');
+    if (x['1'] && x.X && x['2']) return { market: '1x2', odds: { 1: x['1'], X: x.X, 2: x['2'] } };
+    const m = open('ml');
+    if (m['1'] && m['2']) return { market: 'ml', odds: { 1: m['1'], 2: m['2'] } };
+    return null;
   }
   const names = (ev) => {
     const nat = nationalSides(ev.home, ev.away);
@@ -364,18 +426,25 @@ export function createIgContent(db, {
   };
 
   /** The candidates now: real football games shown on the site, big / medium leagues, full open 1X2, not posted yet. */
-  function candidates(cfg) {
+  /**
+   * The candidates of a period: real games of the configured sports shown on the site, starting in the window (and not
+   * too soon), with an open main market, not posted yet. Per sport only big leagues when it has any there, else medium
+   * ones; at most 5 per sport, the most relevant first.
+   */
+  function candidates(cfg, window = null) {
     const t = now();
-    const from = new Date(t + cfg.minLeadMinutes * 60_000 + 30 * 60_000).toISOString();
-    const to = new Date(t + cfg.hoursAhead * 3_600_000).toISOString();
-    const rows = db.prepare(`SELECT e.* FROM events e WHERE e.sport = 'futebol' AND e.status = 'scheduled' AND e.start_time > ? AND e.start_time <= ? AND ${shownSql('e.')}
-      ORDER BY e.start_time LIMIT 400`).all(from, to);
+    const w = window || { from: t, to: t + cfg.hoursAhead * 3_600_000 };
+    const from = new Date(Math.max(w.from, t + cfg.minLeadMinutes * 60_000)).toISOString();
+    const to = new Date(w.to).toISOString();
+    const sports = cfg.sports.filter((x) => IG_SPORTS[x]);
+    const rows = db.prepare(`SELECT e.* FROM events e WHERE e.sport IN (${sports.map(() => '?').join(',')}) AND e.status = 'scheduled' AND e.start_time > ? AND e.start_time <= ? AND ${shownSql('e.')}
+      ORDER BY e.start_time LIMIT 1500`).all(...sports, from, to);
     const bets = db.prepare("SELECT COUNT(*) AS n FROM bet_legs WHERE event_id = ?");
     const taken = db.prepare("SELECT 1 FROM ig_posts WHERE dedupe_key = ? AND status IN ('pending', 'publishing', 'published')");
     const out = [];
     const seen = new Set();
     for (const ev of rows) {
-      const tier = promoTier(ev.competition, ev.home, ev.away);
+      const tier = sportTier(ev);
       if (!tier) continue;
       const key = dedupeKey(ev);
       if (seen.has(key) || taken.get(key)) continue;
@@ -386,15 +455,22 @@ export function createIgContent(db, {
       const big = isBigTeam(ev.home) || isBigTeam(ev.away);
       const betsN = bets.get(ev.id).n;
       const score = (tier === 'grande' ? 30 : 10) + (big ? 30 : 0) + (ev.featured ? 20 : 0) + Math.min(30, betsN * 3);
-      out.push({ ev, key, tier, big, bets: betsN, score, ...n, odds: p.odds });
+      out.push({ ev, key, tier, big, bets: betsN, score, ...n, odds: p.odds, market: p.market, sport: ev.sport });
     }
-    return out.sort((a, b) => b.score - a.score || a.ev.start_time.localeCompare(b.ev.start_time)).slice(0, 12);
+    const best = [];
+    for (const sp of sports) {
+      const all = out.filter((c) => c.sport === sp);
+      const top = all.some((c) => c.tier === 'grande') ? all.filter((c) => c.tier === 'grande') : all;
+      best.push(...top.sort((a, b) => b.score - a.score || a.ev.start_time.localeCompare(b.ev.start_time)).slice(0, 5));
+    }
+    return best;
   }
 
   /** The frozen data of a post: what the banner and caption show, compared again before publishing. */
   const snapshotOf = (c) => ({
     eventId: c.ev.id, competition: c.ev.competition, home: c.home, away: c.away, rawHome: c.ev.home, rawAway: c.ev.away,
-    start_time: c.ev.start_time, odds: c.odds, tier: c.tier, bigTeam: c.big, bets: c.bets, stats: c.stats || null, bannerText: c.bannerText || null,
+    start_time: c.ev.start_time, odds: c.odds, market: c.market || '1x2', sport: c.sport || c.ev.sport, tier: c.tier, bigTeam: c.big, bets: c.bets,
+    stats: c.stats || null, bannerText: c.bannerText || null,
   });
 
   /** The real stats of a candidate (GOAL API, cached there), kept on it; null when there are none. */
@@ -412,7 +488,7 @@ export function createIgContent(db, {
   async function drawPost(cand, cfg, notes) {
     const photo = teamPhoto({ id: cand.ev.id, home: cand.ev.home }, 'home') || teamPhoto({ id: cand.ev.id, away: cand.ev.away }, 'away');
     const homeKit = kitOf(cand.ev, 'home'); const awayKit = kitOf(cand.ev, 'away');
-    const base = { competition: cand.ev.competition, home: cand.home, away: cand.away, startTime: cand.ev.start_time, odds: cand.odds,
+    const base = { sport: cand.sport || cand.ev.sport, competition: cand.ev.competition, home: cand.home, away: cand.away, startTime: cand.ev.start_time, odds: cand.odds,
       homeKit, awayKit, photo: photo ? `img/teams/${photo}.jpg` : null };
     if (cfg.format === 'feed') return { image: render(base, { now: now() }), artModel: null };
     const badges = badgesOf(cand.ev) || {};
@@ -455,11 +531,11 @@ export function createIgContent(db, {
     let art = null; let artModel = null;
     if (cfg.aiArt && openai?.image) {
       try {
-        const r = await openai.image({ prompt: artPrompt(homeKit, awayKit), model: cfg.imageModel || DEFAULT_IMAGE_MODEL });
+        const r = await openai.image({ prompt: artPrompt(homeKit, awayKit, cand.sport || cand.ev.sport), model: cfg.imageModel || DEFAULT_IMAGE_MODEL });
         art = `data:image/png;base64,${r.png.toString('base64')}`; artModel = r.model;
       } catch (err) { notes.push(`${cand.home} - ${cand.away}: imagem IA indisponível (${String(err?.message || err).slice(0, 160)}) — usado o fundo do estádio`); }
     }
-    if (!homeLogo || !awayLogo) notes.push(`${cand.home} - ${cand.away}: ${!homeLogo && !awayLogo ? 'sem emblemas' : 'sem emblema de uma equipa'} (mostrada a camisola)`);
+    if (!homeLogo || !awayLogo) notes.push(`${cand.home} - ${cand.away}: ${!homeLogo && !awayLogo ? 'sem emblemas' : 'sem emblema de uma equipa'} (${(cand.sport || 'futebol') === 'futebol' ? 'mostrada a camisola' : 'mostradas as iniciais'})`);
     return { image: renderStoryImpl({ ...base, art, ...extra }, { now: now() }), artModel, verify: { ok: true, design: 'template', problems: [] } };
   }
 
@@ -495,6 +571,7 @@ export function createIgContent(db, {
   }
   async function analyseNow({ trigger = 'manual', slot = null, actor = null } = {}) {
     const cfg = igConfig(db);
+    const win = slotWindow(cfg.times, slot, now());
     const { lastInsertRowid } = db.prepare("INSERT INTO ig_runs (slot, trigger, status, started_at) VALUES (?, ?, 'running', ?)").run(slot, trigger, at());
     const runId = Number(lastInsertRowid);
     note('analise_iniciada', { run: runId, actor, detail: slot ? `horário ${slot}` : trigger });
@@ -502,10 +579,10 @@ export function createIgContent(db, {
     const problems = [];
     try {
       if (!openai?.enabled) throw new Error('OPENAI_API_KEY em falta no Railway.');
-      const cands = candidates(cfg);
+      const cands = candidates(cfg, win);
       db.prepare('UPDATE ig_runs SET considered = ? WHERE id = ?').run(cands.length, runId);
       if (!cands.length) {
-        db.prepare("UPDATE ig_runs SET status = 'done', analysis = ?, finished_at = ? WHERE id = ?").run('Sem jogos elegíveis nas próximas horas (ligas grandes/médias, 1X2 aberto, ainda não publicados).', at(), runId);
+        db.prepare("UPDATE ig_runs SET status = 'done', analysis = ?, finished_at = ? WHERE id = ?").run(`Sem jogos elegíveis no período ${win.label} (ligas grandes ou médias de ${cfg.sports.map((x) => IG_SPORTS[x].label).join(', ')}, mercado principal aberto, ainda não publicados).`, at(), runId);
         note('analise_concluida', { run: runId, detail: '0 jogos elegíveis' });
         return db.prepare('SELECT * FROM ig_runs WHERE id = ?').get(runId);
       }
@@ -513,8 +590,8 @@ export function createIgContent(db, {
       await Promise.all(cands.slice(0, 6).map((c) => statsOf(c)));
       const FORM_PT = { W: 'V', D: 'E', L: 'D' };
       const list = cands.map((c) => ({
-        id: c.ev.id, competicao: c.ev.competition, casa: c.home, fora: c.away, dia_hora_lisboa: kickoffLabel(c.ev.start_time, now()),
-        odds_1x2: { 1: c.odds[1].toFixed(2), X: c.odds.X.toFixed(2), 2: c.odds[2].toFixed(2) },
+        id: c.ev.id, desporto: IG_SPORTS[c.sport].label, competicao: c.ev.competition, casa: c.home, fora: c.away, dia_hora_lisboa: kickoffLabel(c.ev.start_time, now()),
+        odds: Object.fromEntries(Object.entries(c.odds).map(([k, v]) => [k, v.toFixed(2)])),
         liga: c.tier, equipa_grande: c.big, apostas_no_site: c.bets,
         ...(c.stats ? { estatisticas_reais: {
           ultimos_5: c.stats.form ? { casa: c.stats.form.home.map((r) => FORM_PT[r]).join(''), fora: c.stats.form.away.map((r) => FORM_PT[r]).join('') } : undefined,
@@ -524,7 +601,8 @@ export function createIgContent(db, {
       }));
       const { data, model } = await openai.json({
         system: SYSTEM, name: 'instagram_posts', schema: ANALYSIS_SCHEMA, model: cfg.model || openai.model || DEFAULT_OPENAI_MODEL,
-        user: `Escolhe até ${cfg.postsPerRun} jogo(s) para publicar no Instagram agora e escreve a legenda de cada um.\nJogos (JSON):\n${JSON.stringify(list)}`,
+        user: `Período ${win.label} (Lisboa). Escolhe UM jogo por desporto presente na lista — o mais relevante, famoso e com mais interesse
+(equipas grandes, ligas de topo) — no máximo ${cfg.postsPerRun}, e escreve a legenda e o texto do cartaz de cada um.\nJogos (JSON):\n${JSON.stringify(list)}`,
       });
       const byId = new Map(cands.map((c) => [c.ev.id, c]));
       const used = new Set();
@@ -533,6 +611,7 @@ export function createIgContent(db, {
         const cand = byId.get(Number(p.event_id));
         if (!cand) { problems.push(`a OpenAI escolheu um jogo fora da lista (id ${p.event_id}) — ignorado`); continue; }
         if (used.has(cand.key)) continue;
+        if (used.has(`sport:${cand.sport}`)) { problems.push(`${cand.home} - ${cand.away}: já há um jogo de ${IG_SPORTS[cand.sport].label} neste período — ignorado`); continue; }
         const chk = checkCaption(p.caption, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds });
         if (!chk.ok) { problems.push(`${cand.home} - ${cand.away}: legenda recusada (${chk.problems.join('; ')})`); continue; }
         await statsOf(cand);
@@ -540,7 +619,7 @@ export function createIgContent(db, {
         cand.bannerText = bt.ok ? bt.text : null;
         if (!bt.ok && p.banner_text) problems.push(`${cand.home} - ${cand.away}: texto do cartaz recusado (${bt.problems.join('; ')}) — cartaz sem texto`);
         const id = await makePost({ runId, cand, caption: chk.caption, reason: String(p.reason || '').slice(0, 500), model, notes: problems });
-        if (id) { created.push(id); used.add(cand.key); }
+        if (id) { created.push(id); used.add(cand.key); used.add(`sport:${cand.sport}`); }
       }
       const analysis = [String(data?.analysis || '').slice(0, 2000), ...problems.map((x) => `⚠ ${x}`)].filter(Boolean).join('\n');
       db.prepare("UPDATE ig_runs SET status = 'done', created = ?, analysis = ?, finished_at = ? WHERE id = ?").run(created.length, analysis, at(), runId);
@@ -569,8 +648,10 @@ export function createIgContent(db, {
     if (Date.parse(ev.start_time) - now() < cfg.minLeadMinutes * 60_000) return { ok: false, reason: `faltam menos de ${cfg.minLeadMinutes} min para o início` };
     if (now() - Date.parse(post.created_at) > cfg.maxAgeHours * 3_600_000) return { ok: false, reason: `a publicação tem mais de ${cfg.maxAgeHours} h` };
     const cur = pricesNow(post.event_id);
-    if (!cur) return { ok: false, reason: 'o 1X2 do jogo está fechado agora' };
-    const moved = ['1', 'X', '2'].filter((c) => Math.round(cur.odds[c] * 100) !== Math.round(snap.odds[c] * 100));
+    if (!cur) return { ok: false, reason: 'o mercado principal do jogo está fechado agora' };
+    const codes = Object.keys(snap.odds);
+    if ((snap.market || '1x2') !== cur.market) return { ok: false, reason: 'o mercado principal do jogo mudou' };
+    const moved = codes.filter((c) => Math.round((cur.odds[c] || 0) * 100) !== Math.round(snap.odds[c] * 100));
     if (moved.length) return { ok: false, reason: `odds mudaram: ${moved.map((c) => `${c} ${snap.odds[c].toFixed(2)} → ${cur.odds[c].toFixed(2)}`).join(', ')}` };
     return { ok: true };
   }
@@ -738,7 +819,7 @@ export function createIgContent(db, {
     if (!openai?.enabled) throw Object.assign(new Error('OPENAI_API_KEY em falta no Railway.'), { status: 409 });
     const { data, model } = await openai.json({
       system: SYSTEM, name: 'instagram_posts', schema: ANALYSIS_SCHEMA, model: cfg.model || openai.model || DEFAULT_OPENAI_MODEL,
-      user: `Escreve a legenda e o texto do cartaz para este jogo (só este).\nJogos (JSON):\n${JSON.stringify([{ id: cand.ev.id, competicao: cand.ev.competition, casa: cand.home, fora: cand.away, dia_hora_lisboa: kickoffLabel(cand.ev.start_time, now()), odds_1x2: { 1: cand.odds[1].toFixed(2), X: cand.odds.X.toFixed(2), 2: cand.odds[2].toFixed(2) }, ...(await statsOf(cand) ? { estatisticas_reais: cand.stats } : {}) }])}`,
+      user: `Escreve a legenda e o texto do cartaz para este jogo (só este).\nJogos (JSON):\n${JSON.stringify([{ id: cand.ev.id, competicao: cand.ev.competition, casa: cand.home, fora: cand.away, dia_hora_lisboa: kickoffLabel(cand.ev.start_time, now()), desporto: IG_SPORTS[cand.sport]?.label, odds: Object.fromEntries(Object.entries(cand.odds).map(([k, v]) => [k, v.toFixed(2)])), ...(await statsOf(cand) ? { estatisticas_reais: cand.stats } : {}) }])}`,
     });
     const p = (data?.posts || []).find((x) => Number(x.event_id) === cand.ev.id);
     const chk = checkCaption(p?.caption, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds });

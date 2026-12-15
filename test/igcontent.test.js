@@ -99,11 +99,12 @@ test('analysis: real games only, OpenAI picks among them; a bad pick or caption 
   assert.equal(run.considered, 2);
   assert.equal(run.created, 1);
   assert.match(run.analysis, /fora da lista \(id 999999\)/);
-  assert.match(run.analysis, /Arsenal - Chelsea: legenda recusada/);
+  assert.match(run.analysis, /Arsenal - Chelsea: já há um jogo de Futebol neste período — ignorado/); // one per sport
   // OpenAI saw only the two real candidates, with their real prices.
   const sent = JSON.parse(openaiCalls[0].user.slice(openaiCalls[0].user.indexOf('[')));
   assert.deepEqual(sent.map((g) => g.id).sort(), [big, other].sort());
-  assert.deepEqual(sent.find((g) => g.id === big).odds_1x2, { 1: '1.41', X: '5.10', 2: '6.90' });
+  assert.deepEqual(sent.find((g) => g.id === big).odds, { 1: '1.41', X: '5.10', 2: '6.90' });
+  assert.equal(sent.find((g) => g.id === big).desporto, 'Futebol');
   const post = db.prepare('SELECT * FROM ig_posts').get();
   assert.equal(post.status, 'pending');
   assert.equal(post.event_id, big);
@@ -457,4 +458,70 @@ test('the analysis line goes on the poster (template and AI prompt) and the leag
   assert.match(withEmblem, /side by side on ONE line/);
   assert.match(withEmblem, /"ANÁLISE BET62" containing exactly this text.*"O SL Benfica \(2\.º\) recebe o SC Braga \(5\.º\)\."/);
   assert.match(posterPrompt(f, { crests: false }), /competition name "LIGA PORTUGAL"/);
+});
+
+test('per time and per sport: each time covers until the next; one poster per sport, big leagues first, medium only without big ones; winner-only markets', async () => {
+  const { slotWindow, sportTier } = await import('../server/igcontent.js');
+  // 15/12 in Lisbon is UTC+0: 07:00 → 07:00–13:00, 17:00 → 17:00–24:00; by hand: now → midnight.
+  const w7 = slotWindow(['07:00', '13:00', '17:00'], '07:00', T0);
+  assert.deepEqual([new Date(w7.from).toISOString(), new Date(w7.to).toISOString(), w7.label], ['2026-12-15T07:00:00.000Z', '2026-12-15T13:00:00.000Z', '07:00–13:00']);
+  const w17 = slotWindow(['07:00', '13:00', '17:00'], '17:00', T0);
+  assert.equal(new Date(w17.to).toISOString(), '2026-12-16T00:00:00.000Z');
+  assert.equal(slotWindow(['07:00'], null, T0).label, '11:00–24:00');
+  // Summer time: 07:00 Lisbon is 06:00 UTC.
+  assert.equal(new Date(slotWindow(['07:00', '13:00'], '07:00', Date.parse('2026-07-01T10:00:00Z')).from).toISOString(), '2026-07-01T06:00:00.000Z');
+  assert.equal(sportTier({ sport: 'basquetebol', competition: 'EUA. NBA', home: 'Lakers', away: 'Celtics' }), 'grande');
+  assert.equal(sportTier({ sport: 'tenis', competition: 'ATP. Masters Paris', home: 'A', away: 'B' }), 'média');
+  assert.equal(sportTier({ sport: 'tenis', competition: 'ITF M15 Antalya', home: 'A', away: 'B' }), null);
+  assert.equal(sportTier({ sport: 'hoquei', competition: 'EUA. NHL', home: 'A', away: 'B' }), 'grande');
+
+  const { db, igc, game, answer, openaiCalls, tick } = setup();
+  const ins = db.prepare("INSERT INTO selections (event_id, market, code, odds_x100, active) VALUES (?, 'ml', ?, ?, 1)");
+  const other = (sport, competition, home, away, inHours, odds) => {
+    const id = Number(db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, source, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, 'scheduled', 'manual', ?, ?)`).run(sport, competition, home, away, new Date(T0 + inHours * H).toISOString(), nowIso(), nowIso()).lastInsertRowid);
+    ins.run(id, '1', odds[0]); ins.run(id, '2', odds[1]);
+    return id;
+  };
+  const nba = other('basquetebol', 'EUA. NBA', 'Los Angeles Lakers', 'Boston Celtics', 8, [185, 195]);
+  other('basquetebol', 'Espanha. ACB', 'Real Madrid', 'Barcelona', 7, [170, 210]); // medium: not while the NBA is there
+  const atp = other('tenis', 'ATP. Masters Paris', 'Jannik Sinner', 'Carlos Alcaraz', 4, [172, 210]); // medium, the only tennis → used
+  const nhl = other('hoquei', 'EUA. NHL', 'Toronto Maple Leafs', 'Boston Bruins', 20, [190, 190]); // tomorrow morning: outside 17:00–24:00
+  const foot = game('SL Benfica', 'SC Braga', 'Portugal. Liga Portugal', 9);
+  saveIgConfig(db, { enabled: true, times: ['07:00', '13:00', '17:00'] });
+  answer((req) => {
+    const list = JSON.parse(req.user.slice(req.user.indexOf('[')));
+    return { analysis: 'Um por desporto.', posts: list.map((g) => ({ event_id: g.id, reason: 'r', caption: `${g.casa} x ${g.fora} — hoje, com as odds no site. Aposta com responsabilidade, 18+. #BET62`, banner_text: '' })) };
+  });
+  tick(6 * H); // 17:00 Lisbon
+  const run = await igc.tick();
+  assert.equal(run.slot, '17:00');
+  const sent = JSON.parse(openaiCalls[0].user.slice(openaiCalls[0].user.indexOf('[')));
+  assert.ok(!sent.some((g) => g.competicao === 'Espanha. ACB'), 'medium basketball left out while a big league plays');
+  assert.ok(!sent.some((g) => g.id === nhl), 'outside the period');
+  assert.match(openaiCalls[0].user, /Período 17:00–24:00/);
+  assert.deepEqual(sent.find((g) => g.id === nba).odds, { 1: '1.85', 2: '1.95' }); // no draw
+  const posts = db.prepare('SELECT event_id, snapshot FROM ig_posts ORDER BY id').all();
+  assert.deepEqual(posts.map((p) => p.event_id).sort(), [foot, nba].sort()); // tennis at +4h (15:00) is before 17:00
+  assert.equal(JSON.parse(posts.find((p) => p.event_id === nba).snapshot).market, 'ml');
+  void atp;
+  db.close();
+});
+
+test('a winner-only post stays fresh while its two prices hold, and goes stale when one moves', async () => {
+  const { db, igc, answer, meta } = setup();
+  const id = Number(db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, source, created_at, updated_at)
+    VALUES ('basquetebol', 'EUA. NBA', 'Los Angeles Lakers', 'Boston Celtics', ?, 'scheduled', 'manual', ?, ?)`).run(new Date(T0 + 8 * H).toISOString(), nowIso(), nowIso()).lastInsertRowid);
+  const ins = db.prepare("INSERT INTO selections (event_id, market, code, odds_x100, active) VALUES (?, 'ml', ?, ?, 1)");
+  ins.run(id, '1', 185); ins.run(id, '2', 195);
+  answer({ analysis: 'x', posts: [{ event_id: id, reason: 'r', caption: 'Los Angeles Lakers x Boston Celtics! #BET62 #NBA', banner_text: '' }] });
+  await igc.analyse();
+  const postId = db.prepare('SELECT id FROM ig_posts').get().id;
+  assert.equal(igc.freshness(db.prepare('SELECT * FROM ig_posts WHERE id = ?').get(postId)).ok, true);
+  db.prepare("UPDATE selections SET odds_x100 = 180 WHERE event_id = ? AND code = '1'").run(id);
+  const p = await igc.publish(postId);
+  assert.equal(p.status, 'stale');
+  assert.match(p.error, /odds mudaram: 1 1\.85 → 1\.80/);
+  assert.equal(meta.length, 0);
+  db.close();
 });

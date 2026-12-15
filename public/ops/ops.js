@@ -1078,7 +1078,8 @@ const IG_ACTION = {
   publicacao_iniciada: 'Publicação iniciada', publicada: 'Publicada no Instagram', publicacao_falhou: 'Publicação falhou', publicacao_interrompida: 'Publicação interrompida',
   publicada_sem_confirmacao_da_conta: 'Meta indica publicada (confirmar na conta)', desatualizada: 'Desatualizada', rejeitada: 'Rejeitada', legenda_editada: 'Legenda editada', refeita: 'Refeita com odds atuais',
 };
-const igOdds = (o) => ['1', 'X', '2'].map((c) => `<span class="ig-odd"><small>${c}</small><b>${Number(o?.[c] || 0).toFixed(2)}</b></span>`).join('');
+const igOdds = (o) => ['1', 'X', '2'].filter((c) => o?.[c]).map((c) => `<span class="ig-odd"><small>${c}</small><b>${Number(o[c]).toFixed(2)}</b></span>`).join('');
+const IG_SPORT_LABEL = { futebol: 'Futebol', basquetebol: 'Basquetebol', tenis: 'Ténis', hoquei: 'Hóquei no gelo' };
 const FORM_PT = { W: 'V', D: 'E', L: 'D' };
 const igStats = (s) => (s ? [
   s.form ? `Últimos 5: ${esc((s.form.home || []).map((r) => FORM_PT[r]).join(' ') || '—')} · ${esc((s.form.away || []).map((r) => FORM_PT[r]).join(' ') || '—')}` : '',
@@ -1176,7 +1177,7 @@ VIEWS.instagram = async () => {
   const head = `<div class="card"><div class="card-head"><h3>${ic('insta', 17)} @${esc(d.instagram.account || '—')}</h3><span class="grow"></span>
       <span class="pill ${c.enabled ? 'green' : ''}">${c.enabled ? 'Análises ligadas' : 'Análises desligadas'}</span>
       <span class="pill ${c.mode === 'auto' ? 'red' : 'blue'}">${c.mode === 'auto' ? 'Publicação AUTOMÁTICA' : 'Aprovação obrigatória'}</span></div>
-    <p class="lead">${c.enabled ? `Análises às ${esc(c.times.join(', '))} (hora de Lisboa)` : 'As análises automáticas estão desligadas'} · ${c.format === 'story' ? `Stories 9:16 · ${c.design === 'ai' ? 'cartaz gerado pela IA' : 'modelo BET62'}` : 'publicações 4:5 no feed'} · até ${c.postsPerRun} por análise · jogos nas próximas ${c.hoursAhead} h.</p>
+    <p class="lead">${c.enabled ? `Às ${esc(c.times.join(', '))} (Lisboa)` : 'Análises automáticas desligadas'} · ${esc(c.sports.map((x) => IG_SPORT_LABEL[x] || x).join(', '))}<span class="hide-sm"> · ${c.format === 'story' ? `Stories 9:16 · ${c.design === 'ai' ? 'cartaz gerado pela IA' : 'modelo BET62'}` : 'publicações no feed'} · 1 por desporto, até ${c.postsPerRun} por horário</span>.</p>
     ${setup.length ? `<div class="notice">${ic('alert')}<div>${setup.map(esc).join('<br>')}</div></div>` : ''}
     ${d.running ? `<div class="notice blue">${ic('refresh')}<div><b>Análise a correr…</b> A gerar as imagens com IA (1–2 min). Esta página atualiza-se sozinha.</div></div>` : ''}
     <div class="row-actions"><button class="btn primary" data-act="ig-run"${d.openai && !d.running ? '' : ' disabled'}>${ic('bolt', 16)} Analisar agora</button></div></div>`;
@@ -1201,9 +1202,10 @@ VIEWS.instagram = async () => {
         ${d.log.map((l) => `<tr><td data-l="Quando">${esc(dt(l.at))}</td><td data-l="O quê">${esc(IG_ACTION[l.action] || l.action)}${l.post_id ? ` <span class="muted">#${l.post_id}</span>` : ''}</td><td data-l="Por">${esc(l.actor || 'sistema')}</td><td data-l="Detalhe"><span class="small">${esc(l.detail || '')}</span></td></tr>`).join('')}
       </tbody></table></div>` : empty('eye', 'Sem registos')}</div>`,
     config: () => `<form class="card" data-form="ig-config"><div class="card-head"><h3>Configuração</h3><span class="grow"></span><label class="check"><span class="switch"><input type="checkbox" name="enabled"${c.enabled ? ' checked' : ''}><i></i></span> Análises automáticas</label></div>
-        <p class="lead">Fuso horário: <b>Europe/Lisbon</b>. Em cada horário a OpenAI analisa os jogos reais do site (ligas principais, 1X2 aberto) e cria as publicações.</p>
-        <div class="grid-3"><label class="field"><span>Horários (hora de Lisboa)</span><input name="times" value="${esc(c.times.join(', '))}" placeholder="10:00, 13:00, 17:00, 20:00"></label>
-          <label class="field"><span>Publicações por análise</span><input name="postsPerRun" type="number" min="1" max="5" value="${esc(c.postsPerRun)}"></label>
+        <p class="lead">Hora de Lisboa. Cada horário cobre até ao seguinte (07:00 → 07–13h). Em cada um: <b>1 jogo por desporto</b>, liga grande primeiro.</p>
+        <div class="ig-sports">${Object.entries(IG_SPORT_LABEL).map(([k, l]) => `<label class="check"><input type="checkbox" name="sport" value="${k}"${c.sports.includes(k) ? ' checked' : ''}> ${esc(l)}</label>`).join('')}</div>
+        <div class="grid-3"><label class="field"><span>Horários (hora de Lisboa)</span><input name="times" value="${esc(c.times.join(', '))}" placeholder="07:00, 13:00, 17:00"></label>
+          <label class="field"><span>Máximo de publicações por horário</span><input name="postsPerRun" type="number" min="1" max="8" value="${esc(c.postsPerRun)}"></label>
           <label class="field"><span>Jogos nas próximas (horas)</span><input name="hoursAhead" type="number" min="2" max="48" value="${esc(c.hoursAhead)}"></label>
           <label class="field"><span>Não publicar a menos de (min do início)</span><input name="minLeadMinutes" type="number" min="5" max="240" value="${esc(c.minLeadMinutes)}"></label>
           <label class="field"><span>Validade de uma publicação (horas)</span><input name="maxAgeHours" type="number" min="1" max="24" value="${esc(c.maxAgeHours)}"></label>
@@ -1789,6 +1791,7 @@ const FORMS = {
       enabled: form.enabled.checked, mode: d.mode, times: String(d.times || '').split(/[,;\s]+/).filter(Boolean),
       postsPerRun: d.postsPerRun, hoursAhead: d.hoursAhead, minLeadMinutes: d.minLeadMinutes, maxAgeHours: d.maxAgeHours, model: d.model,
       format: d.format, imageModel: d.imageModel, aiArt: form.aiArt.checked, design: d.design,
+      sports: [...form.querySelectorAll('input[name="sport"]:checked')].map((x) => x.value),
     } });
     toast('Configuração guardada'); load();
   },
