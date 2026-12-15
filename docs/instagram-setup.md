@@ -1,47 +1,48 @@
-# Instagram API integration (foundation)
+# Instagram API integration
 
-This branch adds an OAuth helper and encrypted token-storage primitives for Instagram Login.
+This branch implements the first server-side OAuth callback for Instagram Login.
 
-## Callback URL
+## Exact Meta callback URL
 
-Register this exact URL in the Meta app only after the Express callback is implemented, deployed and verified:
+Register this exact URL in the Meta app after the change has been reviewed and deployed:
 
 `https://bet62.plus/auth/instagram/callback`
 
-The callback is **not yet mounted**. Do not register or test it as a working endpoint yet.
+The application route is mounted at `/auth/instagram/callback`. The admin-only flow begins at `/api/admin/instagram/connect`.
 
-## Server environment
+## OAuth flow now implemented
 
-Set these variables in the hosting provider's secret/environment settings, never in Git:
+1. An authenticated administrator opens `/api/admin/instagram/connect`.
+2. The server creates a signed, ten-minute state value and stores its SHA-256 digest in the existing settings table.
+3. The browser is redirected to Instagram authorization with the configured callback URL and publishing scopes.
+4. Meta redirects to `/auth/instagram/callback`. The server verifies the signature, expiry and exact pending digest, then consumes the state before exchanging any code.
+5. The authorization code is exchanged for a short-lived token, then for a long-lived token.
+6. The long-lived token is encrypted with AES-256-GCM and saved through the existing SQLite settings store. The callback never returns the token.
+
+The pending-state record is single-use. Starting a new connection replaces any previous pending attempt.
+
+## Required server secrets
+
+Configure these in the hosting provider's secret/environment settings; never commit or paste them into chat:
 
 - `INSTAGRAM_APP_ID`: Instagram App ID from Meta.
 - `INSTAGRAM_APP_SECRET`: Instagram App Secret from Meta.
-- `INSTAGRAM_REDIRECT_URI`: `https://bet62.plus/auth/instagram/callback`.
+- `INSTAGRAM_REDIRECT_URI`: exactly `https://bet62.plus/auth/instagram/callback`.
 - `INSTAGRAM_TOKEN_ENCRYPTION_KEY`: base64 encoding of a cryptographically random 32-byte key.
 
-Generate the encryption key in a trusted terminal with:
+Generate the encryption key in a trusted terminal:
 
 ```sh
 openssl rand -base64 32
 ```
 
-Store the value only in the hosting provider's secret manager. Back it up securely: if it is lost, stored tokens cannot be decrypted. Never paste it into chat, commit it, or put it in logs.
+Store it only in the hosting provider's secret manager. Back it up securely: if lost, stored tokens cannot be decrypted. Never paste it into chat, commit it, or put it in logs.
 
-## Current implementation
+## Important deployment and Meta setup notes
 
-- `server/instagram.js`: OAuth URL, state signature and token exchange/refresh helpers.
-- `server/instagram-store.js`: AES-256-GCM token encryption and persistence through the existing SQLite `settings` table. Status responses intentionally omit the token.
-- `test/instagram.test.js`: OAuth helper tests.
-- `test/instagram-store.test.js`: encryption, tamper detection and storage tests.
-
-The storage helper is not yet connected to Express routes. No real token is being collected or stored.
-
-## Remaining integration work
-
-1. Mount an admin-authenticated route to begin OAuth and a public callback with one-time state/replay protection.
-2. Exchange the code, obtain the long-lived token, and store it using the encrypted store.
-3. Add admin status, refresh and revoke actions without returning secrets.
-4. Add publishing only after confirming the connected professional account, media requirements and Meta permissions.
-5. Run the full test suite and deploy only from a reviewed pull request.
-
-No production route, publishing action, or database migration is enabled by this foundation.
+- The callback code is committed to this feature branch; it is not live on bet62.plus until the pull request is reviewed, merged and deployed.
+- Do not register or test the callback against production until the route is deployed and all four environment variables are configured.
+- The Meta app must have the Instagram Login use case and the requested scopes enabled. Meta may require app review or business verification before non-role accounts can authorize or publish.
+- The server's database must be persistent across deploys so the encrypted token survives restarts.
+- No publishing endpoint, scheduled publishing, refresh/revocation administration, or frontend connection button is included yet.
+- Run the full test suite in the project's supported Node.js environment before deployment.
