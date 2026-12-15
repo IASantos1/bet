@@ -41,7 +41,13 @@ export function mountInstagramRoutes({
 } = {}) {
   if (!app?.get || !admin?.get || !db) throw new Error('Instagram routes precisam de app, admin e db.');
 
-  const connect = (_req, res, next) => {
+  // Which INSTAGRAM_* settings are missing (names only, never values).
+  const missing = () => ['INSTAGRAM_APP_ID', 'INSTAGRAM_APP_SECRET', 'INSTAGRAM_CONFIG_ID', 'INSTAGRAM_REDIRECT_URI', 'INSTAGRAM_TOKEN_ENCRYPTION_KEY']
+    .filter((k) => typeof env[k] !== 'string' || !env[k].trim());
+
+  const connect = (_req, res) => {
+    const gaps = missing();
+    if (gaps.length) return plain(res, 500, `Ligação ao Instagram: faltam variáveis no Railway: ${gaps.join(', ')}.`);
     try {
       const oauth = oauthFromEnv(env, fetchImpl);
       const state = createInstagramState(env.INSTAGRAM_APP_SECRET, now());
@@ -51,8 +57,23 @@ export function mountInstagramRoutes({
       });
       return res.redirect(302, oauth.authorizationUrl({ state }));
     } catch (error) {
-      return next(error);
+      return plain(res, 500, `Ligação ao Instagram: ${String(error?.message || 'configuração inválida').slice(0, 200)}`);
     }
+  };
+
+  // The technical panel's Instagram card: what is configured (names only), the connected account and the exact
+  // redirect URI to register at Meta.
+  const status = (_req, res) => {
+    let connection = { connected: false };
+    try { connection = createInstagramTokenStore(db, { key: env.INSTAGRAM_TOKEN_ENCRYPTION_KEY }).status(); } catch { /* key missing / invalid */ }
+    return res.json({
+      missing: missing(),
+      redirectUri: env.INSTAGRAM_REDIRECT_URI || null,
+      connected: !!connection.connected,
+      accounts: (connection.instagramAccounts || []).map((a) => ({ id: a.id, username: a.username })),
+      updatedAt: connection.updatedAt || null,
+      expiresAt: connection.expiresAt || null,
+    });
   };
 
   const callback = async (req, res) => {
@@ -103,6 +124,7 @@ export function mountInstagramRoutes({
   };
 
   admin.get('/instagram/connect', connect);
+  admin.get('/instagram/status', status);
   app.get(CALLBACK_PATH, callback);
-  return Object.freeze({ connect, callback });
+  return Object.freeze({ connect, callback, status });
 }

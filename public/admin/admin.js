@@ -1030,7 +1030,21 @@ function visitsPanel(v) {
 function applyVisitBars() { for (const i of document.querySelectorAll('.vs-bar i[data-h]')) i.style.setProperty('height', `${Math.max(2, Number(i.dataset.h) || 0)}%`); }
 
 /** The technical panel's home: what keeps the site running (storage, security, backups, payments set-up). */
-function systemPage(s, backups, totp, rv, rm, junk) {
+// Instagram (Meta Unified Login): the connected account, the settings still missing in Railway (names only) and the
+// button that starts the connection (a new tab: Meta's login, then back to /auth/instagram/callback).
+function instagramPanel(ig) {
+  if (!ig) return '';
+  const acc = ig.accounts?.[0];
+  const pill = ig.connected ? `<span class="pill won">LIGADA${acc?.username ? ` · @${esc(acc.username)}` : ''}</span>` : '<span class="pill void">NÃO LIGADA</span>';
+  const body = ig.missing?.length
+    ? `<p class="muted">Faltam no Railway: <strong>${ig.missing.map(esc).join(', ')}</strong>. Depois de as definir, recarregue esta página.</p>`
+    : `<p class="muted">${ig.connected ? `Ligada em ${esc(new Date(ig.updatedAt).toLocaleString('pt-PT'))}.` : 'Tudo configurado: carregue em "Ligar Instagram" e autorize a conta na Meta.'}
+        Na Meta, o URI de redirecionamento tem de ser exatamente <code>${esc(ig.redirectUri || '')}</code>.</p>
+      <a class="primary-btn btn-sm" href="/api/admin/instagram/connect" target="_blank" rel="noopener">${ig.connected ? 'Ligar outra vez' : 'Ligar Instagram'}</a>`;
+  return `<div class="panel"><h3>Instagram (publicação) ${pill}</h3>${body}</div>`;
+}
+
+function systemPage(s, backups, totp, rv, rm, junk, ig) {
   const storage = s.storage && !s.storage.persistent
     ? `<div class="adm-alert"><span class="adm-alert-icon">${adminIcon('warning', 17)}</span><span>A base de dados está no disco temporário do servidor (${esc(s.storage.path)}): saldos, apostas e utilizadores são apagados em cada deploy. No Railway, crie um <strong>Volume</strong> neste serviço (Settings → Volumes, por exemplo em /data) e faça redeploy.</span></div>`
     : '';
@@ -1045,6 +1059,7 @@ function systemPage(s, backups, totp, rv, rm, junk) {
     ${backupsPanel(backups)}
     ${rvPanel}
     ${rvMerchantPanel(rm)}
+    ${instagramPanel(ig)}
     ${junkPanel(junk)}
     ${novoPanel()}`;
 }
@@ -1204,12 +1219,13 @@ async function loadTab() {
     const tab = state.tab;
     if (tab !== 'afiliados') state.affNewLink = null; // the "just created" link shows until another tab
     if (tab === 'painel') {
-      const [st, backups, totp, wd, rm, us] = await Promise.all([
+      const [st, backups, totp, wd, rm, us, ig] = await Promise.all([
         api('/api/admin/stats'), api('/api/admin/backups').catch(() => null), api('/api/admin/2fa').catch(() => null),
         api('/api/admin/withdrawals').catch(() => null), api('/api/admin/revolut-merchant').catch(() => null), api('/api/admin/users').catch(() => null),
+        api('/api/admin/instagram/status').catch(() => null),
       ]);
       state.stats = st;
-      main.innerHTML = systemPage(st, backups, totp, wd?.revolut, rm, us?.junk || []);
+      main.innerHTML = systemPage(st, backups, totp, wd?.revolut, rm, us?.junk || [], ig);
     }
     else if (tab === 'equipa') main.innerHTML = adminTeam(await api('/api/admin/staff'));
     else if (tab === 'novo') main.innerHTML = adminNewEvent();
