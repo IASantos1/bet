@@ -665,6 +665,31 @@ export function createTeamLogos(db, {
   let busy = false;
   let minuteCalls = 0; // API-Football requests in this run (runs are a minute apart)
   let lastRun = null;
+  /**
+   * One team, now (a banner is being made and the background has not reached it yet): the badge already kept, else
+   * TheSportsDB, else API-Football (within the day's and the minute's quota). Returns the badge address or null.
+   * A team API-Football was already asked about without a result is not asked again here.
+   */
+  async function fetchNow(sport, name) {
+    if (!enabled || !name || PEOPLE_SPORTS.has(sport)) return get(sport, name)?.logo || null;
+    const k = teamKey(sport, name);
+    const c = cache.get(k);
+    if (c?.logo) return c.logo;
+    let r = c && c.ver >= VERSION ? c : null;
+    let apiLogo = null;
+    let apiAsked = Boolean(c?.apif);
+    try {
+      if (!r) r = await lookUp(sport, name);
+      const known = [name, ...(r.alt || [])];
+      if (apif && API_SPORTS[sport] && directoryLogo(sport, known)) { apiLogo = await keepFile(directoryLogo(sport, known)); apiAsked = true; }
+      else if (!r.logo && !apiAsked && apifCan(sport) && minuteCalls < apiFootballPerMinute) { apiLogo = await apiFootballLogo(sport, name, r.alt || []); apiAsked = true; }
+    } catch (err) { log(`emblema de ${name} (agora): ${err.message}`); if (!r) return null; }
+    const v = { logo: apiLogo || r.logo || null, colors: r.colors, kit: r.kit, ver: VERSION, apif: apiAsked, alt: r.alt || [], checkedAt: nowIso() };
+    cache.set(k, v);
+    save.run(k, v.logo, v.colors ? JSON.stringify(v.colors) : null, v.kit, VERSION, apiAsked ? 1 : 0, JSON.stringify(v.alt), v.checkedAt);
+    return v.logo;
+  }
+
   async function run() {
     if (!enabled || busy) return { asked: 0, found: 0 };
     busy = true;
@@ -778,5 +803,5 @@ export function createTeamLogos(db, {
     return () => { clearTimeout(first); clearInterval(t); };
   }
 
-  return { get, run, start, wanted, file, leagueLogo, sportLeagueLogo, diagnose, apiFootballUsed: used };
+  return { get, fetchNow, run, start, wanted, file, leagueLogo, sportLeagueLogo, diagnose, apiFootballUsed: used };
 }

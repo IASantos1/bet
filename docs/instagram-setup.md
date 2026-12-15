@@ -176,3 +176,11 @@ confirms in the conversation closes them (all sources). Games WITH open bets are
 they stay in Operação → Liquidação for the real result (or the usual automatic void 72 h after the start).
 Routes: `GET/POST /api/admin/fix/stuck`. The watchdog no longer counts games the provider stopped sending as
 "live without updates".
+
+## Team badges on the banners
+
+The banner takes each team's badge from: the feed (BETBY / WinHouse), GOAL API (football), the badge already kept
+from API-Football / TheSportsDB (`teamlogos.js`) — and when none is known yet, it is looked up at that moment
+(`teamLogos.fetchNow`: TheSportsDB, then API-Football — basketball, ice hockey… — within API_FOOTBALL_KEY's daily
+quota). Badges kept on our server (`/team-logo/<id>`) are read directly (they were ignored before, which is why
+basketball posters came without crests). For other sports the league emblem (NBA, NHL…) comes from API-Sports too.

@@ -8,7 +8,7 @@ import { renderBanner, renderStory, storySvg } from '../server/igbanner.js';
 const H = 3_600_000;
 const T0 = Date.parse('2026-12-15T11:00:00Z'); // 11:00 in Lisbon (winter, UTC+0)
 
-function setup({ now = T0, insights = null, badges = null, art = null, design = 'template', read = null } = {}) {
+function setup({ now = T0, insights = null, badges = null, art = null, design = 'template', read = null, localImage = null } = {}) {
   const db = openDb(':memory:');
   saveIgConfig(db, { design });
   let clock = now;
@@ -58,7 +58,7 @@ function setup({ now = T0, insights = null, badges = null, art = null, design = 
     openai, fetchImpl, tokenStore, publicBase: 'https://bet62.plus', now: () => clock, sleep: async () => {},
     render: () => Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
     renderStoryImpl: (g) => { drawn.push(g); return Buffer.from([0xff, 0xd8, 0xff, 0xd9]); },
-    insightsOf: async () => insights, badgesOf: () => badges,
+    insightsOf: async () => insights, badgesOf: () => badges, localImage,
   });
   return {
     db, igc, game, meta, openaiCalls, imageCalls, readCalls, drawn,
@@ -524,4 +524,18 @@ test('a winner-only post stays fresh while its two prices hold, and goes stale w
   assert.match(p.error, /odds mudaram: 1 1\.85 → 1\.80/);
   assert.equal(meta.length, 0);
   db.close();
+});
+
+test('badges kept on our server (API-Football, looked up on demand) reach the AI poster as references', async () => {
+  const asked = [];
+  const { igc, game, answer, imageCalls } = setup({ design: 'ai', art: ICON, read: goodRead, insights: aiInsights,
+    badges: { home: '/team-logo/0123456789abcdef0123', away: '/team-logo/abcdefabcdefabcdef01' },
+    localImage: async (path) => { asked.push(path); return { type: 'image/png', body: ICON }; } });
+  const id = game('SL Benfica', 'SC Braga', 'Portugal. Liga Portugal', 9);
+  answer({ analysis: 'x', posts: [{ event_id: id, reason: 'r', caption: caption('SL Benfica', 'SC Braga') }] });
+  const run = await igc.analyse();
+  assert.equal(run.created, 1, run.analysis);
+  assert.deepEqual(asked, ['/team-logo/0123456789abcdef0123', '/team-logo/abcdefabcdefabcdef01']);
+  assert.equal(imageCalls[0].references.length, 2, 'both crests sent to OpenAI');
+  assert.doesNotMatch(run.analysis, /sem emblema/);
 });

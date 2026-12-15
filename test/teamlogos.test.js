@@ -505,3 +505,27 @@ test('football: a league outside the official list is found by name with API-Foo
   await logos.sportLeagueLogo('futebol', 'Portugal. Liga Revelacao U23', 'Portugal');
   assert.equal(asked.length, n); // kept
 });
+
+test('a badge asked for now (a banner is being made): TheSportsDB, then API-Football (basketball), kept and not asked twice', async () => {
+  const db = openDb(':memory:');
+  const calls = [];
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    if (u.hostname === 'media.api-sports.io') return { ok: true, status: 200, headers: new Headers({ 'content-type': 'image/png' }), arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer };
+    if (u.hostname.endsWith('api-sports.io')) {
+      calls.push(u.hostname);
+      const q = u.searchParams.get('search');
+      return { ok: true, status: 200, json: async () => ({ errors: [], response: q === 'Valencia Basket' ? [{ id: 9, name: 'Valencia Basket', logo: 'https://media.api-sports.io/basketball/teams/9.png' }] : [] }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ teams: null }) }; // TheSportsDB: unknown
+  };
+  const logos = createTeamLogos(db, { fetchImpl, apiFootballKey: 'k', leaguePacks: {} });
+  const logo = await logos.fetchNow('basquetebol', 'Valencia Basket');
+  assert.match(logo, /^\/team-logo\/[0-9a-f]{20}$/);
+  assert.equal(calls[0], 'v1.basketball.api-sports.io');
+  assert.equal(await logos.fetchNow('basquetebol', 'Valencia Basket'), logo);
+  const n = calls.length;
+  assert.equal(await logos.fetchNow('basquetebol', 'Equipa Inexistente'), null);
+  assert.equal(await logos.fetchNow('basquetebol', 'Equipa Inexistente'), null);
+  assert.ok(calls.length - n <= 3, 'a team not found is not searched again at once');
+});

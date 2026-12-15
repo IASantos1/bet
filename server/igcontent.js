@@ -381,19 +381,26 @@ export function checkPoster(read, f) {
 }
 
 /** A badge URL (https) downloaded and turned into a data: URI the banner can embed, or null. */
-async function badgeData(url, fetchImpl) {
-  if (typeof url !== 'string' || !/^https:\/\/[^\s"'<>]+$/.test(url)) return null;
+async function badgeData(url, fetchImpl, localImage = null) {
+  if (typeof url !== 'string') return null;
+  // A badge kept on our own server (API-Football's, saved once: /team-logo/…, /league-logo/…): read directly.
+  if (/^\/[\w./?=&%-]+$/.test(url) && localImage) {
+    try { const f = await localImage(url); return f?.body ? toDataUri(Buffer.from(f.body)) : null; } catch { return null; }
+  }
+  if (!/^https:\/\/[^\s"'<>]+$/.test(url)) return null;
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 8000);
   try {
     const res = await fetchImpl(url, { signal: ctl.signal });
     if (!res.ok) return null;
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (!buf.length || buf.length > 1_000_000) return null;
-    const type = buf[0] === 0x89 && buf[1] === 0x50 ? 'png' : buf[0] === 0xff && buf[1] === 0xd8 ? 'jpeg' : buf.slice(0, 4).toString() === 'GIF8' ? 'gif'
-      : /<svg[\s>]/i.test(buf.slice(0, 2048).toString('utf8')) ? 'svg+xml' : null;
-    return type ? `data:image/${type};base64,${buf.toString('base64')}` : null;
+    return toDataUri(Buffer.from(await res.arrayBuffer()));
   } catch { return null; } finally { clearTimeout(timer); }
+}
+function toDataUri(buf) {
+  if (!buf.length || buf.length > 1_000_000) return null;
+  const type = buf[0] === 0x89 && buf[1] === 0x50 ? 'png' : buf[0] === 0xff && buf[1] === 0xd8 ? 'jpeg' : buf.slice(0, 4).toString() === 'GIF8' ? 'gif'
+    : /<svg[\s>]/i.test(buf.slice(0, 2048).toString('utf8')) ? 'svg+xml' : null;
+  return type ? `data:image/${type};base64,${buf.toString('base64')}` : null;
 }
 
 // ---------- the centre ----------
@@ -404,7 +411,7 @@ export function createIgContent(db, {
   render = renderBanner, renderStoryImpl = renderStory,
   // From the app (the same sources as the site's game cards): each side's badge URL and kit colours, and the
   // GOAL API insights (last five, table, head-to-head). All optional: what is missing is simply not shown.
-  badgesOf = () => null, kitOf = (ev, side) => houseKit('futebol', ev[side]), insightsOf = async () => null, leagueLogoOf = () => null,
+  badgesOf = () => null, localImage = null, kitOf = (ev, side) => houseKit('futebol', ev[side]), insightsOf = async () => null, leagueLogoOf = () => null,
 } = {}) {
   const at = () => new Date(now()).toISOString();
   const logRow = db.prepare('INSERT INTO ig_log (at, run_id, post_id, action, actor, detail) VALUES (?, ?, ?, ?, ?, ?)');
@@ -498,9 +505,9 @@ export function createIgContent(db, {
     const base = { sport: cand.sport || cand.ev.sport, competition: cand.ev.competition, home: cand.home, away: cand.away, startTime: cand.ev.start_time, odds: cand.odds,
       homeKit, awayKit, photo: photo ? `img/teams/${photo}.jpg` : null };
     if (cfg.format === 'feed') return { image: render(base, { now: now() }), artModel: null };
-    const badges = badgesOf(cand.ev) || {};
-    const [homeLogo, awayLogo, leagueLogo, stats] = await Promise.all([badgeData(badges.home, fetchImpl), badgeData(badges.away, fetchImpl),
-      badgeData(leagueLogoOf(cand.ev), fetchImpl), statsOf(cand)]);
+    const badges = (await badgesOf(cand.ev)) || {};
+    const [homeLogo, awayLogo, leagueLogo, stats] = await Promise.all([badgeData(badges.home, fetchImpl, localImage), badgeData(badges.away, fetchImpl, localImage),
+      badgeData(await leagueLogoOf(cand.ev), fetchImpl, localImage), statsOf(cand)]);
     const extra = { homeLogo, awayLogo, leagueLogo, stats, bannerText: cand.bannerText || null };
     // The whole poster drawn by OpenAI, then read back and checked against the data (2 tries).
     if (cfg.design === 'ai' && openai?.image) {

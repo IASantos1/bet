@@ -3104,12 +3104,25 @@ export function createApp(db, {
     tokenStore: () => { try { return createInstagramTokenStore(db, { key: process.env.INSTAGRAM_TOKEN_ENCRYPTION_KEY }); } catch { return null; } },
     shownSql: (a) => shownSql(a), publicBase: config.publicUrl, log: (m) => console.warn(`[instagram-conteudos] ${m}`),
     // The same sources as the site's game cards: each side's badge, its kit colours, and the GOAL API insights.
-    badgesOf: (e) => {
-      const side = (s) => teamLogo(e.source, e[`${s}_team_ext`]) || (e.source === 'betby' ? winhouseBadge(e.sport, e[s]) : null) || goalApi?.badge?.(e)?.[s] || teamLogos?.get?.(e.sport, e[s])?.logo || null;
-      return { home: side('home'), away: side('away') };
+    // A team's badge: the feed's (BETBY / WinHouse), GOAL API's, the one kept from API-Football / TheSportsDB — and when
+    // none is known yet, looked up now (TheSportsDB, then API-Football within its daily quota) instead of a plain shirt.
+    badgesOf: async (e) => {
+      const known = (s) => teamLogo(e.source, e[`${s}_team_ext`]) || (e.source === 'betby' ? winhouseBadge(e.sport, e[s]) : null) || goalApi?.badge?.(e)?.[s] || teamLogos?.get?.(e.sport, e[s])?.logo || null;
+      const side = async (s) => known(s) || await Promise.race([teamLogos?.fetchNow?.(e.sport, e[s]).catch(() => null), new Promise((ok) => setTimeout(() => ok(null), 15_000).unref?.())]) || null;
+      const [home, away] = await Promise.all([side('home'), side('away')]);
+      return { home, away };
+    },
+    // Badges kept on this server (/team-logo/<id>, /league-logo/…): read without a request.
+    localImage: async (path) => {
+      const m = /^\/team-logo\/([0-9a-f]{20})$/.exec(path);
+      if (m) return teamLogos?.file?.(m[1]) || null;
+      const l = /^\/league-logo\/[\w-]+\?s=([\w]+)&n=([^&]*)$/.exec(path);
+      if (l) return (await teamLogos?.sportLeagueLogo?.(l[1], decodeURIComponent(l[2]), '')?.catch?.(() => null)) || null;
+      return null;
     },
     kitOf: (e, s) => houseKit(e.sport, e[s]) || teamLogos?.get?.(e.sport, e[s])?.colors || null,
-    leagueLogoOf: (e) => leagueLogo(e.source, e.league_ext) || goalApi?.leagueBadge?.(e) || null,
+    leagueLogoOf: (e) => leagueLogo(e.source, e.league_ext) || goalApi?.leagueBadge?.(e)
+      || (e.sport !== 'futebol' && teamLogos?.sportLeagueLogo ? `/league-logo/x?s=${e.sport}&n=${encodeURIComponent(e.competition || '')}` : null), // NBA, NHL… from API-Sports
     insightsOf: (e) => (goalApi?.covers?.(e) ? goalApi.insights(e) : null),
   });
   app.locals.igContent = igc;
