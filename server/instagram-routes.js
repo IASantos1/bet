@@ -21,7 +21,6 @@ function oauthFromEnv(env, fetchImpl) {
   return createInstagramOAuth({
     appId: env.INSTAGRAM_APP_ID,
     appSecret: env.INSTAGRAM_APP_SECRET,
-    configId: env.INSTAGRAM_CONFIG_ID,
     redirectUri: env.INSTAGRAM_REDIRECT_URI,
     fetchImpl,
   });
@@ -31,6 +30,11 @@ function plain(res, status, message) {
   return res.status(status).type('text/plain; charset=utf-8').send(message);
 }
 
+/**
+ * Mounts the admin-only OAuth entry point and the public Meta redirect.
+ * The callback accepts only the exact, short-lived state issued by the admin
+ * entry point, and consumes it before making any outbound token request.
+ */
 export function mountInstagramRoutes({
   app,
   admin,
@@ -65,6 +69,7 @@ export function mountInstagramRoutes({
       && sameDigest(pending.digest, stateDigest(state).toString('hex'));
 
     if (!valid) return plain(res, 400, 'Pedido de ligação inválido ou expirado. Volte ao painel e inicie novamente.');
+    // Consume first: retries, duplicate callbacks and concurrent requests cannot reuse this state.
     setSetting(db, PENDING_STATE_KEY, null);
 
     if (req.query?.error) {
@@ -75,22 +80,22 @@ export function mountInstagramRoutes({
 
     try {
       const oauth = oauthFromEnv(env, fetchImpl);
-      const tokenData = await oauth.exchangeCode(code);
-      if (!tokenData.access_token) throw new Error('A Meta não devolveu um token de acesso.');
-      const assets = await oauth.getConnectedAssets(tokenData.access_token);
-      const primaryAccount = assets.instagramAccounts[0];
+      const shortLived = await oauth.exchangeCode(code);
+      const longLived = await oauth.exchangeLongLivedToken(shortLived.access_token);
+      // The account's @name (only to show it; the connection does not depend on it).
+      const profile = await oauth.getProfile(longLived.access_token).catch(() => null);
+      const username = typeof profile?.username === 'string' ? profile.username.slice(0, 60) : '';
       const store = createInstagramTokenStore(db, { key: env.INSTAGRAM_TOKEN_ENCRYPTION_KEY });
       const saved = store.save({
-        accessToken: tokenData.access_token,
-        userId: primaryAccount.id,
-        tokenType: 'business_integration_system_user',
-        clientBusinessId: assets.clientBusinessId,
-        instagramAccounts: assets.instagramAccounts,
-        configId: env.INSTAGRAM_CONFIG_ID,
-        expiresIn: tokenData.expires_in,
+        accessToken: longLived.access_token,
+        userId: shortLived.user_id,
+        expiresIn: longLived.expires_in,
+        tokenType: longLived.token_type || shortLived.token_type || 'bearer',
+        instagramAccounts: [{ id: String(profile?.user_id || shortLived.user_id), username }],
       });
-      return plain(res, 200, `Conta Instagram @${primaryAccount.username || primaryAccount.id} ligada com sucesso. Pode fechar esta página e voltar ao painel.`);
+      return plain(res, 200, `Conta Instagram ${username ? `@${username}` : `ID ${saved.userId}`} ligada com sucesso. Pode fechar esta página e voltar ao painel.`);
     } catch (error) {
+      // Do not echo provider responses, authorization codes or credentials to the browser.
       console.warn(`[instagram] falha no callback OAuth: ${error?.message || 'erro desconhecido'}`);
       return plain(res, 502, 'Não foi possível concluir a ligação ao Instagram. Verifique a configuração do servidor e tente novamente.');
     }
