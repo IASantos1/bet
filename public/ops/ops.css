@@ -296,3 +296,22 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
   .tabs { display: flex; overflow-x: auto; flex-wrap: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Instagram content centre: each post as a card — the banner on the left (on top on a phone), details on the right. */
+.ig-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr)); }
+.ig-post { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 18px; margin: 0; }
+.ig-img { display: block; border-radius: 12px; overflow: hidden; background: var(--line); aspect-ratio: 4 / 5; }
+.ig-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ig-body { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.ig-body h3 { margin: 2px 0 0; font-size: 16px; }
+.ig-body p { margin: 0; }
+.ig-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ig-odds { display: flex; gap: 8px; margin: 4px 0; }
+.ig-odd { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 10px; border-radius: 8px; background: var(--line); font-size: 13px; }
+.ig-odd small { color: var(--text-3); }
+.ig-odd b { color: var(--amber); }
+.ig-caption { white-space: pre-wrap; word-break: break-word; margin: 4px 0; padding: 10px 12px; border-radius: 10px; background: var(--bg, #0b0e14); border: 1px solid var(--line); font: inherit; font-size: 13px; line-height: 1.45; max-height: 220px; overflow: auto; }
+.ig-err { color: var(--red); }
+.ig-pre { white-space: pre-wrap; max-width: 520px; }
+.ig-post .row-actions { margin-top: auto; padding-top: 6px; flex-wrap: wrap; }
+@media (max-width: 640px) { .ig-post { grid-template-columns: 1fr; } .ig-img { max-width: 320px; } }

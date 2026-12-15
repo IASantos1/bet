@@ -324,6 +324,8 @@ if (betbyCollector.on && goalApi.enabled) {
   setInterval(runSettle, 60_000).unref();
 }
 const app = createApp(db, { feed, tennis, tennisLive, sports, casino, liveSocket, settlement, propline, winhouse, winhouseFeed, winhouseTracker, winhouseLive, rapidStream, streamFetch, streamedLive, sportscore, thesportsLive, stripe, eupago, revolutPay, bigbang, telegram, revolut, brevo, teamLogos, goalApi, backups, sanctions, push, betbyCollector, betbyBets, betbyFeed, betbyLink, boardCacheMs: 2000, blockReservedEmails: true, adminAlerts: true });
+// Instagram content centre: the analyses at the configured Lisbon times (nothing runs while it is switched off).
+app.locals.igContent?.start();
 // Free spins played on the Palace casino that ran out of time: their money there is taken back first.
 setInterval(() => app.locals.expirePalaceSpins().catch((err) => console.warn(`free spins palace: ${err.message}`)), 5 * 60_000).unref();
 // A Palace game closed without leaving it (tab closed): its balance comes back to the wallet.

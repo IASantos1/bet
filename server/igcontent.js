@@ -1,0 +1,519 @@
+// Instagram content centre: four times a day (Europe/Lisbon, the times set in the panel) it reads the site's
+// own games and prices, asks OpenAI to pick the most relevant and write the captions, draws each banner in
+// BET62's look (igbanner.js) and queues the posts for approval in the operations panel. Approving one publishes
+// it through the Instagram connection already made (instagram-store.js: the encrypted token, read here only).
+//
+// Safety, by design:
+//   - Nothing is invented: candidates are real games from our events table with their real, open 1X2; OpenAI
+//     only chooses among them by id, and every caption is checked — any price or time in it must be the game's
+//     own, no "guaranteed" wins, 18+ always there. A failed check drops the caption, it never "fixes" it.
+//   - Approval mode (the default) never publishes on its own: only "Aprovar e publicar" by a person does.
+//     Automatic mode (set by a technical admin) publishes right after the analysis, with the same checks.
+//   - Before any publish the game is checked again: still to start (not too close to kick-off), and every price
+//     on the banner still exactly the current one; otherwise the post is marked outdated and can be redone.
+//   - One live post per game (its teams and Lisbon day), enforced by a unique index; one publish at a time.
+//   - A post is 'published' only once Meta returns the media id (or the container reports PUBLISHED and the
+//     media is found on the account). Every step is logged; failed runs and posts can be repeated.
+import { randomBytes } from 'node:crypto';
+import { getSetting, setSetting } from './db.js';
+import { promoTier, lisbonNow } from './telegram.js';
+import { isBigTeam } from './featured.js';
+import { houseKit } from './kits.js';
+import { nationalSides } from './nations.js';
+import { readableTeam } from './teamnames.js';
+import { teamPhoto } from '../public/teamphotos.js';
+import { renderBanner, kickoffLabel } from './igbanner.js';
+import { DEFAULT_OPENAI_MODEL } from './openai.js';
+
+const GRAPH = 'https://graph.facebook.com/v27.0';
+const CONFIG_KEY = 'igcontent.config';
+const RAN_KEY = 'igcontent.ran';
+export const IG_DEFAULTS = Object.freeze({
+  enabled: false,
+  mode: 'approval', // 'approval' | 'auto'
+  times: ['10:00', '13:00', '17:00', '20:00'],
+  timezone: 'Europe/Lisbon',
+  postsPerRun: 2,
+  hoursAhead: 24,
+  minLeadMinutes: 30,
+  maxAgeHours: 8,
+  model: '',
+});
+
+const fold = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const lisbonDay = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+const lisbonHm = (iso) => new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/Lisbon', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso));
+/** One key per real-world game: its teams and Lisbon day (the same game from two feeds is one game). */
+export const dedupeKey = (ev) => `match:${fold(ev.home)}|${fold(ev.away)}|${lisbonDay(ev.start_time)}`;
+
+/** The configuration, cleaned (times "HH:MM", sorted, at most 8; numbers within sane bounds). */
+export function igConfig(db) {
+  const c = { ...IG_DEFAULTS, ...(getSetting(db, CONFIG_KEY, {}) || {}) };
+  c.times = [...new Set((Array.isArray(c.times) ? c.times : []).filter((t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(t)))].sort().slice(0, 8);
+  c.mode = c.mode === 'auto' ? 'auto' : 'approval';
+  c.timezone = 'Europe/Lisbon';
+  const num = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Math.round(Number(v)))) : d);
+  c.postsPerRun = num(c.postsPerRun, 1, 5, IG_DEFAULTS.postsPerRun);
+  c.hoursAhead = num(c.hoursAhead, 2, 48, IG_DEFAULTS.hoursAhead);
+  c.minLeadMinutes = num(c.minLeadMinutes, 5, 240, IG_DEFAULTS.minLeadMinutes);
+  c.maxAgeHours = num(c.maxAgeHours, 1, 24, IG_DEFAULTS.maxAgeHours);
+  c.model = typeof c.model === 'string' ? c.model.trim().slice(0, 60) : '';
+  c.enabled = !!c.enabled;
+  return c;
+}
+export function saveIgConfig(db, input, { canAuto = false } = {}) {
+  const cur = igConfig(db);
+  const next = { ...cur };
+  for (const k of ['enabled']) if (input?.[k] !== undefined) next[k] = !!input[k];
+  for (const k of ['postsPerRun', 'hoursAhead', 'minLeadMinutes', 'maxAgeHours', 'model']) if (input?.[k] !== undefined) next[k] = input[k];
+  if (Array.isArray(input?.times)) next.times = input.times;
+  if (input?.mode !== undefined) {
+    if (input.mode === 'auto' && cur.mode !== 'auto' && !canAuto) {
+      throw Object.assign(new Error('Só um administrador técnico pode ligar a publicação automática.'), { status: 403 });
+    }
+    next.mode = input.mode;
+  }
+  setSetting(db, CONFIG_KEY, next);
+  return igConfig(db);
+}
+
+// ---------- captions: checked against the game, never trusted blindly ----------
+
+const NO_PROMISES = /garantid|sem risco|lucro (certo|garantido)|dinheiro f[aá]cil|aposta (segura|certa)|certeza absoluta|n[aã]o (h[aá]|tem) como perder|100\s*%\s*(certo|seguro)/i;
+export const RESPONSIBLE = '18+ · Jogue com responsabilidade.';
+
+/**
+ * { ok, caption, problems } — `game`: the snapshot (home, away, start_time, odds { 1, X, 2 }). Every decimal number
+ * in the text must be one of the game's prices, every hour its kick-off; no promises of winning; at most 10 hashtags
+ * and 2200 characters (Instagram's limit). The 18+ line is added when missing.
+ */
+export function checkCaption(text, game) {
+  const problems = [];
+  let caption = String(text || '').replace(/\r/g, '').trim();
+  if (caption.length < 30) problems.push('legenda curta demais');
+  const prices = new Set(Object.values(game.odds || {}).filter((o) => o > 1).flatMap((o) => [o.toFixed(2), o.toFixed(2).replace('.', ',')]));
+  for (const m of caption.matchAll(/\b\d{1,3}[.,]\d{1,2}\b/g)) {
+    const v = m[0].replace(',', '.');
+    const two = Number(v).toFixed(2);
+    if (!prices.has(m[0]) && !prices.has(two) && !prices.has(two.replace('.', ','))) problems.push(`número que não é odd do jogo: ${m[0]}`);
+  }
+  const ko = lisbonHm(game.start_time);
+  for (const m of caption.matchAll(/\b([01]?\d|2[0-3])\s*[:h]\s*([0-5]\d)\b/g)) {
+    if (`${m[1].padStart(2, '0')}:${m[2]}` !== ko) problems.push(`hora que não é a do jogo: ${m[0]}`);
+  }
+  if (NO_PROMISES.test(caption)) problems.push('promete ganhos (proibido)');
+  const teams = [game.home, game.away].map(fold).filter(Boolean);
+  const flat = fold(caption);
+  if (teams.length && !teams.some((t) => flat.includes(t.slice(0, Math.min(t.length, 6))))) problems.push('não menciona as equipas');
+  const tags = caption.match(/#[\p{L}\p{N}_]+/gu) || [];
+  if (tags.length > 10) problems.push('mais de 10 hashtags');
+  if (!/18\s*\+/.test(caption)) caption = `${caption}\n\n${RESPONSIBLE}`;
+  if (caption.length > 2200) problems.push('mais de 2200 caracteres');
+  return { ok: problems.length === 0, caption, problems };
+}
+
+const ANALYSIS_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['analysis', 'posts'],
+  properties: {
+    analysis: { type: 'string' },
+    posts: {
+      type: 'array',
+      items: {
+        type: 'object', additionalProperties: false, required: ['event_id', 'reason', 'caption'],
+        properties: { event_id: { type: 'integer' }, reason: { type: 'string' }, caption: { type: 'string' } },
+      },
+    },
+  },
+};
+const SYSTEM = `És o gestor de redes sociais da BET62, uma casa de apostas desportivas em Portugal. Escreves em português de Portugal.
+Recebes uma lista de jogos REAIS do site, cada um com o seu id, competição, equipas, hora (Lisboa) e odds 1X2 atuais.
+Regras obrigatórias:
+- Escolhe apenas jogos da lista, pelo id. Nunca inventes jogos, horários, odds, lesões, estatísticas, classificações ou resultados.
+- Só podes citar as odds e a hora exatamente como estão na lista (podes não citar nenhuma).
+- Nunca prometas ganhos nem digas que uma aposta é segura, certa ou garantida.
+- Legenda curta e apelativa (até 500 caracteres), 3 a 6 hashtags relevantes, termina com "18+ · Jogue com responsabilidade."
+- Na análise (2 a 4 frases), explica porque escolheste esses jogos (relevância, equipas, competição, interesse).`;
+
+// ---------- the centre ----------
+
+export function createIgContent(db, {
+  env = process.env, fetchImpl = globalThis.fetch, openai = null, tokenStore = () => null, shownSql = () => '1 = 1',
+  publicBase = '', now = () => Date.now(), log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), render = renderBanner,
+} = {}) {
+  const at = () => new Date(now()).toISOString();
+  const logRow = db.prepare('INSERT INTO ig_log (at, run_id, post_id, action, actor, detail) VALUES (?, ?, ?, ?, ?, ?)');
+  const note = (action, { run = null, post = null, actor = null, detail = null } = {}) => logRow.run(at(), run, post, action, actor, detail == null ? null : String(detail).slice(0, 1000));
+  const setPost = (id, fields) => {
+    const keys = Object.keys(fields);
+    db.prepare(`UPDATE ig_posts SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).run(...keys.map((k) => fields[k]), at(), id);
+  };
+  const postRow = (id) => db.prepare('SELECT * FROM ig_posts WHERE id = ?').get(id);
+  const base = () => String(publicBase || (() => { try { return new URL(env.INSTAGRAM_REDIRECT_URI).origin; } catch { return ''; } })()).replace(/\/$/, '');
+
+  /** The 1X2 of a game as it is now: { odds: { 1, X, 2 }, ids } (only open prices), or null. */
+  function pricesNow(eventId) {
+    const rows = db.prepare("SELECT id, code, odds_x100, active FROM selections WHERE event_id = ? AND market = '1x2' AND code IN ('1', 'X', '2')").all(eventId);
+    const by = Object.fromEntries(rows.filter((r) => r.active && r.odds_x100 > 100).map((r) => [r.code, r]));
+    if (!by['1'] || !by.X || !by['2']) return null;
+    return { odds: { 1: by['1'].odds_x100 / 100, X: by.X.odds_x100 / 100, 2: by['2'].odds_x100 / 100 } };
+  }
+  const names = (ev) => {
+    const nat = nationalSides(ev.home, ev.away);
+    return nat ? { home: nat.home.pt, away: nat.away.pt } : { home: readableTeam(ev.home, ev.sport), away: readableTeam(ev.away, ev.sport) };
+  };
+
+  /** The candidates now: real football games shown on the site, big / medium leagues, full open 1X2, not posted yet. */
+  function candidates(cfg) {
+    const t = now();
+    const from = new Date(t + cfg.minLeadMinutes * 60_000 + 30 * 60_000).toISOString();
+    const to = new Date(t + cfg.hoursAhead * 3_600_000).toISOString();
+    const rows = db.prepare(`SELECT e.* FROM events e WHERE e.sport = 'futebol' AND e.status = 'scheduled' AND e.start_time > ? AND e.start_time <= ? AND ${shownSql('e.')}
+      ORDER BY e.start_time LIMIT 400`).all(from, to);
+    const bets = db.prepare("SELECT COUNT(*) AS n FROM bet_legs WHERE event_id = ?");
+    const taken = db.prepare("SELECT 1 FROM ig_posts WHERE dedupe_key = ? AND status IN ('pending', 'publishing', 'published')");
+    const out = [];
+    const seen = new Set();
+    for (const ev of rows) {
+      const tier = promoTier(ev.competition, ev.home, ev.away);
+      if (!tier) continue;
+      const key = dedupeKey(ev);
+      if (seen.has(key) || taken.get(key)) continue;
+      const p = pricesNow(ev.id);
+      if (!p) continue;
+      seen.add(key);
+      const n = names(ev);
+      const big = isBigTeam(ev.home) || isBigTeam(ev.away);
+      const betsN = bets.get(ev.id).n;
+      const score = (tier === 'grande' ? 30 : 10) + (big ? 30 : 0) + (ev.featured ? 20 : 0) + Math.min(30, betsN * 3);
+      out.push({ ev, key, tier, big, bets: betsN, score, ...n, odds: p.odds });
+    }
+    return out.sort((a, b) => b.score - a.score || a.ev.start_time.localeCompare(b.ev.start_time)).slice(0, 12);
+  }
+
+  /** The frozen data of a post: what the banner and caption show, compared again before publishing. */
+  const snapshotOf = (c) => ({
+    eventId: c.ev.id, competition: c.ev.competition, home: c.home, away: c.away, rawHome: c.ev.home, rawAway: c.ev.away,
+    start_time: c.ev.start_time, odds: c.odds, tier: c.tier, bigTeam: c.big, bets: c.bets,
+  });
+
+  function makePost({ runId, cand, caption, reason, model }) {
+    const snap = snapshotOf(cand);
+    const photo = teamPhoto({ id: cand.ev.id, home: cand.ev.home }, 'home') || teamPhoto({ id: cand.ev.id, away: cand.ev.away }, 'away');
+    const image = render({
+      competition: cand.ev.competition, home: cand.home, away: cand.away, startTime: cand.ev.start_time, odds: cand.odds,
+      homeKit: houseKit('futebol', cand.ev.home), awayKit: houseKit('futebol', cand.ev.away), photo: photo ? `img/teams/${photo}.jpg` : null,
+    }, { now: now() });
+    try {
+      const { lastInsertRowid } = db.prepare(`INSERT INTO ig_posts (run_id, event_id, dedupe_key, status, caption, reason, model, snapshot, image, image_key, created_at, updated_at)
+        VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`).run(runId, cand.ev.id, cand.key, caption, reason || null, model || null, JSON.stringify(snap), image, randomBytes(18).toString('hex'), at(), at());
+      const id = Number(lastInsertRowid);
+      note('criada', { run: runId, post: id, detail: `${cand.home} - ${cand.away}` });
+      return id;
+    } catch (err) {
+      if (/UNIQUE/i.test(err.message)) { note('duplicada_ignorada', { run: runId, detail: `${cand.home} - ${cand.away}` }); return null; }
+      throw err;
+    }
+  }
+
+  /** One analysis: candidates → OpenAI (pick + captions) → checked → banners → posts. Returns the run row. */
+  async function analyse({ trigger = 'manual', slot = null, actor = null } = {}) {
+    const cfg = igConfig(db);
+    const { lastInsertRowid } = db.prepare("INSERT INTO ig_runs (slot, trigger, status, started_at) VALUES (?, ?, 'running', ?)").run(slot, trigger, at());
+    const runId = Number(lastInsertRowid);
+    note('analise_iniciada', { run: runId, actor, detail: slot ? `horário ${slot}` : trigger });
+    const created = [];
+    const problems = [];
+    try {
+      if (!openai?.enabled) throw new Error('OPENAI_API_KEY em falta no Railway.');
+      const cands = candidates(cfg);
+      db.prepare('UPDATE ig_runs SET considered = ? WHERE id = ?').run(cands.length, runId);
+      if (!cands.length) {
+        db.prepare("UPDATE ig_runs SET status = 'done', analysis = ?, finished_at = ? WHERE id = ?").run('Sem jogos elegíveis nas próximas horas (ligas grandes/médias, 1X2 aberto, ainda não publicados).', at(), runId);
+        note('analise_concluida', { run: runId, detail: '0 jogos elegíveis' });
+        return db.prepare('SELECT * FROM ig_runs WHERE id = ?').get(runId);
+      }
+      const list = cands.map((c) => ({
+        id: c.ev.id, competicao: c.ev.competition, casa: c.home, fora: c.away, dia_hora_lisboa: kickoffLabel(c.ev.start_time, now()),
+        odds_1x2: { 1: c.odds[1].toFixed(2), X: c.odds.X.toFixed(2), 2: c.odds[2].toFixed(2) },
+        liga: c.tier, equipa_grande: c.big, apostas_no_site: c.bets,
+      }));
+      const { data, model } = await openai.json({
+        system: SYSTEM, name: 'instagram_posts', schema: ANALYSIS_SCHEMA, model: cfg.model || openai.model || DEFAULT_OPENAI_MODEL,
+        user: `Escolhe até ${cfg.postsPerRun} jogo(s) para publicar no Instagram agora e escreve a legenda de cada um.\nJogos (JSON):\n${JSON.stringify(list)}`,
+      });
+      const byId = new Map(cands.map((c) => [c.ev.id, c]));
+      const used = new Set();
+      for (const p of (Array.isArray(data?.posts) ? data.posts : []).slice(0, 10)) {
+        if (created.length >= cfg.postsPerRun) break; // invalid picks do not use up a place
+        const cand = byId.get(Number(p.event_id));
+        if (!cand) { problems.push(`a OpenAI escolheu um jogo fora da lista (id ${p.event_id}) — ignorado`); continue; }
+        if (used.has(cand.key)) continue;
+        const chk = checkCaption(p.caption, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds });
+        if (!chk.ok) { problems.push(`${cand.home} - ${cand.away}: legenda recusada (${chk.problems.join('; ')})`); continue; }
+        const id = makePost({ runId, cand, caption: chk.caption, reason: String(p.reason || '').slice(0, 500), model });
+        if (id) { created.push(id); used.add(cand.key); }
+      }
+      const analysis = [String(data?.analysis || '').slice(0, 2000), ...problems.map((x) => `⚠ ${x}`)].filter(Boolean).join('\n');
+      db.prepare("UPDATE ig_runs SET status = 'done', created = ?, analysis = ?, finished_at = ? WHERE id = ?").run(created.length, analysis, at(), runId);
+      note('analise_concluida', { run: runId, detail: `${created.length} publicação(ões) criada(s) de ${cands.length} jogo(s)` });
+    } catch (err) {
+      const msg = String(err?.message || err).slice(0, 500);
+      db.prepare("UPDATE ig_runs SET status = 'failed', created = ?, error = ?, finished_at = ? WHERE id = ?").run(created.length, msg, at(), runId);
+      note('analise_falhou', { run: runId, detail: msg });
+      log(`análise ${runId} falhou: ${msg}`);
+    }
+    // Automatic mode only: publish what was just made (each one checked again first).
+    if (igConfig(db).mode === 'auto') for (const id of created) await publish(id, { actor: 'automático' }).catch(() => {});
+    return db.prepare('SELECT * FROM ig_runs WHERE id = ?').get(runId);
+  }
+
+  /** Is the post still true? { ok, reason } — game still to start (not too close) and every price unchanged. */
+  function freshness(post) {
+    const cfg = igConfig(db);
+    const snap = JSON.parse(post.snapshot);
+    const ev = db.prepare('SELECT status, start_time FROM events WHERE id = ?').get(post.event_id);
+    if (!ev) return { ok: false, reason: 'o jogo já não existe no site' };
+    if (ev.status !== 'scheduled') return { ok: false, reason: 'o jogo já começou ou foi cancelado' };
+    if (ev.start_time !== snap.start_time) return { ok: false, reason: `a hora do jogo mudou (${kickoffLabel(ev.start_time, now())})` };
+    if (Date.parse(ev.start_time) - now() < cfg.minLeadMinutes * 60_000) return { ok: false, reason: `faltam menos de ${cfg.minLeadMinutes} min para o início` };
+    if (now() - Date.parse(post.created_at) > cfg.maxAgeHours * 3_600_000) return { ok: false, reason: `a publicação tem mais de ${cfg.maxAgeHours} h` };
+    const cur = pricesNow(post.event_id);
+    if (!cur) return { ok: false, reason: 'o 1X2 do jogo está fechado agora' };
+    const moved = ['1', 'X', '2'].filter((c) => Math.round(cur.odds[c] * 100) !== Math.round(snap.odds[c] * 100));
+    if (moved.length) return { ok: false, reason: `odds mudaram: ${moved.map((c) => `${c} ${snap.odds[c].toFixed(2)} → ${cur.odds[c].toFixed(2)}`).join(', ')}` };
+    return { ok: true };
+  }
+
+  // ---------- Meta (Instagram API with Facebook Login: graph.facebook.com) ----------
+  async function graph(method, pathName, params) {
+    const url = new URL(`${GRAPH}/${pathName}`);
+    const init = { method };
+    if (method === 'GET') for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
+    else { init.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }; init.body = new URLSearchParams(params); }
+    const res = await fetchImpl(url, init);
+    const text = await res.text().catch(() => '');
+    let data = {};
+    try { data = JSON.parse(text.replace(/"(id|creation_id)"\s*:\s*(\d{15,})/g, '"$1":"$2"')); } catch { /* not JSON */ }
+    if (!res.ok || data.error) {
+      const e = new Error(String(data.error?.error_user_msg || data.error?.message || `HTTP ${res.status}`).slice(0, 300));
+      e.code = data.error?.code; e.subcode = data.error?.error_subcode;
+      throw e;
+    }
+    return data;
+  }
+
+  /** After a publish whose answer was lost: the account's recent media with exactly this caption, or null. */
+  async function findPublished(igId, token, caption) {
+    const recent = await graph('GET', `${igId}/media`, { fields: 'id,caption,permalink,timestamp', limit: 10, access_token: token }).catch(() => null);
+    return (recent?.data || []).find((m) => String(m.caption || '').trim() === caption.trim()) || null;
+  }
+
+  let busy = false;
+  /** Publishes one post (approval: by a person; auto mode: right after the analysis). Returns the post row. */
+  async function publish(id, { actor = null } = {}) {
+    if (busy) throw Object.assign(new Error('Já está a ser publicada outra publicação. Tente daqui a pouco.'), { status: 409 });
+    const post = postRow(id);
+    if (!post) throw Object.assign(new Error('Publicação não encontrada.'), { status: 404 });
+    if (!['pending', 'failed'].includes(post.status)) throw Object.assign(new Error(`Esta publicação está "${post.status}".`), { status: 409 });
+    const fresh = freshness(post);
+    if (!fresh.ok) {
+      setPost(id, { status: 'stale', error: fresh.reason });
+      note('desatualizada', { post: id, actor, detail: fresh.reason });
+      return postRow(id);
+    }
+    // Claim it (pending/failed → publishing) so two clicks / processes cannot both publish it.
+    const claim = db.prepare("UPDATE ig_posts SET status = 'publishing', attempts = attempts + 1, decided_by = COALESCE(decided_by, ?), decided_at = COALESCE(decided_at, ?), error = NULL, updated_at = ? WHERE id = ? AND status IN ('pending', 'failed')")
+      .run(actor, at(), at(), id);
+    if (!claim.changes) throw Object.assign(new Error('Outra ação já está a tratar esta publicação.'), { status: 409 });
+    busy = true;
+    note('publicacao_iniciada', { post: id, actor });
+    try {
+      const saved = tokenStore()?.read?.();
+      if (!saved?.accessToken) throw new Error('Instagram não está ligado (painel técnico → Instagram → Ligar).');
+      const token = saved.accessToken;
+      const igId = String(saved.instagramAccounts?.[0]?.id || saved.userId || '');
+      if (!igId) throw new Error('Conta do Instagram desconhecida: ligue de novo no painel técnico.');
+      const site = base();
+      if (!/^https:\/\//.test(site)) throw new Error('Endereço público do site em falta (PUBLIC_URL), necessário para a Meta ir buscar a imagem.');
+      // The account's 24-hour publishing allowance (Meta: about 100 API posts a day).
+      const limit = await graph('GET', `${igId}/content_publishing_limit`, { fields: 'quota_usage,config', access_token: token }).catch(() => null);
+      const usage = limit?.data?.[0];
+      if (usage && Number(usage.config?.quota_total) > 0 && Number(usage.quota_usage) >= Number(usage.config.quota_total)) {
+        throw new Error(`Limite diário de publicações da Meta atingido (${usage.quota_usage}/${usage.config.quota_total}).`);
+      }
+      let container = post.container_id;
+      if (container) {
+        // A retry: the container from before, if Meta still has it (they expire after 24 h).
+        const st = await graph('GET', container, { fields: 'status_code', access_token: token }).catch(() => null);
+        if (st?.status_code === 'PUBLISHED') return await confirmLost(id, igId, token, post.caption, actor);
+        if (!st || st.status_code === 'ERROR' || st.status_code === 'EXPIRED') container = null;
+      }
+      if (!container) {
+        const c = await graph('POST', `${igId}/media`, { image_url: `${site}/ig-media/${post.image_key}.jpg`, caption: post.caption, access_token: token });
+        container = String(c.id || '');
+        if (!container) throw new Error('A Meta não devolveu o contentor da publicação.');
+        setPost(id, { container_id: container });
+      }
+      // Wait for the container to be ready (FINISHED), at most ~1 minute.
+      let status = '';
+      for (let i = 0; i < 12; i++) {
+        status = (await graph('GET', container, { fields: 'status_code', access_token: token })).status_code;
+        if (status === 'FINISHED' || status === 'PUBLISHED' || status === 'ERROR' || status === 'EXPIRED') break;
+        await sleep(5000);
+      }
+      if (status === 'PUBLISHED') return await confirmLost(id, igId, token, post.caption, actor);
+      if (status !== 'FINISHED') throw new Error(`A Meta não preparou a imagem (estado: ${status || 'desconhecido'}).`);
+      let media;
+      try {
+        media = await graph('POST', `${igId}/media_publish`, { creation_id: container, access_token: token });
+      } catch (err) {
+        // Meta sometimes answers an error although the post went out: ask the container before calling it failed.
+        const st = await graph('GET', container, { fields: 'status_code', access_token: token }).catch(() => null);
+        if (st?.status_code === 'PUBLISHED') return await confirmLost(id, igId, token, post.caption, actor);
+        throw err;
+      }
+      const mediaId = String(media?.id || '');
+      if (!mediaId) throw new Error('A Meta não confirmou a publicação (sem id).');
+      const info = await graph('GET', mediaId, { fields: 'permalink,timestamp', access_token: token }).catch(() => ({}));
+      setPost(id, { status: 'published', media_id: mediaId, permalink: info.permalink || null, published_at: at(), error: null });
+      note('publicada', { post: id, actor, detail: info.permalink || mediaId });
+      return postRow(id);
+    } catch (err) {
+      const msg = String(err?.message || err).replace(/[A-Za-z0-9_-]{60,}/g, '…').slice(0, 400);
+      setPost(id, { status: 'failed', error: msg });
+      note('publicacao_falhou', { post: id, actor, detail: msg });
+      log(`publicação ${id} falhou: ${msg}`);
+      return postRow(id);
+    } finally {
+      busy = false;
+    }
+  }
+  /** The container says PUBLISHED but the answer was lost: published once the media is found on the account. */
+  async function confirmLost(id, igId, token, caption, actor) {
+    const m = await findPublished(igId, token, caption);
+    if (m) {
+      setPost(id, { status: 'published', media_id: String(m.id), permalink: m.permalink || null, published_at: m.timestamp ? new Date(m.timestamp).toISOString() : at(), error: null });
+      note('publicada', { post: id, actor, detail: `${m.permalink || m.id} (confirmada na conta)` });
+    } else {
+      // Never published twice: the container is spent; a person checks the account.
+      setPost(id, { status: 'published', error: 'A Meta indica o contentor como publicado, mas a publicação não foi encontrada nas últimas 10 da conta. Confirme no Instagram.' });
+      note('publicada_sem_confirmacao_da_conta', { post: id, actor });
+    }
+    return postRow(id);
+  }
+
+  function reject(id, { actor = null, reason = '' } = {}) {
+    const r = db.prepare("UPDATE ig_posts SET status = 'rejected', decided_by = ?, decided_at = ?, error = ?, updated_at = ? WHERE id = ? AND status IN ('pending', 'failed', 'stale')")
+      .run(actor, at(), reason ? String(reason).slice(0, 300) : null, at(), id);
+    if (!r.changes) throw Object.assign(new Error('Só se rejeita uma publicação pendente, falhada ou desatualizada.'), { status: 409 });
+    note('rejeitada', { post: id, actor, detail: reason || null });
+    return postRow(id);
+  }
+
+  /** Edits the caption of a pending post (checked like OpenAI's). */
+  function editCaption(id, text, { actor = null } = {}) {
+    const post = postRow(id);
+    if (!post || post.status !== 'pending') throw Object.assign(new Error('Só se edita uma publicação pendente.'), { status: 409 });
+    const chk = checkCaption(text, JSON.parse(post.snapshot));
+    if (!chk.ok) throw Object.assign(new Error(`Legenda recusada: ${chk.problems.join('; ')}`), { status: 400 });
+    setPost(id, { caption: chk.caption });
+    note('legenda_editada', { post: id, actor });
+    return postRow(id);
+  }
+
+  /** An outdated / failed post redone with today's prices: a new analysis for that game alone (fresh banner + caption). */
+  async function redo(id, { actor = null } = {}) {
+    const post = postRow(id);
+    if (!post || !['stale', 'failed'].includes(post.status)) throw Object.assign(new Error('Só se refaz uma publicação desatualizada ou falhada.'), { status: 409 });
+    if (post.status === 'failed') { setPost(id, { status: 'stale' }); }
+    const cfg = igConfig(db);
+    const cand = candidates({ ...cfg, minLeadMinutes: Math.max(0, cfg.minLeadMinutes - 30) }).find((c) => c.ev.id === post.event_id);
+    if (!cand) throw Object.assign(new Error('O jogo já não pode ser publicado (começou, mudou ou o 1X2 está fechado).'), { status: 409 });
+    if (!openai?.enabled) throw Object.assign(new Error('OPENAI_API_KEY em falta no Railway.'), { status: 409 });
+    const { data, model } = await openai.json({
+      system: SYSTEM, name: 'instagram_posts', schema: ANALYSIS_SCHEMA, model: cfg.model || openai.model || DEFAULT_OPENAI_MODEL,
+      user: `Escreve a legenda para este jogo (só este).\nJogos (JSON):\n${JSON.stringify([{ id: cand.ev.id, competicao: cand.ev.competition, casa: cand.home, fora: cand.away, dia_hora_lisboa: kickoffLabel(cand.ev.start_time, now()), odds_1x2: { 1: cand.odds[1].toFixed(2), X: cand.odds.X.toFixed(2), 2: cand.odds[2].toFixed(2) } }])}`,
+    });
+    const p = (data?.posts || []).find((x) => Number(x.event_id) === cand.ev.id);
+    const chk = checkCaption(p?.caption, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds });
+    if (!chk.ok) throw Object.assign(new Error(`Legenda recusada: ${chk.problems.join('; ')}`), { status: 422 });
+    const newId = makePost({ runId: post.run_id, cand, caption: chk.caption, reason: p.reason, model });
+    note('refeita', { post: id, actor, detail: `nova publicação ${newId}` });
+    return postRow(newId);
+  }
+
+  /** Pending posts of games that already started (or too old): marked outdated, never published late. */
+  function expire() {
+    // A publish cut short (the server restarted mid-way): failed, so it can be repeated — the retry asks Meta
+    // about its container first, so it is never published twice.
+    const cut = new Date(now() - 10 * 60_000).toISOString();
+    for (const p of db.prepare("SELECT id FROM ig_posts WHERE status = 'publishing' AND updated_at < ?").all(cut)) {
+      if (busy) break;
+      setPost(p.id, { status: 'failed', error: 'Publicação interrompida (o servidor reiniciou). Repita: a Meta é consultada antes de voltar a publicar.' });
+      note('publicacao_interrompida', { post: p.id });
+    }
+    for (const p of db.prepare("SELECT * FROM ig_posts WHERE status = 'pending'").all()) {
+      const f = freshness(p);
+      if (!f.ok && !/^odds mudaram/.test(f.reason)) { setPost(p.id, { status: 'stale', error: f.reason }); note('desatualizada', { post: p.id, detail: f.reason }); }
+    }
+  }
+
+  /** The scheduler's minute: a configured time just reached (or missed by less than 30 min) runs once that day. */
+  async function tick() {
+    const cfg = igConfig(db);
+    expire();
+    if (!cfg.enabled) return null;
+    const { date, time } = lisbonNow(now());
+    const ran = getSetting(db, RAN_KEY, {}) || {};
+    const toMin = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3));
+    const due = cfg.times.filter((t) => toMin(time) >= toMin(t) && toMin(time) - toMin(t) < 30 && ran[t] !== date);
+    if (!due.length) return null;
+    const slot = due[due.length - 1];
+    for (const t of due) ran[t] = date;
+    setSetting(db, RAN_KEY, ran);
+    return analyse({ trigger: 'horario', slot });
+  }
+
+  function start({ everyMs = 60_000 } = {}) {
+    let running = false;
+    const timer = setInterval(() => {
+      if (running) return;
+      running = true;
+      tick().catch((err) => log(`agendador: ${err?.message || err}`)).finally(() => { running = false; });
+    }, everyMs);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }
+
+  // ---------- for the panel ----------
+  const pub = (p, withFresh = false) => {
+    const snap = JSON.parse(p.snapshot);
+    return {
+      id: p.id, runId: p.run_id, eventId: p.event_id, status: p.status, caption: p.caption, reason: p.reason, model: p.model,
+      game: { competition: snap.competition, home: snap.home, away: snap.away, startTime: snap.start_time, kickoff: kickoffLabel(snap.start_time, now()), odds: snap.odds },
+      image: `/api/admin/ig-content/posts/${p.id}/image`, permalink: p.permalink, mediaId: p.media_id, attempts: p.attempts, error: p.error,
+      decidedBy: p.decided_by, decidedAt: p.decided_at, publishedAt: p.published_at, createdAt: p.created_at,
+      fresh: withFresh && p.status === 'pending' ? freshness(p) : undefined,
+    };
+  };
+  function overview() {
+    const cfg = igConfig(db);
+    const saved = (() => { try { return tokenStore()?.status?.() || null; } catch { return null; } })();
+    return {
+      config: cfg,
+      openai: !!openai?.enabled,
+      instagram: saved?.connected ? { connected: true, account: saved.instagramAccounts?.[0]?.username || saved.userId } : { connected: false },
+      publicBase: base() || null,
+      pending: db.prepare("SELECT * FROM ig_posts WHERE status = 'pending' ORDER BY id DESC LIMIT 30").all().map((p) => pub(p, true)),
+      problems: db.prepare("SELECT * FROM ig_posts WHERE status IN ('failed', 'stale', 'publishing') ORDER BY id DESC LIMIT 30").all().map((p) => pub(p)),
+      history: db.prepare("SELECT * FROM ig_posts WHERE status IN ('published', 'rejected') ORDER BY id DESC LIMIT 40").all().map((p) => pub(p)),
+      runs: db.prepare('SELECT * FROM ig_runs ORDER BY id DESC LIMIT 20').all(),
+      log: db.prepare('SELECT * FROM ig_log ORDER BY id DESC LIMIT 60').all(),
+    };
+  }
+  const image = (id) => db.prepare('SELECT image FROM ig_posts WHERE id = ?').get(id)?.image || null;
+  /** The public image Meta downloads (unguessable key; only while the post can still be / was published). */
+  const publicImage = (key) => db.prepare("SELECT image FROM ig_posts WHERE image_key = ? AND status IN ('pending', 'publishing', 'published', 'failed')").get(key)?.image || null;
+
+  return Object.freeze({ analyse, publish, reject, editCaption, redo, freshness, candidates: (c) => candidates(c || igConfig(db)), tick, start, overview, image, publicImage, expire });
+}

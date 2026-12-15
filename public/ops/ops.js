@@ -62,6 +62,7 @@ const PATHS = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   share: '<circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="m8.7 10.6 6.6-3.2m-6.6 6 6.6 3.2"/>',
   send: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>',
+  insta: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/>',
   logout: '<path d="M10 17l5-5-5-5m5 5H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/>',
   refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9A7 7 0 0 1 17 6.4L20 12M4 12l3 5.6A7 7 0 0 0 18.4 15"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
@@ -135,6 +136,7 @@ const PAGES = [
   { id: 'campanhas', label: 'Campanhas', icon: 'mail', group: 'Marketing', sub: 'Email, SMS e notificações para os jogadores' },
   { id: 'afiliados', label: 'Afiliados', icon: 'share', group: 'Marketing', sub: 'Parceiros, links e comissões' },
   { id: 'telegram', label: 'Telegram', icon: 'send', group: 'Marketing', sub: 'Canal: jogos, bilhetes e publicações' },
+  { id: 'instagram', label: 'Instagram', icon: 'insta', group: 'Marketing', sub: 'Central de conteúdos: análise, banners, aprovação e publicação' },
 ];
 
 const S = { user: null, page: 'painel', arg: null, tab: {}, badges: { wd: 0, kyc: 0 }, totp: null, timer: null };
@@ -593,7 +595,7 @@ const AUDIT_WHAT = [
   [/^\/users\/\d+\/balance/, 'Saldo ajustado'], [/^\/users\/\d+\/freebet/, 'Free bet atribuída'], [/^\/users\/\d+\/free-spins/, 'Free spins atribuídas'], [/^\/users\/\d+\/ban/, 'Conta banida / desbanida'],
   [/^\/users\/\d+\/kyc/, 'Identidade da conta'], [/^\/kyc\//, 'Documento de identidade'], [/^\/users\/\d+\/promo-block/, 'Promoções do jogador'], [/^\/bets\/\d+\/settle/, 'Bilhete liquidado à mão'],
   [/^\/bets\/\d+\/reopen/, 'Bilhete reaberto'], [/^\/withdrawals\//, 'Levantamento'], [/^\/events\/\d+\/(result|cancel|special)/, 'Jogo liquidado à mão'], [/^\/settlement/, 'Liquidação executada'],
-  [/^\/promotions/, 'Promoções alteradas'], [/^\/campaigns/, 'Campanha'], [/^\/affiliates/, 'Afiliados'], [/^\/telegram/, 'Telegram'], [/^\/risk/, 'Risco'], [/^\/staff/, 'Equipa'], [/^\/bonuses|^\/freebets|^\/free-spins/, 'Bónus cancelado'],
+  [/^\/promotions/, 'Promoções alteradas'], [/^\/campaigns/, 'Campanha'], [/^\/affiliates/, 'Afiliados'], [/^\/telegram/, 'Telegram'], [/^\/ig-content/, 'Instagram'], [/^\/risk/, 'Risco'], [/^\/staff/, 'Equipa'], [/^\/bonuses|^\/freebets|^\/free-spins/, 'Bónus cancelado'],
 ];
 VIEWS.auditoria = async () => {
   const { entries } = await api(A('/audit'));
@@ -959,6 +961,76 @@ VIEWS.telegram = async () => {
   return `${tabsBar('tg', [['auto', 'Jogos automáticos'], ['tickets', 'Bilhetes'], ['post', 'Publicar']], 'auto')}${(body[tab] || body.auto)()}`;
 };
 
+// ---------- Instagram (content centre) ----------
+const IG_POST = { pending: ['A aguardar aprovação', 'blue'], publishing: ['A publicar…', 'blue'], published: ['Publicada', 'green'], rejected: ['Rejeitada', ''], failed: ['Falhou', 'red'], stale: ['Desatualizada', 'amber'] };
+const IG_RUN = { running: ['A correr', 'blue'], done: ['Concluída', 'green'], failed: ['Falhou', 'red'] };
+const IG_ACTION = {
+  criada: 'Publicação criada', duplicada_ignorada: 'Jogo já publicado (ignorado)', analise_iniciada: 'Análise iniciada', analise_concluida: 'Análise concluída', analise_falhou: 'Análise falhou',
+  publicacao_iniciada: 'Publicação iniciada', publicada: 'Publicada no Instagram', publicacao_falhou: 'Publicação falhou', publicacao_interrompida: 'Publicação interrompida',
+  publicada_sem_confirmacao_da_conta: 'Meta indica publicada (confirmar na conta)', desatualizada: 'Desatualizada', rejeitada: 'Rejeitada', legenda_editada: 'Legenda editada', refeita: 'Refeita com odds atuais',
+};
+const igOdds = (o) => ['1', 'X', '2'].map((c) => `<span class="ig-odd"><small>${c}</small><b>${Number(o?.[c] || 0).toFixed(2)}</b></span>`).join('');
+const igCard = (p, actions = '') => `<article class="card ig-post">
+    <a class="ig-img" href="${esc(p.image)}" target="_blank" rel="noopener"><img src="${esc(p.image)}" alt="Banner ${esc(p.game.home)} x ${esc(p.game.away)}" loading="lazy"></a>
+    <div class="ig-body">
+      <div class="ig-top">${pill(IG_POST, p.status)}<span class="muted small">#${p.id} · ${esc(dt(p.createdAt))}</span></div>
+      <h3>${esc(p.game.home)} x ${esc(p.game.away)}</h3>
+      <p class="small muted">${esc(p.game.competition)} · ${esc(p.game.kickoff)}</p>
+      <div class="ig-odds">${igOdds(p.game.odds)}</div>
+      ${p.fresh && !p.fresh.ok ? `<div class="notice small">${ic('alert', 15)}<div>Já não está atual: ${esc(p.fresh.reason)}. Ao aprovar fica "desatualizada" e pode refazê-la.</div></div>` : ''}
+      ${p.error ? `<p class="small ig-err">${esc(p.error)}</p>` : ''}
+      <pre class="ig-caption">${esc(p.caption)}</pre>
+      ${p.reason ? `<p class="small muted">Porquê: ${esc(p.reason)}</p>` : ''}
+      ${p.permalink ? `<p class="small"><a href="${esc(p.permalink)}" target="_blank" rel="noopener">Ver no Instagram →</a></p>` : ''}
+      ${p.decidedBy ? `<p class="small muted">Decidido por ${esc(p.decidedBy)}${p.decidedAt ? ` · ${esc(dt(p.decidedAt))}` : ''}${p.attempts ? ` · ${p.attempts} tentativa(s)` : ''}</p>` : ''}
+      ${actions ? `<div class="row-actions">${actions}</div>` : ''}
+    </div></article>`;
+VIEWS.instagram = async () => {
+  const d = await api(A('/ig-content'));
+  const c = d.config;
+  const tab = curTab('ig', 'fila');
+  const setup = [
+    !d.instagram.connected ? 'O Instagram não está ligado (painel técnico → Sistema → Instagram).' : '',
+    !d.openai ? 'Falta a chave OPENAI_API_KEY no Railway: sem ela não há análises.' : '',
+    !d.publicBase ? 'Falta o endereço público do site (PUBLIC_URL): a Meta precisa dele para ir buscar a imagem.' : '',
+  ].filter(Boolean);
+  const head = `<div class="card"><div class="card-head"><h3>${ic('insta', 17)} @${esc(d.instagram.account || '—')}</h3><span class="grow"></span>
+      <span class="pill ${c.enabled ? 'green' : ''}">${c.enabled ? 'Análises ligadas' : 'Análises desligadas'}</span>
+      <span class="pill ${c.mode === 'auto' ? 'red' : 'blue'}">${c.mode === 'auto' ? 'Publicação AUTOMÁTICA' : 'Aprovação obrigatória'}</span></div>
+    <p class="lead">${c.enabled ? `Análises às ${esc(c.times.join(', '))} (hora de Lisboa)` : 'As análises automáticas estão desligadas'} · até ${c.postsPerRun} publicação(ões) por análise · jogos nas próximas ${c.hoursAhead} h.</p>
+    ${setup.length ? `<div class="notice">${ic('alert')}<div>${setup.map(esc).join('<br>')}</div></div>` : ''}
+    <div class="row-actions"><button class="btn primary" data-act="ig-run"${d.openai ? '' : ' disabled'}>${ic('bolt', 16)} Analisar agora</button></div></div>`;
+  const body = {
+    fila: () => (d.pending.length ? `<div class="ig-grid">${d.pending.map((p) => igCard(p, `<button class="btn primary" data-act="ig-approve" data-id="${p.id}">${ic('check', 16)} Aprovar e publicar</button>
+        <button class="btn" data-act="ig-edit" data-id="${p.id}">Editar legenda</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
+      : empty('insta', 'Nada à espera de aprovação')),
+    problemas: () => (d.problems.length ? `<div class="ig-grid">${d.problems.map((p) => igCard(p, p.status === 'publishing' ? '' : `${p.status === 'failed' ? `<button class="btn primary" data-act="ig-retry" data-id="${p.id}">${ic('refresh', 16)} Repetir publicação</button>` : ''}
+        <button class="btn" data-act="ig-redo" data-id="${p.id}">Refazer com odds atuais</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
+      : empty('check', 'Sem falhas nem publicações desatualizadas')),
+    historico: () => (d.history.length ? `<div class="ig-grid">${d.history.map((p) => igCard(p)).join('')}</div>` : empty('insta', 'Ainda nada publicado nem rejeitado')),
+    analises: () => `<div class="card flush">${d.runs.length ? `<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Início</th><th>Origem</th><th>Estado</th><th class="num">Jogos</th><th class="num">Criadas</th><th>Análise / erro</th><th></th></tr></thead><tbody>
+        ${d.runs.map((r) => `<tr><td data-l="Início">${esc(dt(r.started_at))}</td><td data-l="Origem">${esc(r.slot ? `Horário ${r.slot}` : r.trigger === 'repetir' ? 'Repetição' : 'Manual')}</td><td data-l="Estado">${pill(IG_RUN, r.status)}</td>
+          <td class="num" data-l="Jogos">${r.considered}</td><td class="num" data-l="Criadas">${r.created}</td><td data-l="Análise"><div class="small ig-pre">${esc(r.error || r.analysis || '—')}</div></td>
+          <td>${r.status === 'failed' ? `<button class="btn sm" data-act="ig-run-retry" data-id="${r.id}">${ic('refresh', 14)} Repetir</button>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>` : empty('bolt', 'Ainda nenhuma análise')}</div>
+      <div class="card flush"><div class="card-head"><h3>Registo</h3></div>${d.log.length ? `<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Quando</th><th>O quê</th><th>Por</th><th>Detalhe</th></tr></thead><tbody>
+        ${d.log.map((l) => `<tr><td data-l="Quando">${esc(dt(l.at))}</td><td data-l="O quê">${esc(IG_ACTION[l.action] || l.action)}${l.post_id ? ` <span class="muted">#${l.post_id}</span>` : ''}</td><td data-l="Por">${esc(l.actor || 'sistema')}</td><td data-l="Detalhe"><span class="small">${esc(l.detail || '')}</span></td></tr>`).join('')}
+      </tbody></table></div>` : empty('eye', 'Sem registos')}</div>`,
+    config: () => `<form class="card" data-form="ig-config"><div class="card-head"><h3>Configuração</h3><span class="grow"></span><label class="check"><span class="switch"><input type="checkbox" name="enabled"${c.enabled ? ' checked' : ''}><i></i></span> Análises automáticas</label></div>
+        <p class="lead">Fuso horário: <b>Europe/Lisbon</b>. Em cada horário a OpenAI analisa os jogos reais do site (ligas principais, 1X2 aberto) e cria as publicações.</p>
+        <div class="grid-3"><label class="field"><span>Horários (hora de Lisboa)</span><input name="times" value="${esc(c.times.join(', '))}" placeholder="10:00, 13:00, 17:00, 20:00"></label>
+          <label class="field"><span>Publicações por análise</span><input name="postsPerRun" type="number" min="1" max="5" value="${esc(c.postsPerRun)}"></label>
+          <label class="field"><span>Jogos nas próximas (horas)</span><input name="hoursAhead" type="number" min="2" max="48" value="${esc(c.hoursAhead)}"></label>
+          <label class="field"><span>Não publicar a menos de (min do início)</span><input name="minLeadMinutes" type="number" min="5" max="240" value="${esc(c.minLeadMinutes)}"></label>
+          <label class="field"><span>Validade de uma publicação (horas)</span><input name="maxAgeHours" type="number" min="1" max="24" value="${esc(c.maxAgeHours)}"></label>
+          <label class="field"><span>Modelo OpenAI (vazio = predefinido)</span><input name="model" maxlength="60" value="${esc(c.model)}" placeholder="gpt-4.1-mini"></label></div>
+        <label class="field"><span>Modo de publicação</span><select name="mode"><option value="approval"${c.mode === 'approval' ? ' selected' : ''}>Aprovação obrigatória (recomendado)</option><option value="auto"${c.mode === 'auto' ? ' selected' : ''}>Automático: publica sem aprovação (só administrador técnico)</option></select></label>
+        <div class="row-actions"><button class="btn primary">Guardar</button></div></form>`,
+  };
+  const n = (x) => (x ? ` (${x})` : '');
+  return `${head}${tabsBar('ig', [['fila', `Para aprovar${n(d.pending.length)}`], ['problemas', `Falhas${n(d.problems.length)}`], ['historico', 'Histórico'], ['analises', 'Análises e registo'], ['config', 'Configuração']], 'fila')}${(body[tab] || body.fila)()}`;
+};
+
 // ---------- clicks ----------
 async function withBtn(btn, fn) {
   if (btn) btn.disabled = true;
@@ -1231,6 +1303,52 @@ const ACTS = {
     await api(A(`/affiliates/revshare/${el.dataset.id}/pay`), { method: 'POST', body: {} });
     toast('Comissão paga'); load();
   },
+  // Instagram
+  async 'ig-run'() {
+    toast('A analisar…', 'A OpenAI está a analisar os jogos (pode demorar até um minuto).');
+    const r = await api(A('/ig-content/run'), { method: 'POST', body: {} });
+    toast(r.run?.status === 'failed' ? 'A análise falhou' : 'Análise concluída', r.run?.error || `${r.run?.created || 0} publicação(ões) criada(s) de ${r.run?.considered || 0} jogo(s).`, r.run?.status === 'failed');
+    load();
+  },
+  async 'ig-run-retry'(el) {
+    const r = await api(A(`/ig-content/runs/${el.dataset.id}/retry`), { method: 'POST', body: {} });
+    toast(r.run?.status === 'failed' ? 'Voltou a falhar' : 'Análise repetida', r.run?.error || `${r.run?.created || 0} publicação(ões) criada(s).`, r.run?.status === 'failed');
+    load();
+  },
+  async 'ig-approve'(el) {
+    if (!await confirmBox('Aprovar e publicar no Instagram?', 'Antes de publicar, as odds e a hora do jogo são verificadas outra vez.', 'Publicar')) return;
+    toast('A publicar…', 'A Meta pode demorar alguns segundos a confirmar.');
+    const r = await api(A(`/ig-content/posts/${el.dataset.id}/approve`), { method: 'POST', body: {} });
+    const p = r.post || {};
+    if (p.status === 'published') toast('Publicada no Instagram', p.error || 'A Meta confirmou a publicação.');
+    else if (p.status === 'stale') toast('Não publicada: desatualizada', p.error || '', true);
+    else toast('A publicação falhou', p.error || '', true);
+    load();
+  },
+  async 'ig-retry'(el) {
+    const r = await api(A(`/ig-content/posts/${el.dataset.id}/retry`), { method: 'POST', body: {} });
+    const p = r.post || {};
+    toast(p.status === 'published' ? 'Publicada no Instagram' : 'Ainda não publicada', p.error || '', p.status !== 'published');
+    load();
+  },
+  async 'ig-reject'(el) {
+    const v = await ask({ title: 'Rejeitar esta publicação?', text: 'Não é publicada. O jogo fica livre para uma próxima análise.', fields: [{ name: 'reason', label: 'Motivo (opcional)' }], ok: 'Rejeitar', danger: true });
+    if (!v) return;
+    await api(A(`/ig-content/posts/${el.dataset.id}/reject`), { method: 'POST', body: { reason: v.reason } });
+    toast('Rejeitada'); load();
+  },
+  async 'ig-edit'(el) {
+    const cur = el.closest('.ig-post')?.querySelector('.ig-caption')?.textContent || '';
+    const v = await ask({ title: 'Editar legenda', text: 'As odds e a hora só podem ser as do jogo; o 18+ é obrigatório.', fields: [{ name: 'caption', label: 'Legenda', type: 'textarea', value: cur }], ok: 'Guardar' });
+    if (!v) return;
+    await api(A(`/ig-content/posts/${el.dataset.id}/caption`), { method: 'POST', body: { caption: v.caption } });
+    toast('Legenda guardada'); load();
+  },
+  async 'ig-redo'(el) {
+    toast('A refazer…', 'Novo banner e nova legenda com as odds de agora.');
+    await api(A(`/ig-content/posts/${el.dataset.id}/redo`), { method: 'POST', body: {} });
+    toast('Refeita', 'Está no separador "Para aprovar".'); S.tab.ig = 'fila'; load();
+  },
   // Telegram
   async 'tg-promote'() {
     const r = await api(A('/telegram/promote'), { method: 'POST', body: {} });
@@ -1433,6 +1551,15 @@ const FORMS = {
     $('#affFound').innerHTML = r.users.length ? `<div class="tbl-wrap"><table class="tbl cards"><tbody>${r.users.map((u) => `<tr><td class="who" data-l="Jogador"><b>${esc(u.name)}</b><small>#${u.id} · ${esc(u.email)}</small></td>
         <td>${u.enrolled ? '<span class="pill green">Já é afiliado</span>' : `<button class="btn sm primary" data-act="aff-enroll" data-id="${u.id}" data-name="${esc(u.name)}">Inscrever</button>`}</td></tr>`).join('')}</tbody></table></div>`
       : empty('users', 'Nenhum jogador encontrado');
+  },
+  async 'ig-config'(form) {
+    const d = Object.fromEntries(new FormData(form).entries());
+    if (d.mode === 'auto' && !await confirmBox('Ligar a publicação AUTOMÁTICA?', 'As publicações passam a sair sem aprovação de ninguém (com as mesmas verificações de odds e horários).', 'Ligar')) return;
+    await api(A('/ig-content/config'), { method: 'POST', body: {
+      enabled: form.enabled.checked, mode: d.mode, times: String(d.times || '').split(/[,;\s]+/).filter(Boolean),
+      postsPerRun: d.postsPerRun, hoursAhead: d.hoursAhead, minLeadMinutes: d.minLeadMinutes, maxAgeHours: d.maxAgeHours, model: d.model,
+    } });
+    toast('Configuração guardada'); load();
   },
   async 'tg-tickets'(form) {
     const d = Object.fromEntries(new FormData(form).entries());

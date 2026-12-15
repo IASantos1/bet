@@ -481,6 +481,57 @@ CREATE TABLE IF NOT EXISTS telegram_posts (
 );
 -- The games posted automatically, followed until deleted: sent → live → finished → deleted
 -- (or failed, tried again later). One message per game.
+-- Instagram content centre (igcontent.js). A run is one analysis (4 a day, or by hand / retry); a post is one
+-- banner + caption, from 'pending' (waiting for approval) to 'published' only once Meta confirms it.
+CREATE TABLE IF NOT EXISTS ig_runs (
+  id          INTEGER PRIMARY KEY,
+  slot        TEXT,
+  trigger     TEXT    NOT NULL,
+  status      TEXT    NOT NULL,
+  considered  INTEGER NOT NULL DEFAULT 0,
+  created     INTEGER NOT NULL DEFAULT 0,
+  analysis    TEXT,
+  error       TEXT,
+  started_at  TEXT    NOT NULL,
+  finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS ig_posts (
+  id               INTEGER PRIMARY KEY,
+  run_id           INTEGER,
+  event_id         INTEGER NOT NULL,
+  dedupe_key       TEXT    NOT NULL,
+  status           TEXT    NOT NULL,
+  caption          TEXT    NOT NULL,
+  reason           TEXT,
+  model            TEXT,
+  snapshot         TEXT    NOT NULL,
+  image            BLOB,
+  image_key        TEXT    NOT NULL UNIQUE,
+  container_id     TEXT,
+  media_id         TEXT,
+  permalink        TEXT,
+  attempts         INTEGER NOT NULL DEFAULT 0,
+  error            TEXT,
+  decided_by       TEXT,
+  decided_at       TEXT,
+  published_at     TEXT,
+  created_at       TEXT    NOT NULL,
+  updated_at       TEXT    NOT NULL
+);
+-- One live post per game (its teams and Lisbon day): a rejected / failed / outdated one frees the game again.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ig_posts_dedupe ON ig_posts(dedupe_key) WHERE status IN ('pending', 'publishing', 'published');
+CREATE INDEX IF NOT EXISTS idx_ig_posts_status ON ig_posts(status, id);
+CREATE TABLE IF NOT EXISTS ig_log (
+  id       INTEGER PRIMARY KEY,
+  at       TEXT    NOT NULL,
+  run_id   INTEGER,
+  post_id  INTEGER,
+  action   TEXT    NOT NULL,
+  actor    TEXT,
+  detail   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ig_log_post ON ig_log(post_id, id);
+
 CREATE TABLE IF NOT EXISTS telegram_promos (
   id          INTEGER PRIMARY KEY,
   event_id    INTEGER NOT NULL,

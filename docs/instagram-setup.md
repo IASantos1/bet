@@ -51,3 +51,33 @@ Store it only in the hosting provider's secret manager. Back it up securely: if 
 - The server's database must be persistent across deploys so the encrypted token survives restarts.
 - No publishing endpoint, scheduled publishing, refresh/revocation administration, or frontend connection button is included yet.
 - Run the full test suite in the project's supported Node.js environment before deployment.
+
+## Instagram content centre (operations panel → Instagram)
+
+`server/igcontent.js` analyses the site's own games at the configured Lisbon times (default 10:00, 13:00, 17:00,
+20:00; switched off until enabled in the panel), asks OpenAI to pick the most relevant ones and write the captions,
+draws each banner (`server/igbanner.js`, 1080×1350 JPEG in BET62's look) and queues the posts.
+
+- **Approval mode (default):** nothing is published until a person clicks "Aprovar e publicar". Automatic mode can
+  only be switched on by a technical admin (an operations login gets 403).
+- **Nothing invented:** candidates are real football games from the events table (promoted leagues, full open 1X2,
+  shown on the site, not posted yet). OpenAI chooses by id only; every caption is checked: any price or hour must be
+  the game's own, no promises of winning, at most 10 hashtags, 18+ always present.
+- **Before publishing** the game is checked again: still scheduled, not within `minLeadMinutes` of kick-off, every
+  price unchanged, post younger than `maxAgeHours`. Otherwise it becomes "desatualizada" and can be redone.
+- **One post per game** (teams + Lisbon day) — unique index; one publish at a time.
+- **Published only with Meta's confirmation:** container → `status_code` FINISHED → `media_publish` → media id and
+  permalink. If Meta answers an error but the container reports PUBLISHED, the media is looked up on the account
+  instead of publishing again. Failed analyses and publications can be repeated from the panel; everything is logged.
+
+Railway variables (server only, never sent to the page):
+
+- `OPENAI_API_KEY` — an OpenAI **API** key (platform.openai.com → API keys; API usage is billed separately from
+  ChatGPT). Optional `OPENAI_MODEL` (default `gpt-4.1-mini`; also editable in the panel).
+- `PUBLIC_URL` — `https://bet62.plus` (Meta downloads the banner from `/ig-media/<key>.jpg`). If missing, the origin
+  of `INSTAGRAM_REDIRECT_URI` is used.
+
+Meta requirements: the Unified Login configuration must grant **instagram_basic** and **instagram_content_publish**
+for the connected professional account; Meta accepts JPEG images only and allows about 100 API-published posts per
+24 hours (checked with `content_publishing_limit` before each publish). Gambling content must follow Meta's rules
+(18+ audience; paid gambling ads need Meta's written permission).

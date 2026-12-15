@@ -75,6 +75,9 @@ import { primarySource, feedModes } from './betbyfeed.js';
 import { raceView, racesConfig, saveRacesConfig, RACES, maskName } from './races.js';
 import { decodeJwt, maskTokens } from './jwtpeek.js';
 import { mountInstagramRoutes } from './instagram-routes.js';
+import { createInstagramTokenStore } from './instagram-store.js';
+import { createIgContent, saveIgConfig } from './igcontent.js';
+import { createOpenAI } from './openai.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -82,7 +85,7 @@ const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..',
 // files stamped (app.js?v=…), so a browser can never keep running an old script after a deploy,
 // and the footer shows it so the running version can be checked.
 const readPublic = (f) => fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8');
-export const APP_VERSION = ['app.js', 'styles.css', 'splash.js', 'install.js', 'winfx.js', 'trkclips.js', 'trk3dmath.js', 'sporticons.js', 'trk3d.js', 'admin/admin.js', 'admin/admin.css', 'ops/ops.js', 'ops/ops.css']
+export const APP_VERSION = ['app.js', 'styles.css', 'splash.js', 'install.js', 'winfx.js', 'trkclips.js', 'trk3dmath.js', 'sporticons.js', 'teamphotos.js', 'trk3d.js', 'admin/admin.js', 'admin/admin.css', 'ops/ops.js', 'ops/ops.css']
   .reduce((h, f) => h.update(readPublic(f)), createHash('sha256')).digest('hex').slice(0, 8);
 // The scripts' own imports are versioned too (assets.js), and the app's modules are announced in the
 // page (modulepreload) so they download alongside app.js instead of after it.
@@ -318,7 +321,7 @@ const parseJson = (v) => { try { return v ? JSON.parse(v) : null; } catch { retu
 // ---------- app ----------
 
 export function createApp(db, {
-  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, streamFetch = globalThis.fetch, streamedLive = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, betbyFeed = null, betbyLink = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
+  loginAttempts = 10, registrations = 10, feed = null, tennis = null, sports = {}, tennisLive = null, casino = null, liveSocket = null, propline = null, winhouse = null, winhouseFeed = null, winhouseTracker = null, winhouseLive = null, rapidStream = null, streamFetch = globalThis.fetch, streamedLive = null, sportscore = null, thesportsLive = null, stripe = null, eupago = null, revolutPay = null, bigbang = null, telegram = null, revolut = null, brevo = null, teamLogos = null, goalApi = null, backups = null, sanctions = null, push = null, betbyCollector = null, betbyBets = null, betbyFeed = null, betbyLink = null, igContent = null, boardCacheMs = 0, settlement = createSettlementEngine(db), blockReservedEmails = false, adminAlerts = false, require2fa = false,
 } = {}) {
   const app = express();
   app.disable('x-powered-by');
@@ -596,7 +599,7 @@ export function createApp(db, {
     'users(?:/\\d+(?:/(?:balance|ban|freebet|free-spins|kyc|promo-block))?)?', 'kyc/\\d+(?:/file)?',
     '(?:bonuses|freebets)/\\d+/cancel', 'free-spins/\\d+/(?:cancel|audit)', 'events/\\d+/(?:result|cancel|special)',
     'withdrawals(?:/\\d+/[a-z-]+)?', 'promotions(?:/config)?', 'fs-promotions(?:/[\\w/-]+)?',
-    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', '2fa(?:/[\\w-]+)?',
+    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', '2fa(?:/[\\w-]+)?',
   ].join('|') + ')/?$');
   const requireAdmin = (req, _res, next) => {
     if (!req.user) return next(new HttpError(401, 'Inicie sessão para continuar.'));
@@ -3080,6 +3083,45 @@ export function createApp(db, {
   const admin = express.Router();
   admin.use(requireAdmin);
   mountInstagramRoutes({ app, admin, db });
+
+  // ---------- Instagram content centre (igcontent.js) ----------
+  // OpenAI analyses the site's own games four times a day and writes the captions; each banner waits for a
+  // person's approval in the operations panel (or, in automatic mode, is published after the same checks).
+  const igc = igContent || createIgContent(db, {
+    openai: createOpenAI({ apiKey: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL || undefined }),
+    tokenStore: () => { try { return createInstagramTokenStore(db, { key: process.env.INSTAGRAM_TOKEN_ENCRYPTION_KEY }); } catch { return null; } },
+    shownSql: (a) => shownSql(a), publicBase: config.publicUrl, log: (m) => console.warn(`[instagram-conteudos] ${m}`),
+  });
+  app.locals.igContent = igc;
+  // The banner Meta downloads to publish (an unguessable key per post; nothing else is reachable this way).
+  app.get('/ig-media/:key.jpg', (req, res) => {
+    const img = /^[a-f0-9]{36}$/.test(req.params.key) ? igc.publicImage(req.params.key) : null;
+    if (!img) return res.status(404).end();
+    res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' }).send(Buffer.from(img));
+  });
+  const igWrap = (fn) => async (req, res, next) => {
+    try { await fn(req, res); } catch (err) { next(err instanceof HttpError ? err : new HttpError(err?.status || 500, err?.message || 'Erro na central de conteúdos.')); }
+  };
+  const igId = (req) => { const n = Number(req.params.id); if (!Number.isInteger(n) || n <= 0) throw new HttpError(400, 'Id inválido.'); return n; };
+  const who = (req) => req.user?.email || `admin ${req.user?.id}`;
+  admin.get('/ig-content', (_req, res) => res.json(igc.overview()));
+  admin.post('/ig-content/config', igWrap(async (req, res) => {
+    // Automatic publishing is switched on only by a technical admin (an operations login cannot).
+    saveIgConfig(db, req.body || {}, { canAuto: req.user.admin_scope !== 'ops' });
+    res.json(igc.overview());
+  }));
+  admin.post('/ig-content/run', igWrap(async (req, res) => { const run = await igc.analyse({ trigger: 'manual', actor: who(req) }); res.json({ run, ...igc.overview() }); }));
+  admin.post('/ig-content/runs/:id/retry', igWrap(async (req, res) => { igId(req); const run = await igc.analyse({ trigger: 'repetir', actor: who(req) }); res.json({ run, ...igc.overview() }); }));
+  admin.post('/ig-content/posts/:id/approve', igWrap(async (req, res) => { const post = await igc.publish(igId(req), { actor: who(req) }); res.json({ post: { id: post.id, status: post.status, error: post.error, permalink: post.permalink }, ...igc.overview() }); }));
+  admin.post('/ig-content/posts/:id/retry', igWrap(async (req, res) => { const post = await igc.publish(igId(req), { actor: who(req) }); res.json({ post: { id: post.id, status: post.status, error: post.error, permalink: post.permalink }, ...igc.overview() }); }));
+  admin.post('/ig-content/posts/:id/reject', igWrap(async (req, res) => { igc.reject(igId(req), { actor: who(req), reason: String(req.body?.reason || '') }); res.json(igc.overview()); }));
+  admin.post('/ig-content/posts/:id/caption', igWrap(async (req, res) => { igc.editCaption(igId(req), String(req.body?.caption || ''), { actor: who(req) }); res.json(igc.overview()); }));
+  admin.post('/ig-content/posts/:id/redo', igWrap(async (req, res) => { await igc.redo(igId(req), { actor: who(req) }); res.json(igc.overview()); }));
+  admin.get('/ig-content/posts/:id/image', (req, res) => {
+    const img = igc.image(Number(req.params.id));
+    if (!img) return res.status(404).end();
+    res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=300' }).send(Buffer.from(img));
+  });
   // Audit log: every mutating admin action (who, what, when), for internal control.
   db.exec(`CREATE TABLE IF NOT EXISTS admin_audit (
     id INTEGER PRIMARY KEY, admin_id INTEGER, admin_email TEXT, method TEXT, path TEXT, detail TEXT, ip TEXT, created_at TEXT NOT NULL)`);

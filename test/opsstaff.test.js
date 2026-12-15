@@ -36,7 +36,7 @@ test('an operations login reaches only the operations areas; the technical login
     assert.equal(ops.status, 200);
     assert.equal(ops.body.user.staff, 'ops');
     const O = as(ops.cookie);
-    for (const p of ['/api/admin/stats', '/api/admin/users', '/api/admin/bets', '/api/admin/settlement', '/api/admin/risk', '/api/admin/withdrawals', '/api/admin/audit', '/api/admin/promotions', '/api/admin/campaigns', '/api/admin/affiliates', '/api/admin/telegram']) {
+    for (const p of ['/api/admin/stats', '/api/admin/users', '/api/admin/bets', '/api/admin/settlement', '/api/admin/risk', '/api/admin/withdrawals', '/api/admin/audit', '/api/admin/promotions', '/api/admin/campaigns', '/api/admin/affiliates', '/api/admin/telegram', '/api/admin/ig-content']) {
       assert.equal((await O.get(p)).status, 200, `${p} open to operations`);
     }
     for (const p of ['/api/admin/feed', '/api/admin/events', '/api/admin/market-catalog', '/api/admin/casino', '/api/admin/backups', '/api/admin/maintenance', '/api/admin/staff']) {
@@ -46,6 +46,13 @@ test('an operations login reaches only the operations areas; the technical login
     assert.equal((await O.post('/api/admin/users/purge-junk')).status, 403);
     assert.equal((await O.post('/api/admin/staff', { name: 'X', email: 'x@y.zz', password: 'abcdefghijk' })).status, 403);
     assert.equal((await O.post(`/api/admin/staff/${member.id}`, { staff: 'full' })).status, 403);
+    // The Instagram content centre: operations may set it up and approve, but never switch on automatic publishing.
+    assert.equal((await O.post('/api/admin/ig-content/config', { times: ['09:30'] })).status, 200);
+    const auto = await O.post('/api/admin/ig-content/config', { mode: 'auto' });
+    assert.equal(auto.status, 403);
+    assert.equal((await (await T.get('/api/admin/ig-content')).json()).config.mode, 'approval');
+    assert.equal((await T.post('/api/admin/ig-content/config', { mode: 'auto' })).status, 200);
+    assert.equal((await T.post('/api/admin/ig-content/config', { mode: 'approval' })).status, 200);
 
     // Promoted to technical, then blocked: the sessions end and the login no longer works.
     assert.equal((await T.post(`/api/admin/staff/${member.id}`, { staff: 'none' })).status, 200);
