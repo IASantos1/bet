@@ -81,6 +81,7 @@ export function createInstagramOAuth({ appId, appSecret, configId, redirectUri, 
       return graphGet('oauth/access_token', {
         client_id: clientId,
         client_secret: clientSecret,
+        redirect_uri: callbackUrl,
         code: authorizationCode,
       });
     },
