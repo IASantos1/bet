@@ -178,3 +178,16 @@ every 10 minutes, with the "Fechar jogos sem apostas" button in Operação → L
 (`corrigir_jogos_presos`, after the person confirms). Games WITH open bets are never closed with an invented score:
 they stay in Liquidação for the real result (or the usual automatic void 72 h after the start).
 Routes: `GET/POST /api/admin/fix/stuck`.
+
+## Team badges on the banners
+
+The banner takes each team's badge from: the feed (BETBY / WinHouse), GOAL API (football), the badge already kept
+from API-Football / TheSportsDB (`teamlogos.js`) — and when none is known yet, it is looked up at that moment:
+1. the whole game in API-Sports' games of its day (`teamLogos.pairNow`: one request per sport and day,
+   `fixtures?date=` for football, `games?date=` for basketball/hockey/…). Both teams are matched together, so a
+   different spelling or abbreviation ("LA Lakers", "Man Utd", "Wolves") still finds them, and the badges are
+   remembered under the feed's own names;
+2. each missing team by name (`teamLogos.fetchNow`: TheSportsDB, then API-Sports' team search).
+API_FOOTBALL_KEY's daily quota applies; the background keeps up to 15 of each day's requests for the banners. Badges
+kept on our server (`/team-logo/<id>`) are read directly. For other sports the league emblem (NBA, NHL…) comes from
+API-Sports too. Tennis has no API-Sports source: players are shown with their initials.
