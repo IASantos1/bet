@@ -56,6 +56,7 @@ test('Unified Login exchanges code using Meta Graph OAuth endpoint', async () =>
   assert.equal(requested.origin + requested.pathname, 'https://graph.facebook.com/v27.0/oauth/access_token');
   assert.equal(requested.searchParams.get('client_id'), config.appId);
   assert.equal(requested.searchParams.get('client_secret'), config.appSecret);
+  assert.equal(requested.searchParams.get('redirect_uri'), config.redirectUri);
   assert.equal(requested.searchParams.get('code'), 'authorization-code');
 });
 
