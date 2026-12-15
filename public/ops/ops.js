@@ -1267,10 +1267,10 @@ async function studioView() {
       ${st.chats.map((c) => `<button class="studio-chat${c.id === S.studioChat ? ' on' : ''}" data-act="studio-open" data-id="${c.id}"><b>${esc(c.title)}</b><small>${esc(dt(c.updatedAt))}${c.working ? ' · a trabalhar…' : ''}</small></button>`).join('') || '<p class="small muted">Ainda sem conversas.</p>'}</aside>
     <section class="card studio-chatbox">
       <div class="studio-msgs" id="studioMsgs">${chat ? chat.messages.map(bubble).join('') : `<div class="studio-hello"><h3>${ic('bolt', 18)} Estúdio IA</h3>
-        <p class="muted">Descreva a imagem que quer: a promoção, o formato (Story ou feed), as cores… A IA usa os valores das promoções reais do site e pergunta se faltar algum. Depois peça alterações até gostar.</p>
+        <p class="muted">Diga que imagem quer (promoção, Story ou feed, cores). A IA usa as promoções reais do site e depois ajusta até gostar.</p>
         <div class="studio-examples">${examples.map((e) => `<button class="btn sm" data-act="studio-example" data-text="${esc(e)}">${esc(e)}</button>`).join('')}</div></div>`}</div>
-      <form class="studio-input" data-form="studio-send"><textarea name="text" rows="2" maxlength="2000" placeholder="Ex.: cria um Story da promoção de 1.º depósito, fundo dourado…" ${chat?.working ? 'disabled' : ''}></textarea>
-        <button class="btn primary" ${chat?.working ? 'disabled' : ''}>${ic('send', 16)} Enviar</button></form>
+      <form class="studio-input" data-form="studio-send"><textarea name="text" rows="2" maxlength="2000" placeholder="Ex.: Story do 1.º depósito, fundo dourado…" ${chat?.working ? 'disabled' : ''}></textarea>
+        <button class="btn primary" aria-label="Enviar" ${chat?.working ? 'disabled' : ''}>${ic('send', 16)}<span class="hide-sm"> Enviar</span></button></form>
       ${chat ? `<div class="studio-foot small muted">Cada imagem gerada custa alguns cêntimos na conta da OpenAI. <a href="#" data-act="studio-delete" data-id="${chat.id}">Apagar conversa</a></div>` : ''}
     </section></div>`;
 }
