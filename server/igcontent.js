@@ -139,6 +139,18 @@ export function checkBannerText(text, game, stats = null) {
   return { ok: problems.length === 0, text: t, problems };
 }
 
+/** A promotion's caption (AI studio): no promises of winning, at most 10 hashtags and 2200 characters, 18+ always. */
+export function checkPromoCaption(text) {
+  const problems = [];
+  let caption = String(text || '').replace(/\r/g, '').trim();
+  if (caption.length < 10) problems.push('legenda curta demais');
+  if (NO_PROMISES.test(caption)) problems.push('promete ganhos (proibido)');
+  if ((caption.match(/#[\p{L}\p{N}_]+/gu) || []).length > 10) problems.push('mais de 10 hashtags');
+  if (!/18\s*\+/.test(caption)) caption = `${caption}\n\n${RESPONSIBLE}`;
+  if (caption.length > 2200) problems.push('mais de 2200 caracteres');
+  return { ok: problems.length === 0, caption, problems };
+}
+
 const ANALYSIS_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['analysis', 'posts'],
   properties: {
@@ -547,6 +559,8 @@ export function createIgContent(db, {
   /** Is the post still true? { ok, reason } — game still to start (not too close) and every price unchanged. */
   function freshness(post) {
     const cfg = igConfig(db);
+    // A promotion (AI studio) has no game: only its age counts (a week).
+    if (post.kind === 'promo') return now() - Date.parse(post.created_at) > 7 * 86_400_000 ? { ok: false, reason: 'a imagem tem mais de 7 dias' } : { ok: true };
     const snap = JSON.parse(post.snapshot);
     const ev = db.prepare('SELECT status, start_time FROM events WHERE id = ?').get(post.event_id);
     if (!ev) return { ok: false, reason: 'o jogo já não existe no site' };
@@ -704,7 +718,7 @@ export function createIgContent(db, {
   function editCaption(id, text, { actor = null } = {}) {
     const post = postRow(id);
     if (!post || post.status !== 'pending') throw Object.assign(new Error('Só se edita uma publicação pendente.'), { status: 409 });
-    const chk = checkCaption(text, JSON.parse(post.snapshot));
+    const chk = post.kind === 'promo' ? checkPromoCaption(text) : checkCaption(text, JSON.parse(post.snapshot));
     if (!chk.ok) throw Object.assign(new Error(`Legenda recusada: ${chk.problems.join('; ')}`), { status: 400 });
     setPost(id, { caption: chk.caption });
     note('legenda_editada', { post: id, actor });
@@ -714,6 +728,7 @@ export function createIgContent(db, {
   /** An outdated / failed post redone with today's prices: a new analysis for that game alone (fresh banner + caption). */
   async function redo(id, { actor = null } = {}) {
     const post = postRow(id);
+    if (post?.kind === 'promo') throw Object.assign(new Error('Uma promoção refaz-se no Estúdio IA (peça a alteração no chat).'), { status: 409 });
     const badCheck = post?.status === 'pending' && post.verify && !JSON.parse(post.verify).ok;
     if (!post || (!['stale', 'failed'].includes(post.status) && !badCheck)) throw Object.assign(new Error('Só se refaz uma publicação desatualizada, falhada ou com o cartaz errado.'), { status: 409 });
     if (post.status !== 'stale') { setPost(id, { status: 'stale', error: badCheck ? 'Cartaz refeito (não conferia com os dados).' : post.error }); }
@@ -734,6 +749,23 @@ export function createIgContent(db, {
     const newId = await makePost({ runId: post.run_id, cand, caption: chk.caption, reason: p.reason, model });
     note('refeita', { post: id, actor, detail: `nova publicação ${newId}` });
     return postRow(newId);
+  }
+
+  /**
+   * A promotion image from the AI studio into the approval queue: the same approval, checks and publishing as a game's
+   * post, without a game. `verify` is the studio's check of the texts on the image (not ok → cannot be approved).
+   */
+  function addPromo({ image, caption, format = 'story', title = 'Promoção', chatId = null, msgId, actor = null, verify = null, model = null }) {
+    const chk = checkPromoCaption(caption || title);
+    if (db.prepare("SELECT 1 FROM ig_posts WHERE dedupe_key = ? AND status IN ('pending', 'publishing', 'published')").get(`promo:${msgId}`)) {
+      throw Object.assign(new Error('Esta imagem já está na fila de aprovação (ou já foi publicada).'), { status: 409 });
+    }
+    const { lastInsertRowid } = db.prepare(`INSERT INTO ig_posts (run_id, event_id, dedupe_key, status, caption, reason, model, snapshot, image, image_key, format, verify, kind, created_at, updated_at)
+      VALUES (NULL, 0, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, 'promo', ?, ?)`).run(`promo:${msgId}`, chk.caption, 'Criada no Estúdio IA', model,
+      JSON.stringify({ kind: 'promo', title, chatId }), image, randomBytes(18).toString('hex'), format === 'feed' ? 'feed' : 'story', verify ? JSON.stringify(verify) : null, at(), at());
+    const id = Number(lastInsertRowid);
+    note('criada', { post: id, actor, detail: `Promoção: ${title}` });
+    return postRow(id);
   }
 
   /** Pending posts of games that already started (or too old): marked outdated, never published late. */
@@ -782,6 +814,14 @@ export function createIgContent(db, {
   // ---------- for the panel ----------
   const pub = (p, withFresh = false) => {
     const snap = JSON.parse(p.snapshot);
+    if (p.kind === 'promo') {
+      return {
+        id: p.id, kind: 'promo', status: p.status, format: p.format || 'story', caption: p.caption, reason: p.reason, model: p.model,
+        promo: { title: snap.title, chatId: snap.chatId || null }, image: `/api/admin/ig-content/posts/${p.id}/image`, permalink: p.permalink, mediaId: p.media_id,
+        attempts: p.attempts, error: p.error, decidedBy: p.decided_by, decidedAt: p.decided_at, publishedAt: p.published_at, createdAt: p.created_at,
+        verify: p.verify ? JSON.parse(p.verify) : null,
+      };
+    }
     return {
       id: p.id, runId: p.run_id, eventId: p.event_id, status: p.status, format: p.format || 'feed', caption: p.caption, reason: p.reason, model: p.model,
       game: { competition: snap.competition, home: snap.home, away: snap.away, startTime: snap.start_time, kickoff: kickoffLabel(snap.start_time, now()), odds: snap.odds, stats: snap.stats || null, bannerText: snap.bannerText || null },
@@ -811,5 +851,5 @@ export function createIgContent(db, {
   /** The public image Meta downloads (unguessable key; only while the post can still be / was published). */
   const publicImage = (key) => db.prepare("SELECT image FROM ig_posts WHERE image_key = ? AND status IN ('pending', 'publishing', 'published', 'failed')").get(key)?.image || null;
 
-  return Object.freeze({ analyse, analyseInBackground, publish, reject, editCaption, redo, freshness, candidates: (c) => candidates(c || igConfig(db)), tick, start, overview, image, publicImage, expire });
+  return Object.freeze({ analyse, analyseInBackground, addPromo, publish, reject, editCaption, redo, freshness, candidates: (c) => candidates(c || igConfig(db)), tick, start, overview, image, publicImage, expire });
 }

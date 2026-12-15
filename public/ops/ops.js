@@ -976,7 +976,20 @@ const igStats = (s) => (s ? [
   s.table ? `Tabela: ${s.table.home ? `${s.table.home.position}.º` : '—'} · ${s.table.away ? `${s.table.away.position}.º` : '—'}` : '',
   s.h2h ? `Confronto direto: ${s.h2h.homeWins}V ${s.h2h.draws}E ${s.h2h.awayWins}V (${s.h2h.total} jogos)` : '',
 ].filter(Boolean).map((t) => `<span>${t}</span>`).join('') : '');
-const igCard = (p, actions = '') => `<article class="card ig-post${p.format === 'story' ? ' story' : ''}">
+const igCard = (p, actions = '') => (p.kind === 'promo' ? igPromoCard(p, actions) : igGameCard(p, actions));
+const igPromoCard = (p, actions = '') => `<article class="card ig-post${p.format === 'story' ? ' story' : ''}">
+    <a class="ig-img" href="${esc(p.image)}" target="_blank" rel="noopener"><img src="${esc(p.image)}" alt="${esc(p.promo.title)}" loading="lazy"></a>
+    <div class="ig-body">
+      <div class="ig-top">${pill(IG_POST, p.status)}<span class="pill violet">Promoção · Estúdio IA</span><span class="pill plain">${p.format === 'story' ? 'Story 9:16' : 'Feed 1:1'}</span><span class="muted small">#${p.id} · ${esc(dt(p.createdAt))}</span></div>
+      <h3>${esc(p.promo.title)}</h3>
+      ${p.verify ? (p.verify.ok ? `<div class="notice blue small">${ic('check', 15)}<div>Textos da imagem verificados.</div></div>` : `<div class="notice small">${ic('alert', 15)}<div>${(p.verify.problems || []).map(esc).join('<br>')}</div></div>`) : ''}
+      ${p.error ? `<p class="small ig-err">${esc(p.error)}</p>` : ''}
+      <pre class="ig-caption">${esc(p.caption)}</pre>${p.format === 'story' ? '<p class="small muted">Os Stories não levam legenda no Instagram: este texto fica só como registo.</p>' : ''}
+      ${p.permalink ? `<p class="small"><a href="${esc(p.permalink)}" target="_blank" rel="noopener">Ver no Instagram →</a></p>` : ''}
+      ${p.decidedBy ? `<p class="small muted">Decidido por ${esc(p.decidedBy)}${p.decidedAt ? ` · ${esc(dt(p.decidedAt))}` : ''}</p>` : ''}
+      ${actions ? `<div class="row-actions">${actions}</div>` : ''}
+    </div></article>`;
+const igGameCard = (p, actions = '') => `<article class="card ig-post${p.format === 'story' ? ' story' : ''}">
     <a class="ig-img" href="${esc(p.image)}" target="_blank" rel="noopener"><img src="${esc(p.image)}" alt="Banner ${esc(p.game.home)} x ${esc(p.game.away)}" loading="lazy"></a>
     <div class="ig-body">
       <div class="ig-top">${pill(IG_POST, p.status)}<span class="pill plain">${p.format === 'story' ? 'Story 9:16' : 'Feed 4:5'}</span><span class="muted small">#${p.id} · ${esc(dt(p.createdAt))}</span></div>
@@ -995,10 +1008,50 @@ const igCard = (p, actions = '') => `<article class="card ig-post${p.format === 
       ${p.decidedBy ? `<p class="small muted">Decidido por ${esc(p.decidedBy)}${p.decidedAt ? ` · ${esc(dt(p.decidedAt))}` : ''}${p.attempts ? ` · ${p.attempts} tentativa(s)` : ''}</p>` : ''}
       ${actions ? `<div class="row-actions">${actions}</div>` : ''}
     </div></article>`;
+// The AI studio: a chat with OpenAI that makes promotion images.
+async function studioView() {
+  const st = await api(A('/ig-content/studio'));
+  if (!st.openai) return `<div class="notice">${ic('alert')}<div>Falta a chave OPENAI_API_KEY no Railway: sem ela o Estúdio IA não funciona.</div></div>`;
+  if (S.studioChat === undefined) S.studioChat = st.chats[0]?.id || null;
+  const chat = S.studioChat ? await api(A(`/ig-content/studio/${S.studioChat}`)).catch(() => null) : null;
+  if (!chat) S.studioChat = null;
+  clearTimeout(S.studioPoll);
+  if (chat?.working) S.studioPoll = setTimeout(() => { if (S.page === 'instagram' && S.tab.ig === 'criar') load(); }, 4000);
+  const verifyNote = (m) => (!m.verify ? '' : m.verify.ok ? `<div class="studio-ok small">${ic('check', 14)} Textos da imagem verificados${m.verify.attempts > 1 ? ` (${m.verify.attempts}.ª tentativa)` : ''}</div>`
+    : `<div class="notice small">${ic('alert', 15)}<div><b>Os textos da imagem não conferem</b> — peça à IA para corrigir.<br>${(m.verify.problems || []).map(esc).join('<br>')}</div></div>`);
+  const bubble = (m) => (m.role === 'user'
+    ? `<div class="studio-msg me"><div class="studio-bubble"><span class="studio-text">${esc(m.text)}</span></div><small class="muted">${esc(m.actor || '')} · ${esc(dt(m.createdAt))}</small></div>`
+    : `<div class="studio-msg ai"><div class="studio-bubble">${m.status === 'working' && !m.text ? '<span class="studio-typing">A pensar…</span>' : `<span class="studio-text">${esc(m.text)}</span>`}
+        ${m.status === 'working' && m.text ? `<div class="studio-gen">${ic('refresh', 15)} A gerar a imagem… (1–2 min)</div>` : ''}
+        ${m.image ? `<a class="studio-img ${m.format === 'feed' ? 'sq' : ''}" href="${esc(m.image)}" target="_blank" rel="noopener"><img src="${esc(m.image)}" alt="Imagem gerada"></a>
+          ${verifyNote(m)}
+          <div class="row-actions">${m.postId ? `<span class="pill green">Na fila de aprovação (#${m.postId})</span>` : (m.verify?.ok ? `<button class="btn sm primary" data-act="studio-approval" data-id="${m.id}">${ic('send', 14)} Enviar para aprovação</button>` : '')}
+            <a class="btn sm" href="${esc(m.image)}" download="bet62-${m.id}.jpg">Descarregar</a></div>` : ''}</div>
+        <small class="muted">IA · ${esc(dt(m.createdAt))}</small></div>`);
+  const examples = ['Promoção de 1.º depósito: deposita 20 € e ganha free spins', 'Story da raspadinha de Natal', 'Promoção do giro da sorte', 'Cashback semanal para o feed'];
+  return `<div class="studio">
+    <aside class="card studio-list"><button class="btn primary block" data-act="studio-new">${ic('plus', 16)} Nova conversa</button>
+      ${st.chats.map((c) => `<button class="studio-chat${c.id === S.studioChat ? ' on' : ''}" data-act="studio-open" data-id="${c.id}"><b>${esc(c.title)}</b><small>${esc(dt(c.updatedAt))}${c.working ? ' · a trabalhar…' : ''}</small></button>`).join('') || '<p class="small muted">Ainda sem conversas.</p>'}</aside>
+    <section class="card studio-chatbox">
+      <div class="studio-msgs" id="studioMsgs">${chat ? chat.messages.map(bubble).join('') : `<div class="studio-hello"><h3>${ic('bolt', 18)} Estúdio IA</h3>
+        <p class="muted">Descreva a imagem que quer: a promoção, o formato (Story ou feed), as cores… A IA usa os valores das promoções reais do site e pergunta se faltar algum. Depois peça alterações até gostar.</p>
+        <div class="studio-examples">${examples.map((e) => `<button class="btn sm" data-act="studio-example" data-text="${esc(e)}">${esc(e)}</button>`).join('')}</div></div>`}</div>
+      <form class="studio-input" data-form="studio-send"><textarea name="text" rows="2" maxlength="2000" placeholder="Ex.: cria um Story da promoção de 1.º depósito, fundo dourado…" ${chat?.working ? 'disabled' : ''}></textarea>
+        <button class="btn primary" ${chat?.working ? 'disabled' : ''}>${ic('send', 16)} Enviar</button></form>
+      ${chat ? `<div class="studio-foot small muted">Cada imagem gerada custa alguns cêntimos na conta da OpenAI. <a href="#" data-act="studio-delete" data-id="${chat.id}">Apagar conversa</a></div>` : ''}
+    </section></div>`;
+}
+
+// The studio's conversation opens at its last message.
+AFTER.instagram = () => { const el = $('#studioMsgs'); if (el) el.scrollTop = el.scrollHeight; };
+
 VIEWS.instagram = async () => {
   const d = await api(A('/ig-content'));
   const c = d.config;
   const tab = curTab('ig', 'fila');
+  if (tab === 'criar') {
+    return `${tabsBar('ig', [['criar', 'Criar com IA'], ['fila', `Para aprovar${d.pending.length ? ` (${d.pending.length})` : ''}`], ['problemas', 'Falhas'], ['historico', 'Histórico'], ['analises', 'Análises e registo'], ['config', 'Configuração']], 'fila')}${await studioView()}`;
+  }
   const setup = [
     !d.instagram.connected ? 'O Instagram não está ligado (painel técnico → Sistema → Instagram).' : '',
     !d.openai ? 'Falta a chave OPENAI_API_KEY no Railway: sem ela não há análises.' : '',
@@ -1017,10 +1070,10 @@ VIEWS.instagram = async () => {
     fila: () => (d.pending.length ? `<div class="ig-grid">${d.pending.map((p) => igCard(p, p.verify && !p.verify.ok
         ? `<button class="btn primary" data-act="ig-redo" data-id="${p.id}">${ic('refresh', 16)} Gerar outra vez</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`
         : `<button class="btn primary" data-act="ig-approve" data-id="${p.id}">${ic('check', 16)} Aprovar e publicar</button>
-        <button class="btn" data-act="ig-redo" data-id="${p.id}">Gerar outra vez</button><button class="btn" data-act="ig-edit" data-id="${p.id}">Editar legenda</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
+        ${p.kind === 'promo' ? '' : `<button class="btn" data-act="ig-redo" data-id="${p.id}">Gerar outra vez</button>`}<button class="btn" data-act="ig-edit" data-id="${p.id}">Editar legenda</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
       : empty('insta', 'Nada à espera de aprovação')),
     problemas: () => (d.problems.length ? `<div class="ig-grid">${d.problems.map((p) => igCard(p, p.status === 'publishing' ? '' : `${p.status === 'failed' ? `<button class="btn primary" data-act="ig-retry" data-id="${p.id}">${ic('refresh', 16)} Repetir publicação</button>` : ''}
-        <button class="btn" data-act="ig-redo" data-id="${p.id}">Refazer com odds atuais</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
+        ${p.kind === 'promo' ? '' : `<button class="btn" data-act="ig-redo" data-id="${p.id}">Refazer com odds atuais</button>`}<button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
       : empty('check', 'Sem falhas nem publicações desatualizadas')),
     historico: () => (d.history.length ? `<div class="ig-grid">${d.history.map((p) => igCard(p)).join('')}</div>` : empty('insta', 'Ainda nada publicado nem rejeitado')),
     analises: () => `<div class="card flush">${d.runs.length ? `<div class="tbl-wrap"><table class="tbl cards"><thead><tr><th>Início</th><th>Origem</th><th>Estado</th><th class="num">Jogos</th><th class="num">Criadas</th><th>Análise / erro</th><th></th></tr></thead><tbody>
@@ -1047,7 +1100,7 @@ VIEWS.instagram = async () => {
         <div class="row-actions"><button class="btn primary">Guardar</button></div></form>`,
   };
   const n = (x) => (x ? ` (${x})` : '');
-  return `${head}${tabsBar('ig', [['fila', `Para aprovar${n(d.pending.length)}`], ['problemas', `Falhas${n(d.problems.length)}`], ['historico', 'Histórico'], ['analises', 'Análises e registo'], ['config', 'Configuração']], 'fila')}${(body[tab] || body.fila)()}`;
+  return `${head}${tabsBar('ig', [['criar', 'Criar com IA'], ['fila', `Para aprovar${n(d.pending.length)}`], ['problemas', `Falhas${n(d.problems.length)}`], ['historico', 'Histórico'], ['analises', 'Análises e registo'], ['config', 'Configuração']], 'fila')}${(body[tab] || body.fila)()}`;
 };
 
 // ---------- clicks ----------
@@ -1322,6 +1375,19 @@ const ACTS = {
     await api(A(`/affiliates/revshare/${el.dataset.id}/pay`), { method: 'POST', body: {} });
     toast('Comissão paga'); load();
   },
+  // Instagram · AI studio
+  'studio-new'() { S.studioChat = null; load(); },
+  'studio-open'(el) { S.studioChat = Number(el.dataset.id); load(); },
+  'studio-example'(el) { const t = $('.studio-input textarea'); if (t) { t.value = el.dataset.text; t.focus(); } },
+  async 'studio-approval'(el) {
+    const r = await api(A(`/ig-content/studio/messages/${el.dataset.id}/approval`), { method: 'POST', body: {} });
+    toast('Enviada para aprovação', `Está em "Para aprovar" (#${r.postId}).`); load();
+  },
+  async 'studio-delete'(el) {
+    if (!await confirmBox('Apagar esta conversa?', 'As imagens que já estão na fila de aprovação continuam lá.', 'Apagar', true)) return;
+    await api(A(`/ig-content/studio/${el.dataset.id}/delete`), { method: 'POST', body: {} });
+    S.studioChat = undefined; load();
+  },
   // Instagram
   async 'ig-run'() {
     await api(A('/ig-content/run'), { method: 'POST', body: {} });
@@ -1569,6 +1635,12 @@ const FORMS = {
     $('#affFound').innerHTML = r.users.length ? `<div class="tbl-wrap"><table class="tbl cards"><tbody>${r.users.map((u) => `<tr><td class="who" data-l="Jogador"><b>${esc(u.name)}</b><small>#${u.id} · ${esc(u.email)}</small></td>
         <td>${u.enrolled ? '<span class="pill green">Já é afiliado</span>' : `<button class="btn sm primary" data-act="aff-enroll" data-id="${u.id}" data-name="${esc(u.name)}">Inscrever</button>`}</td></tr>`).join('')}</tbody></table></div>`
       : empty('users', 'Nenhum jogador encontrado');
+  },
+  async 'studio-send'(form) {
+    const text = String(new FormData(form).get('text') || '').trim();
+    if (!text) return;
+    const r = await api(A('/ig-content/studio/send'), { method: 'POST', body: { chatId: S.studioChat || null, text } });
+    S.studioChat = r.chatId; load();
   },
   async 'ig-config'(form) {
     const d = Object.fromEntries(new FormData(form).entries());

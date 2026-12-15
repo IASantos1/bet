@@ -76,7 +76,8 @@ import { raceView, racesConfig, saveRacesConfig, RACES, maskName } from './races
 import { decodeJwt, maskTokens } from './jwtpeek.js';
 import { mountInstagramRoutes } from './instagram-routes.js';
 import { createInstagramTokenStore } from './instagram-store.js';
-import { createIgContent, saveIgConfig } from './igcontent.js';
+import { createIgContent, saveIgConfig, igConfig } from './igcontent.js';
+import { createIgStudio } from './igstudio.js';
 import { createOpenAI } from './openai.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
@@ -3087,8 +3088,9 @@ export function createApp(db, {
   // ---------- Instagram content centre (igcontent.js) ----------
   // OpenAI analyses the site's own games four times a day and writes the captions; each banner waits for a
   // person's approval in the operations panel (or, in automatic mode, is published after the same checks).
+  const igcOpenAI = createOpenAI({ apiKey: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL || undefined });
   const igc = igContent || createIgContent(db, {
-    openai: createOpenAI({ apiKey: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL || undefined }),
+    openai: igcOpenAI,
     tokenStore: () => { try { return createInstagramTokenStore(db, { key: process.env.INSTAGRAM_TOKEN_ENCRYPTION_KEY }); } catch { return null; } },
     shownSql: (a) => shownSql(a), publicBase: config.publicUrl, log: (m) => console.warn(`[instagram-conteudos] ${m}`),
     // The same sources as the site's game cards: each side's badge, its kit colours, and the GOAL API insights.
@@ -3133,6 +3135,34 @@ export function createApp(db, {
   admin.post('/ig-content/posts/:id/reject', igWrap(async (req, res) => { igc.reject(igId(req), { actor: who(req), reason: String(req.body?.reason || '') }); res.json(igc.overview()); }));
   admin.post('/ig-content/posts/:id/caption', igWrap(async (req, res) => { igc.editCaption(igId(req), String(req.body?.caption || ''), { actor: who(req) }); res.json(igc.overview()); }));
   admin.post('/ig-content/posts/:id/redo', igWrap(async (req, res) => { await igc.redo(igId(req), { actor: who(req) }); res.json(igc.overview()); }));
+  // ---------- AI studio: a chat with OpenAI that makes promotion images (igstudio.js) ----------
+  const studio = createIgStudio(db, {
+    openai: igcOpenAI, igContent: igc,
+    models: () => { const c = igConfig(db); return { text: c.model, image: c.imageModel }; },
+    // The site's real promotions, so OpenAI never invents a value (only the ones running, with their names).
+    promotions: () => {
+      const cfg = promoConfig(db);
+      return Object.fromEntries(Object.entries(CAMPAIGN_NAMES).filter(([k]) => cfg[k] && campaignOpen(cfg[k]))
+        .map(([k, name]) => { const { startAt, endAt, active, games, gameBets, ...terms } = cfg[k]; return [k, { nome: name, ...terms }]; }));
+    },
+    log: (m) => console.warn(`[estudio-ia] ${m}`),
+  });
+  admin.get('/ig-content/studio', (_req, res) => res.json({ chats: studio.chats(), openai: !!igcOpenAI.enabled }));
+  admin.get('/ig-content/studio/:id', igWrap(async (req, res) => res.json(studio.chat(igId(req)))));
+  admin.post('/ig-content/studio/send', igWrap(async (req, res) => {
+    const r = studio.send(req.body?.chatId || null, req.body?.text, { actor: who(req) });
+    res.json({ chatId: r.chatId });
+  }));
+  admin.post('/ig-content/studio/:id/delete', igWrap(async (req, res) => { studio.remove(igId(req)); res.json({ chats: studio.chats() }); }));
+  admin.get('/ig-content/studio/messages/:id/image', (req, res) => {
+    const img = studio.image(Number(req.params.id));
+    if (!img) return res.status(404).end();
+    res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=300' }).send(Buffer.from(img));
+  });
+  admin.post('/ig-content/studio/messages/:id/approval', igWrap(async (req, res) => {
+    const post = studio.toApproval(igId(req), { actor: who(req), caption: req.body?.caption ? String(req.body.caption).slice(0, 2200) : null });
+    res.json({ postId: post.id });
+  }));
   admin.get('/ig-content/posts/:id/image', (req, res) => {
     const img = igc.image(Number(req.params.id));
     if (!img) return res.status(404).end();

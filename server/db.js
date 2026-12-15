@@ -509,6 +509,7 @@ CREATE TABLE IF NOT EXISTS ig_posts (
   image_key        TEXT    NOT NULL UNIQUE,
   format           TEXT    NOT NULL DEFAULT 'feed',
   verify           TEXT,
+  kind             TEXT    NOT NULL DEFAULT 'match',
   container_id     TEXT,
   media_id         TEXT,
   permalink        TEXT,
@@ -523,6 +524,34 @@ CREATE TABLE IF NOT EXISTS ig_posts (
 -- One live post per game (its teams and Lisbon day): a rejected / failed / outdated one frees the game again.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ig_posts_dedupe ON ig_posts(dedupe_key) WHERE status IN ('pending', 'publishing', 'published');
 CREATE INDEX IF NOT EXISTS idx_ig_posts_status ON ig_posts(status, id);
+-- The AI studio (igstudio.js): a conversation with OpenAI that makes promotion images; each assistant turn may
+-- carry one generated image (and the check of its texts).
+CREATE TABLE IF NOT EXISTS ig_studio_chats (
+  id          INTEGER PRIMARY KEY,
+  title       TEXT    NOT NULL,
+  created_by  TEXT,
+  created_at  TEXT    NOT NULL,
+  updated_at  TEXT    NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ig_studio_msgs (
+  id          INTEGER PRIMARY KEY,
+  chat_id     INTEGER NOT NULL REFERENCES ig_studio_chats(id) ON DELETE CASCADE,
+  role        TEXT    NOT NULL,
+  text        TEXT    NOT NULL DEFAULT '',
+  status      TEXT    NOT NULL DEFAULT 'done',
+  format      TEXT,
+  prompt      TEXT,
+  texts       TEXT,
+  caption     TEXT,
+  image       BLOB,
+  png         BLOB,
+  verify      TEXT,
+  post_id     INTEGER,
+  actor       TEXT,
+  created_at  TEXT    NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ig_studio_msgs_chat ON ig_studio_msgs(chat_id, id);
+
 CREATE TABLE IF NOT EXISTS ig_log (
   id       INTEGER PRIMARY KEY,
   at       TEXT    NOT NULL,
@@ -819,6 +848,8 @@ function migrate(db) {
   if (!igCols.has('format')) db.exec("ALTER TABLE ig_posts ADD COLUMN format TEXT NOT NULL DEFAULT 'feed'");
   // The check of a poster OpenAI drew: { ok, problems, attempts, design } — not ok blocks its approval.
   if (!igCols.has('verify')) db.exec('ALTER TABLE ig_posts ADD COLUMN verify TEXT');
+  // 'match' (a game's poster) or 'promo' (an image made in the AI studio: no game, no odds to re-check).
+  if (!igCols.has('kind')) db.exec("ALTER TABLE ig_posts ADD COLUMN kind TEXT NOT NULL DEFAULT 'match'");
   // An Early Win pick (its own, lower price): paid as won once its team leads by this many goals. Open tickets
   // from before it (Early Win on the plain 1X2 price, the goals kept on the bet) carry it over to their legs.
   if (!legCols.has('early_goals')) {

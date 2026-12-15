@@ -320,3 +320,10 @@ export function storyFromPoster(png, { quality = 90 } = {}) {
   </svg>`;
   return toJpeg(svg, STORY_W, quality);
 }
+
+/** A square picture OpenAI generated (1024×1024) as a 1080×1080 JPEG (an Instagram feed post). */
+export function squareFromPng(png, { quality = 90 } = {}) {
+  const uri = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1080"><image href="${uri}" x="0" y="0" width="1080" height="1080" preserveAspectRatio="xMidYMid slice"/></svg>`;
+  return toJpeg(svg, 1080, quality);
+}

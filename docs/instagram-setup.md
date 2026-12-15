@@ -105,3 +105,13 @@ so OpenAI then reads the poster back and the server compares odds, time, date, t
 data: a mismatch is retried once; if it still does not match, the post shows the differences and **cannot be
 approved** ("Gerar outra vez" makes a new one). If OpenAI cannot generate images (no credit, organisation not
 verified for the image model…), the BET62 template is used and the analysis says why.
+
+## AI studio (Instagram → Criar com IA)
+
+A chat with OpenAI in the operations panel for promotion images (first-deposit bonus, free spins, scratch card,
+wheel…). The operator writes what they want; OpenAI (as BET62's designer, given the site's running promotions with
+their real values) asks for what is missing or writes the brief and the exact texts, and the image is generated —
+a 9:16 Story or a 1:1 feed post. A change request edits the last image (sent back as the reference). Each image's
+texts are read back: every required text must be there and no other number may appear (retried once); only a checked
+image can be sent to the approval queue, where it goes through the same approval and confirmed publishing as the
+game posters (as a 'promo' post: no game or odds to re-check). Images can also be downloaded. Code: `server/igstudio.js`.
