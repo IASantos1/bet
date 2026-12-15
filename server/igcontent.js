@@ -120,6 +120,25 @@ export function checkCaption(text, game) {
   return { ok: problems.length === 0, caption, problems };
 }
 
+/**
+ * The short text printed on the poster: { ok, text, problems }. Like the caption, every price and hour in it must be the
+ * game's own, and every table position ("16.º") one of the two teams' real positions; no promises; at most 220 chars.
+ */
+export function checkBannerText(text, game, stats = null) {
+  const problems = [];
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (t.length < 20) problems.push('texto curto demais');
+  if (t.length > 220) problems.push('mais de 220 caracteres');
+  if (/#|https?:|www\./i.test(t)) problems.push('tem hashtags ou links');
+  const base = checkCaption(`${t} ${game.home} 18+`, game);
+  for (const p of base.problems) if (!/curta|equipas|hashtags|2200/.test(p)) problems.push(p);
+  const positions = new Set([stats?.table?.home?.position, stats?.table?.away?.position].filter(Number.isFinite));
+  for (const m of t.matchAll(/\b(\d{1,2})\s*(?:\.\s*)?[ºª°o](?![a-z])/gi)) {
+    if (!positions.has(Number(m[1]))) problems.push(`posição que não é a das equipas: ${m[0]}`);
+  }
+  return { ok: problems.length === 0, text: t, problems };
+}
+
 const ANALYSIS_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['analysis', 'posts'],
   properties: {
@@ -127,8 +146,8 @@ const ANALYSIS_SCHEMA = {
     posts: {
       type: 'array',
       items: {
-        type: 'object', additionalProperties: false, required: ['event_id', 'reason', 'caption'],
-        properties: { event_id: { type: 'integer' }, reason: { type: 'string' }, caption: { type: 'string' } },
+        type: 'object', additionalProperties: false, required: ['event_id', 'reason', 'caption', 'banner_text'],
+        properties: { event_id: { type: 'integer' }, reason: { type: 'string' }, caption: { type: 'string' }, banner_text: { type: 'string' } },
       },
     },
   },
@@ -142,7 +161,10 @@ Regras obrigatórias:
 - Só podes citar as odds e a hora exatamente como estão na lista (podes não citar nenhuma).
 - Nunca prometas ganhos nem digas que uma aposta é segura, certa ou garantida.
 - Legenda curta e apelativa (até 500 caracteres), 3 a 6 hashtags relevantes, termina com "18+ · Jogue com responsabilidade."
-- Na análise (2 a 4 frases), explica porque escolheste esses jogos (relevância, equipas, competição, interesse).`;
+- Na análise (2 a 4 frases), explica porque escolheste esses jogos (relevância, equipas, competição, interesse).
+- banner_text: o texto que vai no próprio cartaz, 1 ou 2 frases curtas (até 190 caracteres), informativo e neutro, só com factos
+  da lista (posição na tabela, forma recente, confronto direto); ex.: "O Al-Fateh (16.º) luta para fugir à zona de despromoção
+  frente ao Al-Kholood (9.º). Ambas as equipas vêm de resultados difíceis." Sem hashtags, sem emojis, sem odds.`;
 
 // ---------- real stats, badges and the generated scene ----------
 
@@ -224,23 +246,25 @@ export function posterFacts(cand, stats, now = Date.now()) {
   };
 }
 /** The prompt for the full poster (the reference pictures: 1st the home crest, 2nd the away crest, when given). */
-export function posterPrompt(f, { homeKit, awayKit, crests = false } = {}) {
+export function posterPrompt(f, { homeKit, awayKit, crests = false, leagueEmblem = false } = {}) {
   const kitH = kitWords(homeKit) || 'a light-coloured shirt';
   const kitA = kitWords(awayKit) || 'a dark-coloured shirt';
   const formLine = (team, form, g) => (form ? `a card titled "ÚLTIMOS 5 JOGOS" with "${team}" under it and exactly ${form.length} round badges reading, left to right, ${form.split('').map((x) => `"${x}"`).join(', ')} (green for "V", amber for "E", red for "D")${g ? `, and below "Golos: ${g.for} | Sofridos: ${g.against}"` : ''}` : null);
   const cards = [formLine(f.home, f.formHome, f.goalsHome), formLine(f.away, f.formAway, f.goalsAway)].filter(Boolean);
   return [
     'Design a premium vertical football match-day poster for the sports-betting brand BET62, for an Instagram Story (portrait 2:3). Photorealistic, cinematic, top-tier sports-campaign look: night stadium full of fans, blue floodlights, light beams, sparkles, metallic silver bold italic typography, thin gold frames.',
-    `Two fictional footballers (invented people — they must not resemble any real player or celebrity), heroic chest-up portraits in the upper half, left one wearing ${kitH}, right one wearing ${kitA}; plain shirts with no badges, sponsors or numbers.`,
-    'Layout from top to bottom, with every text written EXACTLY as given inside quotes (Portuguese, same digits, same punctuation) and no other words or numbers anywhere:',
-    `1) at the top the competition name "${f.league}" in big metallic letters (no official competition logo);`,
-    crests ? '2) in the middle the two club crests, copied faithfully from the reference images (first image = left/home club, second image = right/away club), with a large metallic "VS" between them;'
-      : '2) in the middle a large metallic "VS" between the two players (no club crests);',
-    `3) the team names in huge bold italic capitals on two lines: "${f.home}" and "${f.away}";`,
-    `4) a dark band with a calendar icon and "${f.day}", a divider, a clock icon and "${f.time}";`,
+    `Two fictional footballers (invented people — they must not resemble any real player or celebrity), heroic chest-up portraits behind the top part, left one wearing ${kitH}, right one wearing ${kitA}; plain shirts with no badges, sponsors or numbers.`,
+    'Layout from top to bottom, compact, with every text written EXACTLY as given inside quotes (Portuguese, same digits, same punctuation) and no other words or numbers anywhere:',
+    leagueEmblem ? '1) at the very top, centred, the competition emblem copied faithfully from the third reference image (no competition name text);'
+      : `1) at the very top the competition name "${f.league}" in metallic letters (no official competition logo);`,
+    crests ? '2) right below it, in the upper part of the poster, the two club crests side by side, copied faithfully from the reference images (first image = left/home club, second image = right/away club), with a large metallic "VS" between them;'
+      : '2) right below it, in the upper part, a large metallic "VS" between the two players (no club crests);',
+    `3) directly under each crest, side by side on ONE line, the team names in medium bold capitals: "${f.home}" under the left crest and "${f.away}" under the right crest;`,
+    `4) then a dark band with a calendar icon and "${f.day}", a divider, a clock icon and "${f.time}";`,
     `5) a gold-framed odds panel with three columns labelled "1", "X", "2" showing exactly "${f.odds[1]}", "${f.odds.X}", "${f.odds[2]}";`,
     cards.length ? `6) ${cards.join('; and ')};` : '',
-    '7) at the bottom the logo "BET62" in heavy italic letters ("BET" metallic white, "62" bright green #7CFF6B), under it "APOSTAS COM RESPONSABILIDADE", and a round "18+" badge on the right, with gold diagonal stripes in the corners.',
+    f.bannerText ? `7) below them a dark text box titled "ANÁLISE BET62" containing exactly this text, in clear white letters: "${f.bannerText}";` : '',
+    '8) at the bottom the logo "BET62" in heavy italic letters ("BET" metallic white, "62" bright green #7CFF6B), under it "APOSTAS COM RESPONSABILIDADE", and a round "18+" badge on the right, with gold diagonal stripes in the corners.',
     'Keep all texts large, sharp and fully inside the frame. No other logos, no sponsors, no watermarks, no extra text.',
   ].filter(Boolean).join(' ');
 }
@@ -303,7 +327,7 @@ export function createIgContent(db, {
   render = renderBanner, renderStoryImpl = renderStory,
   // From the app (the same sources as the site's game cards): each side's badge URL and kit colours, and the
   // GOAL API insights (last five, table, head-to-head). All optional: what is missing is simply not shown.
-  badgesOf = () => null, kitOf = (ev, side) => houseKit('futebol', ev[side]), insightsOf = async () => null,
+  badgesOf = () => null, kitOf = (ev, side) => houseKit('futebol', ev[side]), insightsOf = async () => null, leagueLogoOf = () => null,
 } = {}) {
   const at = () => new Date(now()).toISOString();
   const logRow = db.prepare('INSERT INTO ig_log (at, run_id, post_id, action, actor, detail) VALUES (?, ?, ?, ?, ?, ?)');
@@ -358,7 +382,7 @@ export function createIgContent(db, {
   /** The frozen data of a post: what the banner and caption show, compared again before publishing. */
   const snapshotOf = (c) => ({
     eventId: c.ev.id, competition: c.ev.competition, home: c.home, away: c.away, rawHome: c.ev.home, rawAway: c.ev.away,
-    start_time: c.ev.start_time, odds: c.odds, tier: c.tier, bigTeam: c.big, bets: c.bets, stats: c.stats || null,
+    start_time: c.ev.start_time, odds: c.odds, tier: c.tier, bigTeam: c.big, bets: c.bets, stats: c.stats || null, bannerText: c.bannerText || null,
   });
 
   /** The real stats of a candidate (GOAL API, cached there), kept on it; null when there are none. */
@@ -380,18 +404,21 @@ export function createIgContent(db, {
       homeKit, awayKit, photo: photo ? `img/teams/${photo}.jpg` : null };
     if (cfg.format === 'feed') return { image: render(base, { now: now() }), artModel: null };
     const badges = badgesOf(cand.ev) || {};
-    const [homeLogo, awayLogo, stats] = await Promise.all([badgeData(badges.home, fetchImpl), badgeData(badges.away, fetchImpl), statsOf(cand)]);
+    const [homeLogo, awayLogo, leagueLogo, stats] = await Promise.all([badgeData(badges.home, fetchImpl), badgeData(badges.away, fetchImpl),
+      badgeData(leagueLogoOf(cand.ev), fetchImpl), statsOf(cand)]);
+    const extra = { homeLogo, awayLogo, leagueLogo, stats, bannerText: cand.bannerText || null };
     // The whole poster drawn by OpenAI, then read back and checked against the data (2 tries).
     if (cfg.design === 'ai' && openai?.image) {
-      const facts = posterFacts(cand, stats, now());
+      const facts = { ...posterFacts(cand, stats, now()), bannerText: cand.bannerText || null };
       const refs = [badgePng(homeLogo), badgePng(awayLogo)];
       const crests = !!(refs[0] && refs[1]);
-      const prompt = posterPrompt(facts, { homeKit, awayKit, crests });
+      const leagueRef = crests ? badgePng(leagueLogo) : null;
+      const prompt = posterPrompt(facts, { homeKit, awayKit, crests, leagueEmblem: !!leagueRef });
       let last = null;
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
           const r = await openai.image({ prompt, model: cfg.imageModel || DEFAULT_IMAGE_MODEL, quality: 'high',
-            references: crests ? [{ png: refs[0], name: 'home-crest.png' }, { png: refs[1], name: 'away-crest.png' }] : [] });
+            references: crests ? [{ png: refs[0], name: 'home-crest.png' }, { png: refs[1], name: 'away-crest.png' }, ...(leagueRef ? [{ png: leagueRef, name: 'league-emblem.png' }] : [])] : [] });
           let verify;
           try {
             const { data } = await openai.json({
@@ -411,7 +438,7 @@ export function createIgContent(db, {
         }
       }
       if (last) return last; // shown with its problems; approval is blocked until it is redone
-      return { image: renderStoryImpl({ ...base, homeLogo, awayLogo, stats }, { now: now() }), artModel: null, verify: { ok: true, design: 'template', problems: [] } };
+      return { image: renderStoryImpl({ ...base, ...extra }, { now: now() }), artModel: null, verify: { ok: true, design: 'template', problems: [] } };
     }
     let art = null; let artModel = null;
     if (cfg.aiArt && openai?.image) {
@@ -421,7 +448,7 @@ export function createIgContent(db, {
       } catch (err) { notes.push(`${cand.home} - ${cand.away}: imagem IA indisponível (${String(err?.message || err).slice(0, 160)}) — usado o fundo do estádio`); }
     }
     if (!homeLogo || !awayLogo) notes.push(`${cand.home} - ${cand.away}: ${!homeLogo && !awayLogo ? 'sem emblemas' : 'sem emblema de uma equipa'} (mostrada a camisola)`);
-    return { image: renderStoryImpl({ ...base, art, homeLogo, awayLogo, stats }, { now: now() }), artModel, verify: { ok: true, design: 'template', problems: [] } };
+    return { image: renderStoryImpl({ ...base, art, ...extra }, { now: now() }), artModel, verify: { ok: true, design: 'template', problems: [] } };
   }
 
   async function makePost({ runId, cand, caption, reason, model, notes = [] }) {
@@ -496,6 +523,10 @@ export function createIgContent(db, {
         if (used.has(cand.key)) continue;
         const chk = checkCaption(p.caption, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds });
         if (!chk.ok) { problems.push(`${cand.home} - ${cand.away}: legenda recusada (${chk.problems.join('; ')})`); continue; }
+        await statsOf(cand);
+        const bt = checkBannerText(p.banner_text, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds }, cand.stats);
+        cand.bannerText = bt.ok ? bt.text : null;
+        if (!bt.ok && p.banner_text) problems.push(`${cand.home} - ${cand.away}: texto do cartaz recusado (${bt.problems.join('; ')}) — cartaz sem texto`);
         const id = await makePost({ runId, cand, caption: chk.caption, reason: String(p.reason || '').slice(0, 500), model, notes: problems });
         if (id) { created.push(id); used.add(cand.key); }
       }
@@ -692,11 +723,14 @@ export function createIgContent(db, {
     if (!openai?.enabled) throw Object.assign(new Error('OPENAI_API_KEY em falta no Railway.'), { status: 409 });
     const { data, model } = await openai.json({
       system: SYSTEM, name: 'instagram_posts', schema: ANALYSIS_SCHEMA, model: cfg.model || openai.model || DEFAULT_OPENAI_MODEL,
-      user: `Escreve a legenda para este jogo (só este).\nJogos (JSON):\n${JSON.stringify([{ id: cand.ev.id, competicao: cand.ev.competition, casa: cand.home, fora: cand.away, dia_hora_lisboa: kickoffLabel(cand.ev.start_time, now()), odds_1x2: { 1: cand.odds[1].toFixed(2), X: cand.odds.X.toFixed(2), 2: cand.odds[2].toFixed(2) } }])}`,
+      user: `Escreve a legenda e o texto do cartaz para este jogo (só este).\nJogos (JSON):\n${JSON.stringify([{ id: cand.ev.id, competicao: cand.ev.competition, casa: cand.home, fora: cand.away, dia_hora_lisboa: kickoffLabel(cand.ev.start_time, now()), odds_1x2: { 1: cand.odds[1].toFixed(2), X: cand.odds.X.toFixed(2), 2: cand.odds[2].toFixed(2) }, ...(await statsOf(cand) ? { estatisticas_reais: cand.stats } : {}) }])}`,
     });
     const p = (data?.posts || []).find((x) => Number(x.event_id) === cand.ev.id);
     const chk = checkCaption(p?.caption, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds });
     if (!chk.ok) throw Object.assign(new Error(`Legenda recusada: ${chk.problems.join('; ')}`), { status: 422 });
+    await statsOf(cand);
+    const bt = checkBannerText(p?.banner_text, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds }, cand.stats);
+    cand.bannerText = bt.ok ? bt.text : null;
     const newId = await makePost({ runId: post.run_id, cand, caption: chk.caption, reason: p.reason, model });
     note('refeita', { post: id, actor, detail: `nova publicação ${newId}` });
     return postRow(newId);
@@ -750,7 +784,7 @@ export function createIgContent(db, {
     const snap = JSON.parse(p.snapshot);
     return {
       id: p.id, runId: p.run_id, eventId: p.event_id, status: p.status, format: p.format || 'feed', caption: p.caption, reason: p.reason, model: p.model,
-      game: { competition: snap.competition, home: snap.home, away: snap.away, startTime: snap.start_time, kickoff: kickoffLabel(snap.start_time, now()), odds: snap.odds, stats: snap.stats || null },
+      game: { competition: snap.competition, home: snap.home, away: snap.away, startTime: snap.start_time, kickoff: kickoffLabel(snap.start_time, now()), odds: snap.odds, stats: snap.stats || null, bannerText: snap.bannerText || null },
       image: `/api/admin/ig-content/posts/${p.id}/image`, permalink: p.permalink, mediaId: p.media_id, attempts: p.attempts, error: p.error,
       decidedBy: p.decided_by, decidedAt: p.decided_at, publishedAt: p.published_at, createdAt: p.created_at,
       fresh: withFresh && p.status === 'pending' ? freshness(p) : undefined,

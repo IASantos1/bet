@@ -423,3 +423,38 @@ test('poster check: odds, time, date, teams, form, goals and 18+ must all match'
   assert.equal(bad.problems.length, 5);
   assert.equal(posterFacts({ ev: { competition: 'Inglaterra. Premier League', start_time: '2026-12-15T20:00:00Z' }, home: 'Arsenal', away: 'Chelsea', odds: { 1: 2, X: 3.4, 2: 3.6 } }, null, T0).league, 'PREMIER LEAGUE');
 });
+
+test('the poster\'s analysis line: OpenAI writes it from the real data; any position, price or hour must be real', async () => {
+  const { checkBannerText } = await import('../server/igcontent.js');
+  const g = { home: 'Al-Fateh SC', away: 'Al-Kholood', start_time: '2026-12-16T14:30:00Z', odds: { 1: 2.72, X: 3.7, 2: 2.34 } };
+  const stats = { table: { home: { position: 16, points: 9 }, away: { position: 9, points: 19 } } };
+  const ok = checkBannerText('O Al-Fateh SC (16.º) luta para sair da zona de despromoção frente ao Al-Kholood (9.º).', g, stats);
+  assert.equal(ok.ok, true, ok.problems.join());
+  assert.match(checkBannerText('O Al-Fateh SC (14.º) recebe o Al-Kholood (9.º) num jogo decisivo.', g, stats).problems.join(), /posição que não é a das equipas: 14\.º/);
+  assert.match(checkBannerText('O Al-Fateh SC paga 3.10 e é vitória garantida frente ao Al-Kholood.', g, stats).problems.join(), /não é odd do jogo: 3\.10.*promete ganhos/);
+  assert.match(checkBannerText('Veja mais em https://x.pt #BET62 sobre este jogo do Al-Fateh.', g, stats).problems.join(), /hashtags ou links/);
+});
+
+test('the analysis line goes on the poster (template and AI prompt) and the league emblem leads the AI poster', async () => {
+  const insights = { standings: { rows: [{ position: 2, team: 'Benfica', points: 30 }, { position: 5, team: 'Braga', points: 22 }] } };
+  const { db, igc, game, answer, drawn } = setup({ insights });
+  const id = game('SL Benfica', 'SC Braga', 'Portugal. Liga Portugal', 9);
+  answer({ analysis: 'x', posts: [{ event_id: id, reason: 'r', caption: caption('SL Benfica', 'SC Braga'), banner_text: 'O SL Benfica (2.º) recebe o SC Braga (5.º) num duelo de topo da Liga Portugal.' }] });
+  await igc.analyse();
+  assert.equal(drawn[0].bannerText, 'O SL Benfica (2.º) recebe o SC Braga (5.º) num duelo de topo da Liga Portugal.');
+  assert.equal(igc.overview().pending[0].game.bannerText, drawn[0].bannerText);
+  // An invented position: the poster goes out without the line, and the run says why.
+  const id2 = game('Arsenal', 'Chelsea', 'Inglaterra. Premier League', 6);
+  answer({ analysis: 'x', posts: [{ event_id: id2, reason: 'r', caption: caption('Arsenal', 'Chelsea'), banner_text: 'O Arsenal (1.º) recebe o Chelsea (3.º) num grande dérbi de Londres.' }] });
+  const run = await igc.analyse();
+  assert.match(run.analysis, /texto do cartaz recusado \(posição que não é a das equipas: 1\.º/);
+  assert.equal(drawn[1].bannerText, null);
+  db.close();
+  const { posterPrompt } = await import('../server/igcontent.js');
+  const f = { league: 'LIGA PORTUGAL', home: 'SL BENFICA', away: 'SC BRAGA', day: 'HOJE, 15/12', time: '20:00', odds: { 1: '1.41', X: '5.10', 2: '6.90' }, formHome: '', formAway: '', bannerText: 'O SL Benfica (2.º) recebe o SC Braga (5.º).' };
+  const withEmblem = posterPrompt(f, { crests: true, leagueEmblem: true });
+  assert.match(withEmblem, /competition emblem copied faithfully from the third reference image/);
+  assert.match(withEmblem, /side by side on ONE line/);
+  assert.match(withEmblem, /"ANÁLISE BET62" containing exactly this text.*"O SL Benfica \(2\.º\) recebe o SC Braga \(5\.º\)\."/);
+  assert.match(posterPrompt(f, { crests: false }), /competition name "LIGA PORTUGAL"/);
+});

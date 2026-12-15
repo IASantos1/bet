@@ -161,31 +161,45 @@ export function storySvg(game, { now = Date.now() } = {}) {
   const home = String(game.home || ''); const away = String(game.away || '');
   const st = game.stats || {};
   const up = (t) => String(t).toLocaleUpperCase('pt-PT');
-  // Competition: "Portugal. Liga Portugal" → a small country line and the league in big letters.
   const comp = String(game.competition || '');
   const cut = comp.indexOf('. ');
   const country = cut > 0 ? comp.slice(0, cut) : '';
   const league = cut > 0 ? comp.slice(cut + 2) : comp;
-  const fitSize = (text, max, width, k = 0.62) => Math.max(40, Math.min(max, Math.floor(width / (k * Math.max(1, String(text).length)))));
+  const fitSize = (text, max, width, k = 0.62) => Math.max(26, Math.min(max, Math.floor(width / (k * Math.max(1, String(text).length)))));
   const { day, time } = storyWhen(game.startTime, now);
   const metal = 'url(#metal)';
   const italic = (x, y, inner) => `<g transform="translate(${x} ${y}) skewX(-9)">${inner}</g>`;
-  const bigText = (x, y, text, size, fill = metal, anchor = 'middle', extra = '') => italic(x, y,
-    `<text x="0" y="0" text-anchor="${anchor}" font-family="Fredoka" font-weight="700" font-size="${size}" fill="${fill}" stroke="#0a0f18" stroke-opacity=".55" stroke-width="${Math.max(2, size / 26)}" paint-order="stroke"${extra}>${esc(text)}</text>`);
+  const bigText = (x, y, text, size, fill = metal, anchor = 'middle') => italic(x, y,
+    `<text x="0" y="0" text-anchor="${anchor}" font-family="Fredoka" font-weight="700" font-size="${size}" fill="${fill}" stroke="#0a0f18" stroke-opacity=".55" stroke-width="${Math.max(2, size / 26)}" paint-order="stroke">${esc(text)}</text>`);
+  const box = (x, y, w, h, r = 24) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="#070b12" fill-opacity=".86" stroke="url(#gold)" stroke-width="3"/>`;
+
+  // 1) The competition: its emblem when we have it, else its name.
+  const leagueLogo = dataUri(game.leagueLogo);
+  const top = leagueLogo
+    ? `<circle cx="${W / 2}" cy="150" r="104" fill="url(#halo)"/><image href="${leagueLogo}" x="${W / 2 - 85}" y="65" width="170" height="170" preserveAspectRatio="xMidYMid meet"/>`
+    : `${country ? `<text x="${W / 2}" y="112" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="30" fill="#ffffff" fill-opacity=".85" letter-spacing="4">${esc(up(country))}</text>` : ''}
+       ${bigText(W / 2, 192, up(league), fitSize(up(league), 74, W - 160, 0.64))}`;
+  // 2) Both crests with the VS, then 3) each name under its crest, side by side.
   const crest = (uri, cx, cy, kit, id) => (dataUri(uri)
-    ? `<circle cx="${cx}" cy="${cy}" r="132" fill="url(#halo)"/><image href="${dataUri(uri)}" x="${cx - 105}" y="${cy - 105}" width="210" height="210" preserveAspectRatio="xMidYMid meet"/>`
-    : `<circle cx="${cx}" cy="${cy}" r="132" fill="url(#halo)"/>${shirt(id, kit, cx - 100, cy - 98, 1)}`);
-  // Odds: one gold frame, three columns.
+    ? `<circle cx="${cx}" cy="${cy}" r="120" fill="url(#halo)"/><image href="${dataUri(uri)}" x="${cx - 100}" y="${cy - 100}" width="200" height="200" preserveAspectRatio="xMidYMid meet"/>`
+    : `<circle cx="${cx}" cy="${cy}" r="120" fill="url(#halo)"/>${shirt(id, kit, cx - 95, cy - 92, 0.95)}`);
+  const nameSize = Math.min(fitSize(up(home), 54, 440, 0.62), fitSize(up(away), 54, 440, 0.62));
+  // 4) Date and time.
+  const bandY = 650;
+  // 5) Odds.
+  const oddsY = 744;
   const odds = [['1', game.odds?.['1']], ['X', game.odds?.X], ['2', game.odds?.['2']]];
-  const oddsY = 1162;
   const oddsSvg = `<rect x="60" y="${oddsY}" width="${W - 120}" height="150" rx="26" fill="#070b12" fill-opacity=".86" stroke="url(#gold)" stroke-width="4"/>
     <path d="M${60 + (W - 120) / 3} ${oddsY + 18}v114M${60 + (2 * (W - 120)) / 3} ${oddsY + 18}v114" stroke="#f5c542" stroke-opacity=".55" stroke-width="2"/>
     ${odds.map(([c, o], i) => {
       const cx = 60 + ((W - 120) / 3) * (i + 0.5);
       return `<text x="${cx}" y="${oddsY + 46}" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="36" fill="#f5c542">${c}</text>${bigText(cx, oddsY + 124, fmtOdds(o), 80)}`;
     }).join('')}`;
-  // Last five, one card per side.
+  // 6) Last five of each side (with goals scored / conceded).
   const FORM_FILL = { W: '#1fae55', D: '#e8a317', L: '#d3263f' };
+  const cardsY = oddsY + 170;
+  const hasForm = !!(st.form?.home?.length || st.form?.away?.length);
+  const cardH = st.goals ? 196 : 162;
   const card = (x, side, name) => {
     const list = Array.isArray(st.form?.[side]) ? st.form[side].slice(0, 5) : [];
     if (!list.length) return '';
@@ -193,31 +207,53 @@ export function storySvg(game, { now = Date.now() } = {}) {
     const w = (W - 120 - 24) / 2;
     const short = up(name).length > 16 ? up(name).slice(0, 15) + '…' : up(name);
     const startX = x + w / 2 - ((list.length - 1) * 66) / 2;
-    return `<rect x="${x}" y="1330" width="${w}" height="${g ? 196 : 162}" rx="24" fill="#070b12" fill-opacity=".86" stroke="url(#gold)" stroke-width="3"/>
-      <text x="${x + w / 2}" y="1372" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="27" fill="#ffffff">ÚLTIMOS 5 JOGOS</text>
-      <text x="${x + w / 2}" y="1406" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="29" fill="#f5c542">${esc(short)}</text>
-      ${list.map((r, i) => `<circle cx="${startX + i * 66}" cy="1452" r="26" fill="${FORM_FILL[r] || '#5b6470'}" stroke="#ffffff" stroke-opacity=".35" stroke-width="2"/>
-        <text x="${startX + i * 66}" y="1463" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="29" fill="#ffffff">${FORM_LETTER[r] || '?'}</text>`).join('')}
-      ${g ? `<text x="${x + w / 2}" y="1510" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="26" fill="#e6ebf1">Golos: ${g.for}  |  Sofridos: ${g.against}</text>` : ''}`;
+    return `${box(x, cardsY, w, cardH)}
+      <text x="${x + w / 2}" y="${cardsY + 42}" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="27" fill="#ffffff">ÚLTIMOS 5 JOGOS</text>
+      <text x="${x + w / 2}" y="${cardsY + 76}" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="29" fill="#f5c542">${esc(short)}</text>
+      ${list.map((r, i) => `<circle cx="${startX + i * 66}" cy="${cardsY + 122}" r="26" fill="${FORM_FILL[r] || '#5b6470'}" stroke="#ffffff" stroke-opacity=".35" stroke-width="2"/>
+        <text x="${startX + i * 66}" y="${cardsY + 133}" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="29" fill="#ffffff">${FORM_LETTER[r] || '?'}</text>`).join('')}
+      ${g ? `<text x="${x + w / 2}" y="${cardsY + 180}" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="26" fill="#e6ebf1">Golos: ${g.for}  |  Sofridos: ${g.against}</text>` : ''}`;
   };
   const cards = `${card(60, 'home', home)}${card(60 + (W - 120 - 24) / 2 + 24, 'away', away)}`;
-  const cardsBottom = st.form?.home?.length || st.form?.away?.length ? (st.goals ? 1526 : 1492) : 1312;
-  // Table and head-to-head (real data only), where the example has its news.
+  let y = hasForm ? cardsY + cardH + 18 : cardsY;
+  // Table and head-to-head (real data only).
   const facts = [];
   const pos = (r) => (r ? `${r.position}.º${Number.isFinite(r.points) ? ` (${r.points} pts)` : ''}` : '—');
   if (st.table?.home || st.table?.away) facts.push(['CLASSIFICAÇÃO', `${home} ${pos(st.table.home)}  ·  ${away} ${pos(st.table.away)}`]);
   if (st.h2h?.total) facts.push([`CONFRONTO DIRETO (${st.h2h.total} JOGOS)`, `${home} ${st.h2h.homeWins} V  ·  ${st.h2h.draws} E  ·  ${away} ${st.h2h.awayWins} V`]);
-  const factsY = cardsBottom + 18;
-  const factsSvg = facts.length ? `<rect x="60" y="${factsY}" width="${W - 120}" height="${22 + facts.length * 72}" rx="22" fill="#070b12" fill-opacity=".86" stroke="url(#gold)" stroke-width="3"/>
-    ${facts.map(([label, text], i) => `<text x="96" y="${factsY + 40 + i * 72}" font-family="Fredoka" font-weight="700" font-size="23" fill="#f5c542">${esc(label)}</text>
-      <text x="96" y="${factsY + 78 + i * 72}" font-family="Roboto" font-weight="700" font-size="${fitSize(text, 27, W - 192, 0.52)}" fill="#ffffff">${esc(text)}</text>`).join('')}` : '';
-  const nameMax = Math.min(fitSize(up(home), 98, W - 120, 0.66), fitSize(up(away), 98, W - 120, 0.66));
+  let factsSvg = '';
+  if (facts.length) {
+    factsSvg = `${box(60, y, W - 120, 22 + facts.length * 72, 22)}
+      ${facts.map(([label, text], i) => `<text x="96" y="${y + 40 + i * 72}" font-family="Fredoka" font-weight="700" font-size="23" fill="#f5c542">${esc(label)}</text>
+        <text x="96" y="${y + 78 + i * 72}" font-family="Roboto" font-weight="700" font-size="${fitSize(text, 27, W - 192, 0.52)}" fill="#ffffff">${esc(text)}</text>`).join('')}`;
+    y += 22 + facts.length * 72 + 18;
+  }
+  // 7) The analysis line (OpenAI's text, checked against the data), wrapped.
+  let textSvg = '';
+  const bt = String(game.bannerText || '').trim();
+  if (bt) {
+    const size = 31; const per = Math.floor((W - 192) / (size * 0.5));
+    const lines = [];
+    for (const word of bt.split(/\s+/)) {
+      const last = lines[lines.length - 1];
+      if (last && (last + ' ' + word).length <= per) lines[lines.length - 1] = `${last} ${word}`; else lines.push(word);
+    }
+    const shown = lines.slice(0, 5);
+    if (lines.length > 5) shown[4] = `${shown[4].replace(/[\s,.;:]*\S*$/, '')}…`;
+    const h = 66 + shown.length * 42;
+    const room = 1696 - y;
+    if (h <= room) {
+      textSvg = `${box(60, y, W - 120, h, 22)}
+        <text x="96" y="${y + 44}" font-family="Fredoka" font-weight="700" font-size="25" fill="#7cff6b" letter-spacing="1">ANÁLISE BET62</text>
+        ${shown.map((l, i) => `<text x="96" y="${y + 88 + i * 42}" font-family="Roboto" font-weight="700" font-size="${size}" fill="#ffffff">${esc(l)}</text>`).join('')}`;
+    }
+  }
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <defs>
     <linearGradient id="shade" x1="0" x2="0" y1="0" y2="1">
-      <stop offset="0" stop-color="#04070d" stop-opacity=".7"/><stop offset=".14" stop-color="#04070d" stop-opacity=".05"/>
-      <stop offset=".36" stop-color="#04070d" stop-opacity=".05"/><stop offset=".5" stop-color="#04070d" stop-opacity=".55"/>
-      <stop offset=".62" stop-color="#04070d" stop-opacity=".82"/><stop offset="1" stop-color="#04070d" stop-opacity=".96"/></linearGradient>
+      <stop offset="0" stop-color="#04070d" stop-opacity=".7"/><stop offset=".12" stop-color="#04070d" stop-opacity=".15"/>
+      <stop offset=".3" stop-color="#04070d" stop-opacity=".35"/><stop offset=".4" stop-color="#04070d" stop-opacity=".75"/>
+      <stop offset="1" stop-color="#04070d" stop-opacity=".96"/></linearGradient>
     <linearGradient id="metal" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#e3e8ee"/><stop offset="1" stop-color="#9aa6b2"/></linearGradient>
     <linearGradient id="gold" x1="0" x2="1"><stop offset="0" stop-color="#b8860b"/><stop offset=".5" stop-color="#ffd45a"/><stop offset="1" stop-color="#b8860b"/></linearGradient>
     <linearGradient id="vs" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#cfd6de"/><stop offset=".52" stop-color="#8d98a4"/><stop offset="1" stop-color="#e7ecf1"/></linearGradient>
@@ -225,23 +261,23 @@ export function storySvg(game, { now = Date.now() } = {}) {
     <linearGradient id="band" x1="0" x2="1"><stop offset="0" stop-color="#04070d" stop-opacity="0"/><stop offset=".12" stop-color="#04070d" stop-opacity=".85"/><stop offset=".88" stop-color="#04070d" stop-opacity=".85"/><stop offset="1" stop-color="#04070d" stop-opacity="0"/></linearGradient>
   </defs>
   <rect width="${W}" height="${H}" fill="#070a10"/>
-  ${bg ? `<image href="${bg}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>` : ''}
+  ${bg ? `<image href="${bg}" x="0" y="0" width="${W}" height="${art ? 1100 : H}" preserveAspectRatio="xMidYMid slice"/>` : ''}
   <rect width="${W}" height="${H}" fill="url(#shade)"/>
-  ${country ? `<text x="${W / 2}" y="112" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="30" fill="#ffffff" fill-opacity=".85" letter-spacing="4">${esc(up(country))}</text>` : ''}
-  ${bigText(W / 2, 192, up(league), fitSize(up(league), 74, W - 160, 0.64))}
-  ${crest(game.homeLogo, 270, 730, game.homeKit, 'sh')}${crest(game.awayLogo, W - 270, 730, game.awayKit, 'sa')}
-  ${bigText(W / 2, 772, 'VS', 120, 'url(#vs)')}
-  ${bigText(W / 2, 950, up(home), nameMax)}
-  ${bigText(W / 2, 950 + Math.round(nameMax * 0.95), up(away), nameMax)}
-  <rect x="0" y="1066" width="${W}" height="80" fill="url(#band)"/>
-  <g transform="translate(250 1083)" fill="none" stroke="#ffffff" stroke-width="4"><rect x="0" y="6" width="44" height="40" rx="6"/><path d="M0 18h44M11 0v12M33 0v12"/></g>
-  <text x="312" y="1123" font-family="Fredoka" font-weight="700" font-size="44" fill="#ffffff">${esc(day)}</text>
-  <path d="M${W / 2 + 150} 1080v52" stroke="#ffffff" stroke-opacity=".45" stroke-width="3"/>
-  <g transform="translate(${W / 2 + 190} 1085)" fill="none" stroke="#ffffff" stroke-width="4"><circle cx="21" cy="21" r="21"/><path d="M21 9v13l9 6"/></g>
-  <text x="${W / 2 + 248}" y="1123" font-family="Fredoka" font-weight="700" font-size="44" fill="#ffffff">${esc(time)}</text>
+  ${top}
+  ${crest(game.homeLogo, 260, 420, game.homeKit, 'sh')}${crest(game.awayLogo, W - 260, 420, game.awayKit, 'sa')}
+  ${bigText(W / 2, 460, 'VS', 110, 'url(#vs)')}
+  ${bigText(260, 600, up(home), nameSize)}
+  ${bigText(W - 260, 600, up(away), nameSize)}
+  <rect x="0" y="${bandY}" width="${W}" height="78" fill="url(#band)"/>
+  <g transform="translate(250 ${bandY + 16})" fill="none" stroke="#ffffff" stroke-width="4"><rect x="0" y="6" width="44" height="40" rx="6"/><path d="M0 18h44M11 0v12M33 0v12"/></g>
+  <text x="312" y="${bandY + 55}" font-family="Fredoka" font-weight="700" font-size="44" fill="#ffffff">${esc(day)}</text>
+  <path d="M${W / 2 + 150} ${bandY + 13}v52" stroke="#ffffff" stroke-opacity=".45" stroke-width="3"/>
+  <g transform="translate(${W / 2 + 190} ${bandY + 18})" fill="none" stroke="#ffffff" stroke-width="4"><circle cx="21" cy="21" r="21"/><path d="M21 9v13l9 6"/></g>
+  <text x="${W / 2 + 248}" y="${bandY + 55}" font-family="Fredoka" font-weight="700" font-size="44" fill="#ffffff">${esc(time)}</text>
   ${oddsSvg}
   ${cards}
   ${factsSvg}
+  ${textSvg}
   <path d="M-20 ${H} L130 1716 L186 1716 L36 ${H} Z M56 ${H} L206 1716 L234 1716 L84 ${H} Z" fill="#f5c542" fill-opacity=".9"/>
   <path d="M${W + 20} ${H} L${W - 130} 1716 L${W - 186} 1716 L${W - 36} ${H} Z M${W - 56} ${H} L${W - 206} 1716 L${W - 234} 1716 L${W - 84} ${H} Z" fill="#f5c542" fill-opacity=".9"/>
   ${italic(W / 2, 1832, `<text x="0" y="0" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="138" fill="url(#metal)" stroke="#0a0f18" stroke-opacity=".6" stroke-width="5" paint-order="stroke">BET<tspan fill="#7cff6b">62</tspan></text>`)}

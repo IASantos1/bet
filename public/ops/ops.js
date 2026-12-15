@@ -984,6 +984,7 @@ const igCard = (p, actions = '') => `<article class="card ig-post${p.format === 
       <p class="small muted">${esc(p.game.competition)} · ${esc(p.game.kickoff)}</p>
       <div class="ig-odds">${igOdds(p.game.odds)}</div>
       ${p.game.stats ? `<div class="ig-stats small">${igStats(p.game.stats)}</div>` : ''}
+      ${p.game.bannerText ? `<p class="small"><b>Texto no cartaz:</b> ${esc(p.game.bannerText)}</p>` : ''}
       ${p.verify?.design === 'ai' ? (p.verify.ok ? `<div class="notice blue small">${ic('check', 15)}<div><b>Cartaz gerado pela IA · confere com os dados</b> (odds, hora, data, equipas, forma e 18+ lidos na imagem${p.verify.attempts > 1 ? `, ${p.verify.attempts}.ª tentativa` : ''}).</div></div>`
         : `<div class="notice small">${ic('alert', 15)}<div><b>O cartaz não confere com os dados — não pode ser aprovado.</b><br>${(p.verify.problems || []).map(esc).join('<br>')}<br>Use "Gerar outra vez".</div></div>`) : ''}
       ${p.fresh && !p.fresh.ok ? `<div class="notice small">${ic('alert', 15)}<div>Já não está atual: ${esc(p.fresh.reason)}. Ao aprovar fica "desatualizada" e pode refazê-la.</div></div>` : ''}

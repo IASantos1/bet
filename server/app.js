@@ -3097,6 +3097,7 @@ export function createApp(db, {
       return { home: side('home'), away: side('away') };
     },
     kitOf: (e, s) => houseKit(e.sport, e[s]) || teamLogos?.get?.(e.sport, e[s])?.colors || null,
+    leagueLogoOf: (e) => leagueLogo(e.source, e.league_ext) || goalApi?.leagueBadge?.(e) || null,
     insightsOf: (e) => (goalApi?.covers?.(e) ? goalApi.insights(e) : null),
   });
   app.locals.igContent = igc;

@@ -143,6 +143,7 @@ const compactFixture = (f) => {
   const leagueId = f.leagueId ?? f.league?.id ?? f.league_id;
   return {
     id: String(id), ko, leagueId: leagueId ? String(leagueId) : null, league: f.leagueName || f.league?.name || f.league_name || null,
+    leagueLogo: httpsLogo(f.league?.logo ?? f.league?.badge ?? f.leagueLogo ?? f.leagueBadge ?? f.league_logo) || null,
     country: f.countryName || f.country_name || null,
     // The badge is in the embedded team object (homeTeam.badge) or in the flat teamHomeBadge field,
     // depending on the endpoint — take whichever is there.
@@ -525,6 +526,14 @@ export function createGoalApi(db, { key = '', baseUrl = 'https://api.goal-api.co
     return home || away ? { home, away } : null;
   }
 
+  /** The competition's emblem from the kept link (no request), when GOAL API sent one; else null. */
+  function leagueBadge(ev) {
+    if (!enabled || ev?.sport !== 'futebol' || !ev?.id) return null;
+    const row = cacheGet.get(`link:${ev.id}`);
+    if (!row) return null;
+    try { return JSON.parse(row.body)?.leagueLogo || null; } catch { return null; }
+  }
+
   // Links the football games shown on the board whose badge is not kept yet, WITHOUT any network request
   // (only against day lists already cached by syncBadges). Bounded, in the background — never slows a page.
   const prelinking = new Map(); // ev.id -> last attempt (ms)
@@ -878,5 +887,5 @@ export function createGoalApi(db, { key = '', baseUrl = 'https://api.goal-api.co
   /** Forgets the kept day lists (the next look asks GOAL API again). */
   const refresh = () => db.prepare("DELETE FROM goal_cache WHERE key LIKE 'fixtures:%'").run().changes;
 
-  return { enabled, covers, insights, link, badge, prelinkBadges, syncBadges, matchReport, lineups, playerPhoto, playerTeam, squad, harvestSquad, status, diagnose, refresh };
+  return { enabled, covers, insights, link, badge, leagueBadge, prelinkBadges, syncBadges, matchReport, lineups, playerPhoto, playerTeam, squad, harvestSquad, status, diagnose, refresh };
 }
