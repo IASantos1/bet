@@ -1040,7 +1040,8 @@ function instagramPanel(ig) {
     ? `<p class="muted">Faltam no Railway: <strong>${ig.missing.map(esc).join(', ')}</strong>. Depois de as definir, recarregue esta página.</p>`
     : `<p class="muted">${ig.connected ? `Ligada em ${esc(new Date(ig.updatedAt).toLocaleString('pt-PT'))}.` : 'Tudo configurado: carregue em "Ligar Instagram" e autorize a conta na Meta.'}
         Na Meta, o URI de redirecionamento tem de ser exatamente <code>${esc(ig.redirectUri || '')}</code>.</p>
-      <a class="primary-btn btn-sm" href="/api/admin/instagram/connect" target="_blank" rel="noopener">${ig.connected ? 'Ligar outra vez' : 'Ligar Instagram'}</a>`;
+      <div class="adm-shortcuts">${ig.connected ? '<button class="primary-btn btn-sm" data-action="ig-test">Testar ligação</button>' : ''}
+        <a class="${ig.connected ? 'ghost-btn' : 'primary-btn'} btn-sm" href="/api/admin/instagram/connect" target="_blank" rel="noopener">${ig.connected ? 'Ligar outra vez' : 'Ligar Instagram'}</a></div>`;
   return `<div class="panel"><h3>Instagram (publicação) ${pill}</h3>${body}</div>`;
 }
 
@@ -3407,6 +3408,16 @@ document.addEventListener('click', async (e) => {
       toast('Feito', actionEl.dataset.status === 'approved' ? 'Documento validado.' : 'Documento rejeitado.');
       loadTab();
     } catch (err) { toast('Erro', err.message, 'error'); }
+    return;
+  }
+  if (action === 'ig-test') {
+    actionEl.disabled = true;
+    try {
+      const r = await api('/api/admin/instagram/test', { method: 'POST', body: {} });
+      if (r.ok) toast('Instagram OK', `A Meta confirma a ligação: ${r.accounts.map((a) => `@${a.username || a.id}`).join(', ')}. Nada foi publicado.`);
+      else toast('Instagram: ligação com problema', r.reason, 'error');
+    } catch (err) { toast('Erro', err.message, 'error'); }
+    actionEl.disabled = false;
     return;
   }
   if (action === 'staff-set') {

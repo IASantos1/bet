@@ -91,7 +91,7 @@ test('Unified Login callback: a refused exchange shows the step and Meta\'s mess
   };
   const fetchImpl = async () => ({ ok: false, text: async () => JSON.stringify({ error: { message: 'Error validating verification code. Please make sure your redirect_uri is identical', type: 'OAuthException', code: 100 } }) });
   const routes = {};
-  mountInstagramRoutes({ app: { get: (p, h) => { routes[p] = h; } }, admin: { get: (p, h) => { routes[`admin${p}`] = h; } }, db, env, fetchImpl });
+  mountInstagramRoutes({ app: { get: (p, h) => { routes[p] = h; } }, admin: { get: (p, h) => { routes[`admin${p}`] = h; }, post: (p, h) => { routes[`admin POST ${p}`] = h; } }, db, env, fetchImpl });
   const res = () => { const r = {}; r.status = (c) => { r.code = c; return r; }; r.type = () => r; r.send = (b) => { r.body = b; return r; }; r.redirect = (c, u) => { r.location = u; return r; }; return r; };
   const start = res();
   routes['admin/instagram/connect']({}, start, (e) => { throw e; });
@@ -105,5 +105,38 @@ test('Unified Login callback: a refused exchange shows the step and Meta\'s mess
   assert.match(done.body, /troca do código pelo token/);
   assert.match(done.body, /redirect_uri is identical/);
   assert.ok(!done.body.includes('secret-code-xyz') && !done.body.includes('meta-secret-1'));
+  db.close();
+});
+
+test('Testar ligação: a real read at Meta with the stored token — ok with the @account, or Meta\'s refusal (never the token)', async () => {
+  const { openDb } = await import('../server/db.js');
+  const { mountInstagramRoutes } = await import('../server/instagram-routes.js');
+  const { createInstagramTokenStore } = await import('../server/instagram-store.js');
+  const db = openDb(':memory:');
+  const env = {
+    INSTAGRAM_APP_ID: 'meta-app-1', INSTAGRAM_APP_SECRET: 'meta-secret-1', INSTAGRAM_CONFIG_ID: '1234567890123456',
+    INSTAGRAM_REDIRECT_URI: 'https://bet62.plus/auth/instagram/callback',
+    INSTAGRAM_TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+  };
+  let refuse = false;
+  const fetchImpl = async (url) => {
+    const u = new URL(String(url));
+    assert.equal(u.searchParams.get('access_token'), 'stored-token');
+    if (refuse) return { ok: false, text: async () => '{"error":{"message":"Error validating access token: The session has been invalidated","code":190}}' };
+    return { ok: true, text: async () => (u.pathname.endsWith('/me') ? '{"client_business_id":"b1"}' : '{"data":[{"id":17841400008460056,"username":"bet62_"}]}') };
+  };
+  const routes = {};
+  mountInstagramRoutes({ app: { get: (p, h) => { routes[p] = h; } }, admin: { get: (p, h) => { routes[`admin${p}`] = h; }, post: (p, h) => { routes[`admin POST ${p}`] = h; } }, db, env, fetchImpl });
+  const call = async () => { let out; await routes['admin POST /instagram/test']({}, { json: (b) => { out = b; } }); return out; };
+  assert.deepEqual(await call(), { ok: false, reason: 'Ainda não há conta ligada.' });
+  createInstagramTokenStore(db, { key: env.INSTAGRAM_TOKEN_ENCRYPTION_KEY }).save({ accessToken: 'stored-token', userId: '17841400008460056' });
+  const ok = await call();
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.accounts, [{ id: '17841400008460056', username: 'bet62_' }]);
+  refuse = true;
+  const bad = await call();
+  assert.equal(bad.ok, false);
+  assert.match(bad.reason, /session has been invalidated/);
+  assert.ok(!JSON.stringify(bad).includes('stored-token'));
   db.close();
 });

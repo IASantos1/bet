@@ -39,7 +39,7 @@ export function mountInstagramRoutes({
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
 } = {}) {
-  if (!app?.get || !admin?.get || !db) throw new Error('Instagram routes precisam de app, admin e db.');
+  if (!app?.get || !admin?.get || !admin?.post || !db) throw new Error('Instagram routes precisam de app, admin e db.');
 
   // Which INSTAGRAM_* settings are missing (names only, never values).
   const missing = () => ['INSTAGRAM_APP_ID', 'INSTAGRAM_APP_SECRET', 'INSTAGRAM_CONFIG_ID', 'INSTAGRAM_REDIRECT_URI', 'INSTAGRAM_TOKEN_ENCRYPTION_KEY']
@@ -123,8 +123,27 @@ export function mountInstagramRoutes({
     }
   };
 
+  // "Testar ligação": a real read at Meta with the stored token (the authorized business and its Instagram
+  // accounts). Publishes nothing; the token never leaves the server.
+  const test = async (_req, res) => {
+    let saved;
+    try { saved = createInstagramTokenStore(db, { key: env.INSTAGRAM_TOKEN_ENCRYPTION_KEY }).read(); } catch {
+      return res.json({ ok: false, reason: 'Não foi possível ler o token guardado (INSTAGRAM_TOKEN_ENCRYPTION_KEY mudou ou está em falta). Ligue de novo.' });
+    }
+    if (!saved?.accessToken) return res.json({ ok: false, reason: 'Ainda não há conta ligada.' });
+    try {
+      const assets = await oauthFromEnv(env, fetchImpl).getConnectedAssets(saved.accessToken);
+      return res.json({ ok: true, accounts: assets.instagramAccounts, checkedAt: new Date(now()).toISOString() });
+    } catch (error) {
+      const why = String(error?.message || 'erro desconhecido').replace(/[A-Za-z0-9_-]{40,}/g, '…').slice(0, 300);
+      console.warn(`[instagram] teste da ligação falhou: ${why}`);
+      return res.json({ ok: false, reason: `A Meta recusou: ${why}` });
+    }
+  };
+
   admin.get('/instagram/connect', connect);
+  admin.post('/instagram/test', test);
   admin.get('/instagram/status', status);
   app.get(CALLBACK_PATH, callback);
-  return Object.freeze({ connect, callback, status });
+  return Object.freeze({ connect, callback, status, test });
 }
