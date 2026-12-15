@@ -43,15 +43,30 @@ export function decryptInstagramToken(record, key) {
 export function createInstagramTokenStore(db, { key } = {}) {
   const secret = encryptionKey(key);
   return Object.freeze({
-    save({ accessToken, userId, expiresIn, tokenType = 'bearer' }) {
+    save({
+      accessToken,
+      userId,
+      expiresIn,
+      tokenType = 'bearer',
+      clientBusinessId = null,
+      instagramAccounts = [],
+      configId = null,
+    }) {
       if (typeof userId !== 'string' && typeof userId !== 'number') throw new Error('Instagram user_id inválido.');
       const expiry = Number(expiresIn);
-      if (!Number.isFinite(expiry) || expiry <= 0) throw new Error('Validade do token Instagram inválida.');
+      const expiresAt = Number.isFinite(expiry) && expiry > 0
+        ? new Date(Date.now() + expiry * 1000).toISOString()
+        : null;
       const record = {
         token: encryptInstagramToken(accessToken, secret.toString('base64')),
         userId: String(userId),
-        tokenType: String(tokenType).slice(0, 30),
-        expiresAt: new Date(Date.now() + expiry * 1000).toISOString(),
+        tokenType: String(tokenType).slice(0, 60),
+        clientBusinessId: clientBusinessId ? String(clientBusinessId) : null,
+        instagramAccounts: Array.isArray(instagramAccounts)
+          ? instagramAccounts.map((account) => ({ id: String(account.id), username: String(account.username || '') }))
+          : [],
+        configId: configId ? String(configId) : null,
+        expiresAt,
         updatedAt: new Date().toISOString(),
       };
       setSetting(db, SETTING_KEY, record);
@@ -64,13 +79,24 @@ export function createInstagramTokenStore(db, { key } = {}) {
         accessToken: decryptInstagramToken(record.token, secret.toString('base64')),
         userId: record.userId,
         tokenType: record.tokenType,
-        expiresAt: record.expiresAt,
+        clientBusinessId: record.clientBusinessId || null,
+        instagramAccounts: record.instagramAccounts || [],
+        configId: record.configId || null,
+        expiresAt: record.expiresAt || null,
         updatedAt: record.updatedAt,
       };
     },
     status() {
       const record = getSetting(db, SETTING_KEY, null);
-      return record ? { connected: true, userId: record.userId, expiresAt: record.expiresAt, updatedAt: record.updatedAt } : { connected: false };
+      return record ? {
+        connected: true,
+        userId: record.userId,
+        clientBusinessId: record.clientBusinessId || null,
+        instagramAccounts: record.instagramAccounts || [],
+        configId: record.configId || null,
+        expiresAt: record.expiresAt || null,
+        updatedAt: record.updatedAt,
+      } : { connected: false };
     },
     clear() {
       setSetting(db, SETTING_KEY, null);
