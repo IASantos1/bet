@@ -529,3 +529,45 @@ test('a badge asked for now (a banner is being made): TheSportsDB, then API-Foot
   assert.equal(await logos.fetchNow('basquetebol', 'Equipa Inexistente'), null);
   assert.ok(calls.length - n <= 3, 'a team not found is not searched again at once');
 });
+
+test('both badges of a game from API-Sports\' games of its day: different spellings matched as a pair, one request, remembered', async () => {
+  const db = openDb(':memory:');
+  const calls = [];
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    if (u.hostname === 'media.api-sports.io') return { ok: true, status: 200, headers: new Headers({ 'content-type': 'image/png' }), arrayBuffer: async () => new Uint8Array([137, 80, 78, 71, u.pathname.length]).buffer };
+    calls.push(`${u.hostname}${u.pathname}?${u.searchParams}`);
+    return { ok: true, status: 200, json: async () => ({ errors: [], response: [
+      { teams: { home: { name: 'Boston Celtics', logo: 'https://media.api-sports.io/basketball/teams/1.png' }, away: { name: 'Miami Heat', logo: 'https://media.api-sports.io/basketball/teams/2.png' } } },
+      { teams: { home: { name: 'Los Angeles Lakers', logo: 'https://media.api-sports.io/basketball/teams/145.png' }, away: { name: 'Golden State Warriors', logo: 'https://media.api-sports.io/basketball/teams/146.png' } } },
+    ] }) };
+  };
+  const logos = createTeamLogos(db, { fetchImpl, apiFootballKey: 'k', leaguePacks: {} });
+  const r = await logos.pairNow('basquetebol', 'LA Lakers', 'Golden State Warriors', '2026-12-16T03:30:00Z');
+  assert.match(r.home, /^\/team-logo\//);
+  assert.match(r.away, /^\/team-logo\//);
+  assert.notEqual(r.home, r.away);
+  assert.deepEqual(calls, ['v1.basketball.api-sports.io/games?date=2026-12-16&timezone=Europe%2FLisbon']);
+  assert.equal(logos.get('basquetebol', 'LA Lakers').logo, r.home, 'remembered under the feed\'s own name');
+  // Another game of the same day: no new request. A game not in the list: nothing invented.
+  const other = await logos.pairNow('basquetebol', 'Boston Celtics', 'Miami Heat', '2026-12-16T01:00:00Z');
+  assert.ok(other.home && other.away);
+  assert.deepEqual(await logos.pairNow('basquetebol', 'Boston Celtics', 'Chicago Bulls', '2026-12-16T01:00:00Z'), { home: other.home, away: null });
+  assert.equal(calls.length, 1);
+});
+
+test('the background leaves part of the day\'s API-Football requests for the banners', async () => {
+  const db = openDb(':memory:');
+  const soon = new Date(Date.now() + 3_600_000).toISOString();
+  const ins = db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, source, created_at, updated_at) VALUES ('basquetebol', 'L', ?, ?, ?, 'scheduled', 'betby', ?, ?)`);
+  for (let i = 0; i < 30; i++) ins.run(`Team A${i}`, `Team B${i}`, soon, nowIso(), nowIso());
+  let api = 0;
+  const logos = createTeamLogos(db, { apiFootballKey: 'k', apiFootballDaily: 20, apiFootballPerMinute: 100, leaguePacks: {}, fetchImpl: async (url) => {
+    if (url.includes('api-sports.io')) { api += 1; return { ok: true, status: 200, json: async () => ({ errors: [], response: [] }) }; }
+    return { ok: true, status: 200, json: async () => ({ teams: null }) };
+  } });
+  for (let i = 0; i < 5; i++) await logos.run();
+  assert.ok(logos.apiFootballUsed('basquetebol') <= 16, `background used ${logos.apiFootballUsed('basquetebol')} of 20`);
+  assert.equal(await logos.fetchNow('basquetebol', 'Some Other Team'), null);
+  assert.ok(logos.apiFootballUsed('basquetebol') > 16 || api > 0, 'a banner can still ask');
+});

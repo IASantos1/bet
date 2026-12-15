@@ -3108,7 +3108,15 @@ export function createApp(db, {
     // none is known yet, looked up now (TheSportsDB, then API-Football within its daily quota) instead of a plain shirt.
     badgesOf: async (e) => {
       const known = (s) => teamLogo(e.source, e[`${s}_team_ext`]) || (e.source === 'betby' ? winhouseBadge(e.sport, e[s]) : null) || goalApi?.badge?.(e)?.[s] || teamLogos?.get?.(e.sport, e[s])?.logo || null;
-      const side = async (s) => known(s) || await Promise.race([teamLogos?.fetchNow?.(e.sport, e[s]).catch(() => null), new Promise((ok) => setTimeout(() => ok(null), 15_000).unref?.())]) || null;
+      const within = (p) => Promise.race([Promise.resolve(p).catch(() => null), new Promise((ok) => setTimeout(() => ok(null), 15_000).unref?.())]);
+      const out = { home: known('home'), away: known('away') };
+      // 1) The whole game in API-Sports' games of its day (both teams matched together: different spellings are fine).
+      if ((!out.home || !out.away) && teamLogos?.pairNow) {
+        const pair = (await within(teamLogos.pairNow(e.sport, e.home, e.away, e.start_time))) || {};
+        out.home ||= pair.home || null; out.away ||= pair.away || null;
+      }
+      // 2) Each missing team by its name (TheSportsDB, then API-Sports' team search).
+      const side = async (s) => out[s] || (await within(teamLogos?.fetchNow?.(e.sport, e[s]))) || null;
       const [home, away] = await Promise.all([side('home'), side('away')]);
       return { home, away };
     },

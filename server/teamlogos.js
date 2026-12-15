@@ -19,6 +19,7 @@
 import { createHash } from 'node:crypto';
 import https from 'node:https';
 import { nowIso } from './db.js';
+import { scoreTeams } from './betby-match.js';
 
 const SPORT_NAME = {
   futebol: 'Soccer', futsal: 'Futsal', basquetebol: 'Basketball', hoquei: 'Ice Hockey', voleibol: 'Volleyball',
@@ -121,6 +122,22 @@ export function nameVariants(name) {
 }
 
 const loose = (name) => teamKey('', name).slice(1);
+const abbrToks = (n) => String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+const isSubseq = (t, u) => { let i = 0; for (const ch of u) if (ch === t[i]) i += 1; return i === t.length; };
+/**
+ * How much of name `a` is an abbreviation of `b` (0..1): each word of `a` found in `b` as the same word, its start
+ * ("Man" → "Manchester", "Wolves" → "Wolverhampton"), a short form ("Utd" → "United") or initials ("LA" → "Los
+ * Angeles"). Only used to match a whole game (both teams, same day), never a single name.
+ */
+export function abbrevScore(a, b) {
+  const ta = abbrToks(a);
+  const tb = abbrToks(b);
+  if (!ta.length || !tb.length) return 0;
+  const initials = tb.map((t) => t[0]).join('');
+  const hit = ta.filter((t) => tb.some((u) => u === t || (t.length >= 3 && u.startsWith(t)) || (t.length >= 5 && u.length >= 5 && u.slice(0, 4) === t.slice(0, 4))
+    || (t.length >= 2 && t.length <= 4 && t[0] === u[0] && isSubseq(t, u))) || (t.length >= 2 && t.length <= 4 && initials.includes(t)));
+  return hit.length / ta.length;
+}
 const httpsUrl = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]+$/.test(u) ? u : null);
 
 /** Whether a TheSportsDB team is the team the feed names (same name, short name or other name). */
@@ -271,7 +288,9 @@ export function createTeamLogos(db, {
   const spend = (sport, n = 1) => quotaSet.run(`apif:${sport}`, today(), used(sport) + n);
   let pausedUntil = 0; // after an error that is not the daily limit (a bad key…): a pause, then try again
   let lastError = null;
-  const apifCan = (sport) => apif && API_SPORTS[sport] && used(sport) < apiFootballDaily && Date.now() >= pausedUntil;
+  // The background keeps a part of each day's requests for the banners being made now (`urgent`).
+  const reserve = Math.min(15, Math.floor(apiFootballDaily / 5));
+  const apifCan = (sport, urgent = false) => apif && API_SPORTS[sport] && used(sport) < apiFootballDaily - (urgent ? 0 : reserve) && Date.now() >= pausedUntil;
   const apiGet = fetchImpl === globalThis.fetch ? plainGet : (url, headers) => fetchImpl(url, { signal: AbortSignal.timeout(10_000), headers });
 
   /** What is known of a team: { logo, colors, kit } (any may be null), or null when never looked up. */
@@ -404,7 +423,7 @@ export function createTeamLogos(db, {
   }
 
   /** API-Football: the badge of the team with this name or one of its other names (same team only), or null. */
-  async function apiFootballLogo(sport, name, alt = []) {
+  async function apiFootballLogo(sport, name, alt = [], urgent = false) {
     const known = [name, ...alt];
     const kept = directoryLogo(sport, known);
     if (kept) return keepFile(kept);
@@ -414,7 +433,7 @@ export function createTeamLogos(db, {
       .replace(/[^a-zA-Z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim()))];
     for (const q of terms) {
       // The search takes letters, digits and spaces only, 3 at least.
-      if (q.length < 3 || !apifCan(sport) || minuteCalls >= apiFootballPerMinute) continue;
+      if (q.length < 3 || !apifCan(sport, urgent) || minuteCalls >= apiFootballPerMinute) continue;
       const people = PEOPLE_SPORTS.has(sport);
       const teams = (await apiCall(sport, `${people ? 'fighters' : 'teams'}?search=${encodeURIComponent(q)}`))
         .map((x) => x.team || x).map((x) => (people ? { ...x, logo: x.photo || x.logo || x.image, code: x.nickname } : x));
@@ -682,12 +701,62 @@ export function createTeamLogos(db, {
       if (!r) r = await lookUp(sport, name);
       const known = [name, ...(r.alt || [])];
       if (apif && API_SPORTS[sport] && directoryLogo(sport, known)) { apiLogo = await keepFile(directoryLogo(sport, known)); apiAsked = true; }
-      else if (!r.logo && !apiAsked && apifCan(sport) && minuteCalls < apiFootballPerMinute) { apiLogo = await apiFootballLogo(sport, name, r.alt || []); apiAsked = true; }
+      else if (!r.logo && !apiAsked && apifCan(sport, true) && minuteCalls < apiFootballPerMinute) { apiLogo = await apiFootballLogo(sport, name, r.alt || [], true); apiAsked = true; }
     } catch (err) { log(`emblema de ${name} (agora): ${err.message}`); if (!r) return null; }
     const v = { logo: apiLogo || r.logo || null, colors: r.colors, kit: r.kit, ver: VERSION, apif: apiAsked, alt: r.alt || [], checkedAt: nowIso() };
     cache.set(k, v);
     save.run(k, v.logo, v.colors ? JSON.stringify(v.colors) : null, v.kit, VERSION, apiAsked ? 1 : 0, JSON.stringify(v.alt), v.checkedAt);
     return v.logo;
+  }
+
+  // ---- the whole game at once: API-Sports' list of the day's games (one request per sport and day) ----
+  // Both teams are matched together (each name close enough to its side), which finds the badges even when the feed
+  // writes a name differently ("LA Lakers" / "Los Angeles Lakers"), without the risk of a single fuzzy name.
+  const dayCache = new Map(); // `${sport}|${date}` → { at, games } (or a request on its way)
+  const lisbonDate = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+  async function dayGames(sport, date) {
+    const api = API_SPORTS[sport];
+    if (!enabled || !apif || !api || PEOPLE_SPORTS.has(sport) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+    const k = `${sport}|${date}`;
+    const c = dayCache.get(k);
+    if (c && Date.now() - c.at < 6 * 3_600_000) return c.games || await c.pending;
+    if (!apifCan(sport, true) || minuteCalls >= apiFootballPerMinute) return c?.games || [];
+    const pending = apiCall(sport, `${api === 'football' ? 'fixtures' : 'games'}?date=${date}&timezone=Europe/Lisbon`)
+      .then((list) => list.map((x) => ({ home: x.teams?.home?.name, away: x.teams?.away?.name, homeLogo: httpsUrl(x.teams?.home?.logo), awayLogo: httpsUrl(x.teams?.away?.logo) }))
+        .filter((g) => g.home && g.away))
+      .catch((err) => { log(`jogos do dia (${sport} ${date}): ${err.message}`); return []; });
+    dayCache.set(k, { at: Date.now(), pending });
+    const games = await pending;
+    dayCache.set(k, { at: Date.now(), games });
+    return games;
+  }
+  /**
+   * Both badges of one game from API-Sports' games of its day (kept, and remembered under the feed's own names).
+   * Returns { home, away } (either may be null).
+   */
+  async function pairNow(sport, home, away, startIso) {
+    const side = (a, b) => Math.max(scoreTeams(a, b), abbrevScore(a, b), abbrevScore(b, a));
+    const out = { home: get(sport, home)?.logo || null, away: get(sport, away)?.logo || null };
+    if ((out.home && out.away) || !startIso || Number.isNaN(Date.parse(startIso))) return out;
+    let best = null;
+    for (const g of await dayGames(sport, lisbonDate(startIso))) {
+      const h = side(home, g.home);
+      const a = side(away, g.away);
+      if (h < 0.6 || a < 0.6 || h + a < 1.4) continue;
+      if (!best || h + a > best.score) best = { g, score: h + a };
+    }
+    if (!best) return out;
+    for (const [side, name, url] of [['home', home, best.g.homeLogo], ['away', away, best.g.awayLogo]]) {
+      if (out[side] || !url) continue;
+      const path = await keepFile(url);
+      out[side] = path;
+      const k = teamKey(sport, name);
+      const c = cache.get(k) || {};
+      const v = { logo: path, colors: c.colors || null, kit: c.kit || null, ver: VERSION, apif: true, alt: c.alt || [], checkedAt: nowIso() };
+      cache.set(k, v);
+      save.run(k, v.logo, v.colors ? JSON.stringify(v.colors) : null, v.kit, VERSION, 1, JSON.stringify(v.alt), v.checkedAt);
+    }
+    return out;
   }
 
   async function run() {
@@ -803,5 +872,5 @@ export function createTeamLogos(db, {
     return () => { clearTimeout(first); clearInterval(t); };
   }
 
-  return { get, fetchNow, run, start, wanted, file, leagueLogo, sportLeagueLogo, diagnose, apiFootballUsed: used };
+  return { get, fetchNow, pairNow, run, start, wanted, file, leagueLogo, sportLeagueLogo, diagnose, apiFootballUsed: used };
 }
