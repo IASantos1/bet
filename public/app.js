@@ -1192,7 +1192,7 @@ function leagueRow(sport = '') {
   if (!leagues.length) return '';
   // Two rows that scroll sideways when there are many; one row when only a few.
   return `<section class="lg-row${leagues.length <= 6 ? ' one' : ''}" data-hscroll="leagueRow" aria-label="Ligas">
-    ${leagues.map((l) => `<a class="lg-card" href="#/desporto/liga/${encodeURIComponent(l.name)}">${leagueBadge(l)}<b>${esc(l.label || leagueCardName(l))}</b></a>`).join('')}
+    ${leagues.map((l) => { const name = esc(l.label || leagueCardName(l)); return `<a class="lg-card" href="#/desporto/liga/${encodeURIComponent(l.name)}" title="${name}" aria-label="${name}">${leagueBadge(l)}</a>`; }).join('')}
   </section>`;
 }
 

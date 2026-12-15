@@ -1821,9 +1821,9 @@ html.card-wide .game-grid { grid-template-columns: repeat(auto-fill, minmax(calc
 
 /* Home: popular leagues, two rows of cards with a round badge, scrolling sideways */
 /* League filter: square cards (logo on top, league name below), one row that scrolls sideways. */
-.lg-row { display: grid; grid-auto-flow: column; grid-auto-columns: 132px; gap: 10px; overflow-x: auto; padding: 2px 2px 12px; margin-bottom: 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.lg-row { display: grid; grid-auto-flow: column; grid-auto-columns: 84px; gap: 10px; overflow-x: auto; padding: 2px 2px 12px; margin-bottom: 10px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .lg-row::-webkit-scrollbar { display: none; }
-.lg-card { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 10px; min-height: 120px; padding: 16px 10px 14px; border-radius: 16px; border: 1px solid var(--border); background: var(--panel); color: var(--text); text-decoration: none; text-align: center; }
+.lg-card { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; height: 84px; padding: 0; border-radius: 16px; border: 1px solid var(--border); background: var(--panel); color: var(--text); text-decoration: none; text-align: center; }
 .lg-card:hover { border-color: var(--text-4); }
 .lg-card b { font-size: 13.5px; font-weight: 800; line-height: 1.25; }
 .lg-badge { position: relative; flex: none; width: 56px; height: 56px; border-radius: 50%; border: 1px solid var(--border); background: var(--dim); display: grid; place-items: center; }
