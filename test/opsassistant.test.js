@@ -130,3 +130,41 @@ test('in the panel: asked to create, it acts — the studio tools (new, change t
     server.close(); db.close(); globalThis.fetch = realFetch; delete process.env.OPENAI_API_KEY;
   }
 });
+
+test('in the panel: "corrige" — Jarvis looks first, and closes the stuck games without bets only when asked to confirm', async () => {
+  const realFetch = globalThis.fetch;
+  let confirm = false;
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    if (!u.startsWith('https://api.openai.com/')) return realFetch(url, init);
+    const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const req = JSON.parse(init.body);
+    const out = req.input.find((i) => i.type === 'function_call_output');
+    if (!out) return json({ output: [{ type: 'function_call', call_id: 'f', name: 'corrigir_jogos_presos', arguments: JSON.stringify({ confirmar: confirm }) }] });
+    return json({ output: [message(out.output)] });
+  };
+  process.env.OPENAI_API_KEY = 'sk-test';
+  const { createApp } = await import('../server/app.js');
+  const db = openDb(':memory:');
+  seed(db);
+  db.prepare("UPDATE events SET status = 'scheduled' WHERE status = 'live'").run(); // the seed's own live games are fresh
+  db.prepare("INSERT INTO events (sport, competition, home, away, start_time, status, source, wh_missing_since, created_at, updated_at) VALUES ('futebol', 'Liga', 'A', 'B', ?, 'live', 'betby', ?, ?, ?)")
+    .run(new Date(Date.now() - 9 * 3_600_000).toISOString(), new Date(Date.now() - 7 * 3_600_000).toISOString(), nowIso(), nowIso());
+  const server = createApp(db, { loginAttempts: 100 }).listen(0);
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const login = await realFetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'admin@classicbet.local', password: 'admin12345' }) });
+    const Cookie = login.headers.get('set-cookie').split(';')[0];
+    const ask = async (q) => JSON.parse((await (await realFetch(`${base}/api/admin/assistant/ask`, { method: 'POST', headers: { Cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: q }] }) })).json()).text);
+    const look = await ask('Corrige os jogos presos');
+    assert.equal(look.presos, 1);
+    assert.equal(look.sem_apostas_a_fechar, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE status = 'live'").get().n, 1, 'looking changes nothing');
+    confirm = true;
+    const done = await ask('Sim, confirma');
+    assert.equal(done.fechados, 1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM events WHERE status = 'live'").get().n, 0);
+  } finally {
+    server.close(); db.close(); globalThis.fetch = realFetch; delete process.env.OPENAI_API_KEY;
+  }
+});

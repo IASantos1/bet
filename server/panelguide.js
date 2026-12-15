@@ -27,6 +27,7 @@ export const PANEL_GUIDE = [
   { t: 'Ecrã de manutenção', k: 'manutencao fechar site desligar desporto aviso', d: 'Painel técnico → Dados ao vivo → Ecrã de manutenção: ligar para o site todo ou só desporto, com mensagem.' },
   { t: 'Fonte principal dos jogos (BETBY ou WinHouse)', k: 'fonte principal betby winhouse fornecedor jogos odds', d: 'Painel técnico → Dados ao vivo → Fonte principal dos jogos. Ali estão também o estado da WinHouse, o coletor BETBY e a ligação WinHouse ↔ BETBY.' },
   { t: 'Estado dos fornecedores', k: 'estado fornecedor falha erro feed em baixo winhouse betby monitor', d: 'Painel técnico → Dados ao vivo: estado da WinHouse (falhas registadas) e do importador BETBY. O Jarvis vigia os fornecedores e avisa quando falham.' },
+  { t: 'Jogos presos “ao vivo”', k: 'presos preso ao vivo liquidar fechar jogos antigos parados corrigir', d: 'Os jogos que o fornecedor deixou de enviar fecham-se sozinhos (BETBY, sem apostas) ou pede ao Jarvis “corrige os jogos presos”. Os que têm apostas: Operação → Liquidação, com o resultado real.' },
   { t: 'Ligas visíveis', k: 'liga ligar desligar competicao esconder', d: 'Painel técnico → Ligas: ligar/desligar ligas no site.' },
   { t: 'Mercados visíveis', k: 'mercado esconder mostrar catalogo', d: 'Painel técnico → Mercados: que mercados aparecem no site, por desporto.' },
   { t: 'Eventos manuais', k: 'evento criar jogo manual novo', d: 'Painel técnico → Novo evento (criar) e Eventos (editar/ver).' },

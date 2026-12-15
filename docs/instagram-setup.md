@@ -165,3 +165,14 @@ OpenAI retires models: if the asked model no longer exists for the account, the 
 pictures `gpt-image-2` → `gpt-image-1.5` → `gpt-image-1` → `gpt-image-1-mini`; text `gpt-4.1-mini` → `gpt-5-mini`
 → `gpt-4o-mini` (asked again without `temperature` when the model refuses it). A model typed in the configuration is
 tried first.
+
+## Games stuck "live" (Jarvis can fix them)
+
+A provider sometimes stops sending a game without the "ended" signal; our copy stayed "live" for ever (hidden from
+the site). `server/stuckfix.js`: a game is stuck when it started over 5 h ago and the provider no longer sends it
+(or it started over 12 h ago). Those WITHOUT open bets are closed as finished — by themselves every 10 minutes for
+BETBY, or on request: Jarvis's tool `corrigir_jogos_presos` first shows what it found, and only after the person
+confirms in the conversation closes them (all sources). Games WITH open bets are never closed with an invented score:
+they stay in Operação → Liquidação for the real result (or the usual automatic void 72 h after the start).
+Routes: `GET/POST /api/admin/fix/stuck`. The watchdog no longer counts games the provider stopped sending as
+"live without updates".

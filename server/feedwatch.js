@@ -39,13 +39,14 @@ export function feedChecks({ db, now = Date.now(), primary = 'winhouse', betby =
   const upcoming = one("SELECT COUNT(*) AS n FROM events WHERE source = ? AND status = 'scheduled' AND start_time > ? AND start_time < ?", primary, iso(now), iso(now + 24 * 60 * MIN)).n;
   out.push({ key: 'sem-jogos', title: 'Site sem jogos para as próximas 24 h', severity: 'alta', ok: upcoming > 0,
     detail: `${upcoming} jogos (${primary === 'betby' ? 'BETBY' : 'WinHouse'}) a começar nas próximas 24 h` });
-  const live = one("SELECT COUNT(*) AS n, SUM(CASE WHEN updated_at < ? THEN 1 ELSE 0 END) AS stale FROM events WHERE source = ? AND status = 'live'", iso(now - 15 * MIN), primary);
+  // Games the provider stopped sending are already hidden from the site (the stuck-games fix closes them): not counted here.
+  const live = one("SELECT COUNT(*) AS n, SUM(CASE WHEN updated_at < ? THEN 1 ELSE 0 END) AS stale FROM events WHERE source = ? AND status = 'live' AND wh_missing_since IS NULL", iso(now - 15 * MIN), primary);
   const stale = live.stale || 0;
   out.push({ key: 'ao-vivo-parado', title: 'Jogos ao vivo sem atualizações', severity: 'media', ok: !(stale >= 3 || (live.n > 0 && stale === live.n)),
     detail: `${stale} de ${live.n} jogos ao vivo sem atualização há mais de 15 min` });
   const stuck = one("SELECT COUNT(*) AS n FROM events WHERE source = ? AND status = 'live' AND start_time < ?", primary, iso(now - 5 * 60 * MIN)).n;
   out.push({ key: 'ao-vivo-preso', title: 'Jogos presos “ao vivo”', severity: 'media', ok: stuck === 0,
-    detail: `${stuck} jogos começaram há mais de 5 h e ainda aparecem ao vivo` });
+    detail: `${stuck} jogos começaram há mais de 5 h e ainda aparecem ao vivo (o Jarvis pode fechar os que não têm apostas)` });
   const backlog = one(`SELECT COUNT(DISTINCT l.event_id) AS n FROM bet_legs l JOIN events e ON e.id = l.event_id
     WHERE l.status = 'open' AND e.status IN ('finished', 'cancelled') AND e.updated_at < ?`, iso(now - 60 * MIN)).n;
   out.push({ key: 'por-liquidar', title: 'Apostas por liquidar', severity: 'media', ok: backlog === 0,

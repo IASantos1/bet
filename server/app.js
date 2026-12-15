@@ -81,6 +81,7 @@ import { createIgStudio } from './igstudio.js';
 import { createOpsAssistant } from './opsassistant.js';
 import { createFeedWatch } from './feedwatch.js';
 import { createAiUsage } from './aiusage.js';
+import { stuckReport, fixStuck } from './stuckfix.js';
 import { searchGuide } from './panelguide.js';
 import { createOpenAI } from './openai.js';
 
@@ -606,7 +607,7 @@ export function createApp(db, {
     'users(?:/\\d+(?:/(?:balance|ban|freebet|free-spins|kyc|promo-block))?)?', 'kyc/\\d+(?:/file)?',
     '(?:bonuses|freebets)/\\d+/cancel', 'free-spins/\\d+/(?:cancel|audit)', 'events/\\d+/(?:result|cancel|special)',
     'withdrawals(?:/\\d+/[a-z-]+)?', 'promotions(?:/config)?', 'fs-promotions(?:/[\\w/-]+)?',
-    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', 'assistant/(?:ask|transcribe|speak|talk)', 'feedwatch', '2fa(?:/[\\w-]+)?',
+    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', 'assistant/(?:ask|transcribe|speak|talk)', 'feedwatch', 'fix/stuck', '2fa(?:/[\\w-]+)?',
   ].join('|') + ')/?$');
   const requireAdmin = (req, _res, next) => {
     if (!req.user) return next(new HttpError(401, 'Inicie sessão para continuar.'));
@@ -3156,6 +3157,9 @@ export function createApp(db, {
     },
     log: (m) => console.warn(`[estudio-ia] ${m}`),
   });
+  // Games stuck "live" (stuckfix.js): what there is, and closing those without open bets.
+  admin.get('/fix/stuck', (_req, res) => res.json(stuckReport(db)));
+  admin.post('/fix/stuck', (_req, res) => res.json({ ...fixStuck(db), settlement: settlement.runOnce() }));
   admin.get('/ig-content/usage', (_req, res) => res.json(aiUsage.report()));
   admin.get('/ig-content/studio', (_req, res) => res.json({ chats: studio.chats(), openai: !!igcOpenAI.enabled }));
   admin.get('/ig-content/studio/:id', igWrap(async (req, res) => res.json(studio.chat(igId(req)))));
@@ -3180,6 +3184,12 @@ export function createApp(db, {
     skipPush: adminAlerts ? ['winhouse'] : [], // WinHouse outages are already pushed by the admin alerts
   });
   app.locals.feedWatch = feedWatch;
+  // BETBY games that left the feed without "ended" and nobody bet on: closed by themselves every 10 minutes.
+  app.locals.startStuckFix = () => {
+    const run = () => { try { fixStuck(db, { sources: ['betby'], log: (m) => console.log(`[presos] ${m}`) }); } catch (err) { console.warn(`[presos] ${err.message}`); } };
+    setTimeout(run, 90_000).unref?.();
+    setInterval(run, 10 * 60_000).unref?.();
+  };
   admin.get('/feedwatch', igWrap(async (_req, res) => {
     if (!feedWatch.report().checkedAt) await feedWatch.tick();
     res.json(feedWatch.report());
@@ -3308,6 +3318,24 @@ export function createApp(db, {
         return { verificado_em: r.checkedAt, fonte_principal: primarySource(db), verificacoes: r.checks.map(({ title, ok, detail }) => ({ verificacao: title, ok, detalhe: detail })),
           incidentes_abertos: r.open.map((i) => ({ problema: i.title, desde: i.startedAt, detalhe: i.detail, diagnostico: i.diagnosis })),
           resolvidos_recentes: r.recent.slice(0, 5).map((i) => ({ problema: i.title, de: i.startedAt, ate: i.endedAt })) };
+      },
+    },
+    corrigir_jogos_presos: {
+      description: 'Jogos presos “ao vivo” (começaram há mais de 5 h; o fornecedor deixou de os enviar). Com confirmar=false mostra o que há e o que seria feito; '
+        + 'com confirmar=true FECHA os que não têm apostas (como terminados; nada é pago nem cobrado). Só usa confirmar=true depois de a pessoa dizer claramente que sim '
+        + 'nesta conversa. Os que têm apostas NUNCA são fechados com resultado inventado: ficam em Operação → Liquidação para alguém pôr o resultado real.',
+      parameters: { type: 'object', properties: { confirmar: { type: 'boolean' } }, required: ['confirmar'], additionalProperties: false },
+      run: ({ confirmar }) => {
+        const liq = { pagina: 'liquidacao', texto: 'Abrir Liquidação' };
+        if (!confirmar) {
+          const r = stuckReport(db);
+          return { presos: r.total, sem_apostas_a_fechar: r.semApostas, com_apostas_para_liquidacao: r.comApostas, exemplos: r.exemplosSemApostas, com_apostas: r.exemplosComApostas,
+            nota: r.semApostas ? 'Pede confirmação antes de fechar.' : 'Nada para fechar automaticamente.', ...(r.comApostas ? { acao: liq } : {}) };
+        }
+        const r = fixStuck(db, { log: (m) => console.log(`[jarvis] ${m}`) });
+        const settled = settlement.runOnce();
+        return { fechados: r.fechados, com_apostas_por_liquidar: r.comApostas, com_apostas: r.exemplosComApostas, liquidacao_automatica: settled,
+          mensagem: `${r.fechados} jogos fechados.${r.comApostas ? ` ${r.comApostas} com apostas esperam o resultado real em Liquidação.` : ''}`, ...(r.comApostas ? { acao: liq } : {}) };
       },
     },
     consumo_openai: {
