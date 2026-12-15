@@ -25,14 +25,13 @@ The pending-state record is single-use. Starting a new connection replaces any p
 
 Configure these in the hosting provider's secret/environment settings; never commit or paste them into chat:
 
-- `INSTAGRAM_APP_ID`: the **Instagram app ID** (Meta App Dashboard → Instagram → API setup with Instagram login).
-  It is NOT the Meta/Facebook App ID shown at the top of the dashboard: that one gives
-  "Invalid Request: Request parameters are invalid: Invalid platform app".
-- `INSTAGRAM_APP_SECRET`: the **Instagram app secret** from the same page (not the Facebook app secret).
+New Meta apps (since late October 2026) only offer Instagram's **Unified Login** (Facebook dialog + configuration),
+not the old instagram.com login: that one answers "Invalid platform app". So:
 
-`INSTAGRAM_CONFIG_ID` is not used (it belongs to Facebook Login for Business); it can be removed.
-Register the callback URL in Instagram → API setup with Instagram login → Business login settings →
-OAuth redirect URIs (not in Facebook Login's settings).
+- `INSTAGRAM_APP_ID`: the **App ID** of the Meta app (App settings → Basic → "ID do aplicativo").
+- `INSTAGRAM_APP_SECRET`: the **App secret** from the same page.
+- `INSTAGRAM_CONFIG_ID`: the **Configuration ID** (Use cases → Instagram → API setup with Instagram login → Unified
+  login → "Identificação de configuração"). The configuration must include the Instagram account as an asset.
 - `INSTAGRAM_REDIRECT_URI`: exactly `https://bet62.plus/auth/instagram/callback`.
 - `INSTAGRAM_TOKEN_ENCRYPTION_KEY`: base64 encoding of a cryptographically random 32-byte key.
 
