@@ -3091,6 +3091,13 @@ export function createApp(db, {
     openai: createOpenAI({ apiKey: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL || undefined }),
     tokenStore: () => { try { return createInstagramTokenStore(db, { key: process.env.INSTAGRAM_TOKEN_ENCRYPTION_KEY }); } catch { return null; } },
     shownSql: (a) => shownSql(a), publicBase: config.publicUrl, log: (m) => console.warn(`[instagram-conteudos] ${m}`),
+    // The same sources as the site's game cards: each side's badge, its kit colours, and the GOAL API insights.
+    badgesOf: (e) => {
+      const side = (s) => teamLogo(e.source, e[`${s}_team_ext`]) || (e.source === 'betby' ? winhouseBadge(e.sport, e[s]) : null) || goalApi?.badge?.(e)?.[s] || teamLogos?.get?.(e.sport, e[s])?.logo || null;
+      return { home: side('home'), away: side('away') };
+    },
+    kitOf: (e, s) => houseKit(e.sport, e[s]) || teamLogos?.get?.(e.sport, e[s])?.colors || null,
+    insightsOf: (e) => (goalApi?.covers?.(e) ? goalApi.insights(e) : null),
   });
   app.locals.igContent = igc;
   // The banner Meta downloads to publish (an unguessable key per post; nothing else is reachable this way).
@@ -3110,8 +3117,16 @@ export function createApp(db, {
     saveIgConfig(db, req.body || {}, { canAuto: req.user.admin_scope !== 'ops' });
     res.json(igc.overview());
   }));
-  admin.post('/ig-content/run', igWrap(async (req, res) => { const run = await igc.analyse({ trigger: 'manual', actor: who(req) }); res.json({ run, ...igc.overview() }); }));
-  admin.post('/ig-content/runs/:id/retry', igWrap(async (req, res) => { igId(req); const run = await igc.analyse({ trigger: 'repetir', actor: who(req) }); res.json({ run, ...igc.overview() }); }));
+  // An analysis with AI images takes a minute or two: started in the background, the panel refreshes to follow it.
+  admin.post('/ig-content/run', igWrap(async (req, res) => {
+    if (!igc.analyseInBackground({ trigger: 'manual', actor: who(req) })) throw new HttpError(409, 'Já está a correr uma análise. Aguarde que termine.');
+    res.json({ started: true, ...igc.overview() });
+  }));
+  admin.post('/ig-content/runs/:id/retry', igWrap(async (req, res) => {
+    igId(req);
+    if (!igc.analyseInBackground({ trigger: 'repetir', actor: who(req) })) throw new HttpError(409, 'Já está a correr uma análise. Aguarde que termine.');
+    res.json({ started: true, ...igc.overview() });
+  }));
   admin.post('/ig-content/posts/:id/approve', igWrap(async (req, res) => { const post = await igc.publish(igId(req), { actor: who(req) }); res.json({ post: { id: post.id, status: post.status, error: post.error, permalink: post.permalink }, ...igc.overview() }); }));
   admin.post('/ig-content/posts/:id/retry', igWrap(async (req, res) => { const post = await igc.publish(igId(req), { actor: who(req) }); res.json({ post: { id: post.id, status: post.status, error: post.error, permalink: post.permalink }, ...igc.overview() }); }));
   admin.post('/ig-content/posts/:id/reject', igWrap(async (req, res) => { igc.reject(igId(req), { actor: who(req), reason: String(req.body?.reason || '') }); res.json(igc.overview()); }));

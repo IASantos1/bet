@@ -22,8 +22,8 @@ import { houseKit } from './kits.js';
 import { nationalSides } from './nations.js';
 import { readableTeam } from './teamnames.js';
 import { teamPhoto } from '../public/teamphotos.js';
-import { renderBanner, kickoffLabel } from './igbanner.js';
-import { DEFAULT_OPENAI_MODEL } from './openai.js';
+import { renderBanner, renderStory, kickoffLabel } from './igbanner.js';
+import { DEFAULT_OPENAI_MODEL, DEFAULT_IMAGE_MODEL } from './openai.js';
 
 const GRAPH = 'https://graph.facebook.com/v27.0';
 const CONFIG_KEY = 'igcontent.config';
@@ -38,6 +38,9 @@ export const IG_DEFAULTS = Object.freeze({
   minLeadMinutes: 30,
   maxAgeHours: 8,
   model: '',
+  format: 'story', // 'story' (9:16, Instagram Stories) | 'feed' (4:5 post)
+  aiArt: true, // the scene behind a Story drawn by OpenAI (two fictional players); off = the stadium
+  imageModel: '',
 });
 
 const fold = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -58,14 +61,17 @@ export function igConfig(db) {
   c.minLeadMinutes = num(c.minLeadMinutes, 5, 240, IG_DEFAULTS.minLeadMinutes);
   c.maxAgeHours = num(c.maxAgeHours, 1, 24, IG_DEFAULTS.maxAgeHours);
   c.model = typeof c.model === 'string' ? c.model.trim().slice(0, 60) : '';
+  c.imageModel = typeof c.imageModel === 'string' ? c.imageModel.trim().slice(0, 60) : '';
+  c.format = c.format === 'feed' ? 'feed' : 'story';
+  c.aiArt = c.aiArt !== false;
   c.enabled = !!c.enabled;
   return c;
 }
 export function saveIgConfig(db, input, { canAuto = false } = {}) {
   const cur = igConfig(db);
   const next = { ...cur };
-  for (const k of ['enabled']) if (input?.[k] !== undefined) next[k] = !!input[k];
-  for (const k of ['postsPerRun', 'hoursAhead', 'minLeadMinutes', 'maxAgeHours', 'model']) if (input?.[k] !== undefined) next[k] = input[k];
+  for (const k of ['enabled', 'aiArt']) if (input?.[k] !== undefined) next[k] = !!input[k];
+  for (const k of ['postsPerRun', 'hoursAhead', 'minLeadMinutes', 'maxAgeHours', 'model', 'format', 'imageModel']) if (input?.[k] !== undefined) next[k] = input[k];
   if (Array.isArray(input?.times)) next.times = input.times;
   if (input?.mode !== undefined) {
     if (input.mode === 'auto' && cur.mode !== 'auto' && !canAuto) {
@@ -126,19 +132,91 @@ const ANALYSIS_SCHEMA = {
   },
 };
 const SYSTEM = `És o gestor de redes sociais da BET62, uma casa de apostas desportivas em Portugal. Escreves em português de Portugal.
-Recebes uma lista de jogos REAIS do site, cada um com o seu id, competição, equipas, hora (Lisboa) e odds 1X2 atuais.
+Recebes uma lista de jogos REAIS do site, cada um com o seu id, competição, equipas, hora (Lisboa) e odds 1X2 atuais; alguns trazem
+estatísticas reais (últimos 5 jogos: V vitória, E empate, D derrota; classificação; confronto direto). Usa-as na escolha e podes citá-las.
 Regras obrigatórias:
-- Escolhe apenas jogos da lista, pelo id. Nunca inventes jogos, horários, odds, lesões, estatísticas, classificações ou resultados.
+- Escolhe apenas jogos da lista, pelo id. Nunca inventes jogos, horários, odds, lesões, notícias, estatísticas, classificações ou resultados:
+  só podes usar as estatísticas que vêm na lista, exatamente como estão.
 - Só podes citar as odds e a hora exatamente como estão na lista (podes não citar nenhuma).
 - Nunca prometas ganhos nem digas que uma aposta é segura, certa ou garantida.
 - Legenda curta e apelativa (até 500 caracteres), 3 a 6 hashtags relevantes, termina com "18+ · Jogue com responsabilidade."
 - Na análise (2 a 4 frases), explica porque escolheste esses jogos (relevância, equipas, competição, interesse).`;
 
+// ---------- real stats, badges and the generated scene ----------
+
+/** The parts of GOAL API's insights the Story shows: last five results, table row, head-to-head. Only real data. */
+export function compactStats(ins, ev) {
+  if (!ins) return null;
+  const form = (f) => (Array.isArray(f?.games) ? f.games.map((g) => g.result).filter((r) => ['W', 'D', 'L'].includes(r)).slice(0, 5) : []);
+  const same = (a, b) => { const x = fold(a); const y = fold(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
+  const rows = Array.isArray(ins.standings?.rows) ? ins.standings.rows : [];
+  const row = (name) => { const r = rows.find((t) => same(t.team, name)); return r && Number.isFinite(r.position) ? { position: r.position, points: Number.isFinite(r.points) ? r.points : null } : null; };
+  const out = {};
+  const fh = form(ins.form?.home); const fa = form(ins.form?.away);
+  if (fh.length || fa.length) out.form = { home: fh, away: fa };
+  const th = row(ev.home); const ta = row(ev.away);
+  if (th || ta) out.table = { home: th, away: ta };
+  if (ins.h2h?.total) out.h2h = { total: ins.h2h.total, homeWins: ins.h2h.homeWins, draws: ins.h2h.draws, awayWins: ins.h2h.awayWins };
+  return Object.keys(out).length ? out : null;
+}
+
+// A kit colour in words, for the image prompt (the art model reads words better than hex codes).
+const COLOUR_NAMES = [['#ffffff', 'white'], ['#000000', 'black'], ['#d50000', 'red'], ['#8b0000', 'dark red'], ['#7b1e3c', 'claret'], ['#1565c0', 'blue'],
+  ['#87ceeb', 'sky blue'], ['#0b1f4b', 'navy blue'], ['#1b8a3a', 'green'], ['#0b5d2a', 'dark green'], ['#ffd400', 'yellow'], ['#d4a017', 'gold'],
+  ['#ff7a00', 'orange'], ['#6a1b9a', 'purple'], ['#9e9e9e', 'grey']];
+export function colourName(hex) {
+  if (!/^#[0-9a-f]{6}$/i.test(String(hex || ''))) return null;
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [r, g, b] = rgb(hex);
+  let best = null; let d = Infinity;
+  for (const [h, name] of COLOUR_NAMES) { const [x, y, z] = rgb(h); const e = (r - x) ** 2 + (g - y) ** 2 + (b - z) ** 2; if (e < d) { d = e; best = name; } }
+  return best;
+}
+const kitWords = (kit) => {
+  if (!Array.isArray(kit)) return null;
+  const a = colourName(kit[0]); const b = colourName(kit[1]);
+  const [kind, c] = String(kit[2] || '').split(':');
+  if (!a) return null;
+  if (kind === 'stripes' && colourName(c)) return `${a} and ${colourName(c)} vertical-striped shirt`;
+  return `${a} shirt${b && b !== a ? ` with ${b} details` : ''}`;
+};
+/** The prompt for the scene: no text, no badges, no real people — the real data is drawn on top by igbanner.js. */
+export function artPrompt(homeKit, awayKit) {
+  const h = kitWords(homeKit) || 'a light-coloured shirt';
+  const a = kitWords(awayKit) || 'a dark-coloured shirt';
+  return [
+    'Cinematic photorealistic football advertising image, vertical format, night match in a huge packed stadium with dramatic floodlights, light haze and lens flares.',
+    `Two fictional footballers (invented people, not resembling any real player) fight for the ball in a dynamic duel: on the left a player wearing ${h}, on the right a player wearing ${a}.`,
+    'Plain kits with no club badges, no logos, no sponsors, no numbers, no names. Absolutely no text, letters or numbers anywhere in the image.',
+    'The players fill the upper and middle part of the frame; the lower third is darker grass and shadow. Epic, high contrast, shallow depth of field, sports-campaign look.',
+  ].join(' ');
+}
+
+/** A badge URL (https) downloaded and turned into a data: URI the banner can embed, or null. */
+async function badgeData(url, fetchImpl) {
+  if (typeof url !== 'string' || !/^https:\/\/[^\s"'<>]+$/.test(url)) return null;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const res = await fetchImpl(url, { signal: ctl.signal });
+    if (!res.ok) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (!buf.length || buf.length > 1_000_000) return null;
+    const type = buf[0] === 0x89 && buf[1] === 0x50 ? 'png' : buf[0] === 0xff && buf[1] === 0xd8 ? 'jpeg' : buf.slice(0, 4).toString() === 'GIF8' ? 'gif'
+      : /<svg[\s>]/i.test(buf.slice(0, 2048).toString('utf8')) ? 'svg+xml' : null;
+    return type ? `data:image/${type};base64,${buf.toString('base64')}` : null;
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
 // ---------- the centre ----------
 
 export function createIgContent(db, {
   env = process.env, fetchImpl = globalThis.fetch, openai = null, tokenStore = () => null, shownSql = () => '1 = 1',
-  publicBase = '', now = () => Date.now(), log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), render = renderBanner,
+  publicBase = '', now = () => Date.now(), log = () => {}, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  render = renderBanner, renderStoryImpl = renderStory,
+  // From the app (the same sources as the site's game cards): each side's badge URL and kit colours, and the
+  // GOAL API insights (last five, table, head-to-head). All optional: what is missing is simply not shown.
+  badgesOf = () => null, kitOf = (ev, side) => houseKit('futebol', ev[side]), insightsOf = async () => null,
 } = {}) {
   const at = () => new Date(now()).toISOString();
   const logRow = db.prepare('INSERT INTO ig_log (at, run_id, post_id, action, actor, detail) VALUES (?, ?, ?, ?, ?, ?)');
@@ -193,19 +271,48 @@ export function createIgContent(db, {
   /** The frozen data of a post: what the banner and caption show, compared again before publishing. */
   const snapshotOf = (c) => ({
     eventId: c.ev.id, competition: c.ev.competition, home: c.home, away: c.away, rawHome: c.ev.home, rawAway: c.ev.away,
-    start_time: c.ev.start_time, odds: c.odds, tier: c.tier, bigTeam: c.big, bets: c.bets,
+    start_time: c.ev.start_time, odds: c.odds, tier: c.tier, bigTeam: c.big, bets: c.bets, stats: c.stats || null,
   });
 
-  function makePost({ runId, cand, caption, reason, model }) {
-    const snap = snapshotOf(cand);
+  /** The real stats of a candidate (GOAL API, cached there), kept on it; null when there are none. */
+  async function statsOf(cand) {
+    if (cand.stats !== undefined) return cand.stats;
+    cand.stats = compactStats(await Promise.resolve(insightsOf(cand.ev)).catch(() => null), cand.ev);
+    return cand.stats;
+  }
+
+  /**
+   * Draws a post's image: a Story (9:16: the generated scene, both badges, real stats) or a feed banner (4:5).
+   * The scene never decides anything shown: names, date, odds and stats are drawn by us from the data. `notes`
+   * collects what could not be added (no scene, no badge), for the run's analysis.
+   */
+  async function drawPost(cand, cfg, notes) {
     const photo = teamPhoto({ id: cand.ev.id, home: cand.ev.home }, 'home') || teamPhoto({ id: cand.ev.id, away: cand.ev.away }, 'away');
-    const image = render({
-      competition: cand.ev.competition, home: cand.home, away: cand.away, startTime: cand.ev.start_time, odds: cand.odds,
-      homeKit: houseKit('futebol', cand.ev.home), awayKit: houseKit('futebol', cand.ev.away), photo: photo ? `img/teams/${photo}.jpg` : null,
-    }, { now: now() });
+    const homeKit = kitOf(cand.ev, 'home'); const awayKit = kitOf(cand.ev, 'away');
+    const base = { competition: cand.ev.competition, home: cand.home, away: cand.away, startTime: cand.ev.start_time, odds: cand.odds,
+      homeKit, awayKit, photo: photo ? `img/teams/${photo}.jpg` : null };
+    if (cfg.format === 'feed') return { image: render(base, { now: now() }), artModel: null };
+    const badges = badgesOf(cand.ev) || {};
+    const [homeLogo, awayLogo, stats] = await Promise.all([badgeData(badges.home, fetchImpl), badgeData(badges.away, fetchImpl), statsOf(cand)]);
+    let art = null; let artModel = null;
+    if (cfg.aiArt && openai?.image) {
+      try {
+        const r = await openai.image({ prompt: artPrompt(homeKit, awayKit), model: cfg.imageModel || DEFAULT_IMAGE_MODEL });
+        art = `data:image/png;base64,${r.png.toString('base64')}`; artModel = r.model;
+      } catch (err) { notes.push(`${cand.home} - ${cand.away}: imagem IA indisponível (${String(err?.message || err).slice(0, 160)}) — usado o fundo do estádio`); }
+    }
+    if (!homeLogo || !awayLogo) notes.push(`${cand.home} - ${cand.away}: ${!homeLogo && !awayLogo ? 'sem emblemas' : 'sem emblema de uma equipa'} (mostrada a camisola)`);
+    return { image: renderStoryImpl({ ...base, art, homeLogo, awayLogo, stats }, { now: now() }), artModel };
+  }
+
+  async function makePost({ runId, cand, caption, reason, model, notes = [] }) {
+    const cfg = igConfig(db);
+    const { image, artModel } = await drawPost(cand, cfg, notes);
+    const snap = snapshotOf(cand);
     try {
-      const { lastInsertRowid } = db.prepare(`INSERT INTO ig_posts (run_id, event_id, dedupe_key, status, caption, reason, model, snapshot, image, image_key, created_at, updated_at)
-        VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`).run(runId, cand.ev.id, cand.key, caption, reason || null, model || null, JSON.stringify(snap), image, randomBytes(18).toString('hex'), at(), at());
+      const { lastInsertRowid } = db.prepare(`INSERT INTO ig_posts (run_id, event_id, dedupe_key, status, caption, reason, model, snapshot, image, image_key, format, created_at, updated_at)
+        VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(runId, cand.ev.id, cand.key, caption, reason || null, [model, artModel].filter(Boolean).join(' + ') || null,
+        JSON.stringify(snap), image, randomBytes(18).toString('hex'), cfg.format, at(), at());
       const id = Number(lastInsertRowid);
       note('criada', { run: runId, post: id, detail: `${cand.home} - ${cand.away}` });
       return id;
@@ -215,8 +322,20 @@ export function createIgContent(db, {
     }
   }
 
+  let analysing = false;
+  /** Starts an analysis without waiting for it (the panel's button: AI images take a while). false when one runs. */
+  function analyseInBackground(opts) {
+    if (analysing) return false;
+    analyse(opts).catch((err) => log(`análise: ${err?.message || err}`));
+    return true;
+  }
   /** One analysis: candidates → OpenAI (pick + captions) → checked → banners → posts. Returns the run row. */
-  async function analyse({ trigger = 'manual', slot = null, actor = null } = {}) {
+  async function analyse(opts = {}) {
+    if (analysing) throw Object.assign(new Error('Já está a correr uma análise. Aguarde que termine.'), { status: 409 });
+    analysing = true;
+    try { return await analyseNow(opts); } finally { analysing = false; }
+  }
+  async function analyseNow({ trigger = 'manual', slot = null, actor = null } = {}) {
     const cfg = igConfig(db);
     const { lastInsertRowid } = db.prepare("INSERT INTO ig_runs (slot, trigger, status, started_at) VALUES (?, ?, 'running', ?)").run(slot, trigger, at());
     const runId = Number(lastInsertRowid);
@@ -232,10 +351,18 @@ export function createIgContent(db, {
         note('analise_concluida', { run: runId, detail: '0 jogos elegíveis' });
         return db.prepare('SELECT * FROM ig_runs WHERE id = ?').get(runId);
       }
+      // The real stats (GOAL API) of the most relevant ones go with them, so OpenAI analyses real form and tables.
+      await Promise.all(cands.slice(0, 6).map((c) => statsOf(c)));
+      const FORM_PT = { W: 'V', D: 'E', L: 'D' };
       const list = cands.map((c) => ({
         id: c.ev.id, competicao: c.ev.competition, casa: c.home, fora: c.away, dia_hora_lisboa: kickoffLabel(c.ev.start_time, now()),
         odds_1x2: { 1: c.odds[1].toFixed(2), X: c.odds.X.toFixed(2), 2: c.odds[2].toFixed(2) },
         liga: c.tier, equipa_grande: c.big, apostas_no_site: c.bets,
+        ...(c.stats ? { estatisticas_reais: {
+          ultimos_5: c.stats.form ? { casa: c.stats.form.home.map((r) => FORM_PT[r]).join(''), fora: c.stats.form.away.map((r) => FORM_PT[r]).join('') } : undefined,
+          classificacao: c.stats.table ? { casa: c.stats.table.home, fora: c.stats.table.away } : undefined,
+          confronto_direto: c.stats.h2h || undefined,
+        } } : {}),
       }));
       const { data, model } = await openai.json({
         system: SYSTEM, name: 'instagram_posts', schema: ANALYSIS_SCHEMA, model: cfg.model || openai.model || DEFAULT_OPENAI_MODEL,
@@ -250,7 +377,7 @@ export function createIgContent(db, {
         if (used.has(cand.key)) continue;
         const chk = checkCaption(p.caption, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds });
         if (!chk.ok) { problems.push(`${cand.home} - ${cand.away}: legenda recusada (${chk.problems.join('; ')})`); continue; }
-        const id = makePost({ runId, cand, caption: chk.caption, reason: String(p.reason || '').slice(0, 500), model });
+        const id = await makePost({ runId, cand, caption: chk.caption, reason: String(p.reason || '').slice(0, 500), model, notes: problems });
         if (id) { created.push(id); used.add(cand.key); }
       }
       const analysis = [String(data?.analysis || '').slice(0, 2000), ...problems.map((x) => `⚠ ${x}`)].filter(Boolean).join('\n');
@@ -349,7 +476,11 @@ export function createIgContent(db, {
         if (!st || st.status_code === 'ERROR' || st.status_code === 'EXPIRED') container = null;
       }
       if (!container) {
-        const c = await graph('POST', `${igId}/media`, { image_url: `${site}/ig-media/${post.image_key}.jpg`, caption: post.caption, access_token: token });
+        // A Story is published as media_type STORIES (Stories carry no caption); a feed post with its caption.
+        const params = post.format === 'story'
+          ? { image_url: `${site}/ig-media/${post.image_key}.jpg`, media_type: 'STORIES', access_token: token }
+          : { image_url: `${site}/ig-media/${post.image_key}.jpg`, caption: post.caption, access_token: token };
+        const c = await graph('POST', `${igId}/media`, params);
         container = String(c.id || '');
         if (!container) throw new Error('A Meta não devolveu o contentor da publicação.');
         setPost(id, { container_id: container });
@@ -390,6 +521,12 @@ export function createIgContent(db, {
   }
   /** The container says PUBLISHED but the answer was lost: published once the media is found on the account. */
   async function confirmLost(id, igId, token, caption, actor) {
+    // A Story has no caption to find it by: the container's PUBLISHED (Meta's own answer) is the confirmation.
+    if (postRow(id)?.format === 'story') {
+      setPost(id, { status: 'published', published_at: at(), error: null });
+      note('publicada', { post: id, actor, detail: 'Story (a Meta indica o contentor como publicado)' });
+      return postRow(id);
+    }
     const m = await findPublished(igId, token, caption);
     if (m) {
       setPost(id, { status: 'published', media_id: String(m.id), permalink: m.permalink || null, published_at: m.timestamp ? new Date(m.timestamp).toISOString() : at(), error: null });
@@ -437,7 +574,7 @@ export function createIgContent(db, {
     const p = (data?.posts || []).find((x) => Number(x.event_id) === cand.ev.id);
     const chk = checkCaption(p?.caption, { home: cand.home, away: cand.away, start_time: cand.ev.start_time, odds: cand.odds });
     if (!chk.ok) throw Object.assign(new Error(`Legenda recusada: ${chk.problems.join('; ')}`), { status: 422 });
-    const newId = makePost({ runId: post.run_id, cand, caption: chk.caption, reason: p.reason, model });
+    const newId = await makePost({ runId: post.run_id, cand, caption: chk.caption, reason: p.reason, model });
     note('refeita', { post: id, actor, detail: `nova publicação ${newId}` });
     return postRow(newId);
   }
@@ -489,8 +626,8 @@ export function createIgContent(db, {
   const pub = (p, withFresh = false) => {
     const snap = JSON.parse(p.snapshot);
     return {
-      id: p.id, runId: p.run_id, eventId: p.event_id, status: p.status, caption: p.caption, reason: p.reason, model: p.model,
-      game: { competition: snap.competition, home: snap.home, away: snap.away, startTime: snap.start_time, kickoff: kickoffLabel(snap.start_time, now()), odds: snap.odds },
+      id: p.id, runId: p.run_id, eventId: p.event_id, status: p.status, format: p.format || 'feed', caption: p.caption, reason: p.reason, model: p.model,
+      game: { competition: snap.competition, home: snap.home, away: snap.away, startTime: snap.start_time, kickoff: kickoffLabel(snap.start_time, now()), odds: snap.odds, stats: snap.stats || null },
       image: `/api/admin/ig-content/posts/${p.id}/image`, permalink: p.permalink, mediaId: p.media_id, attempts: p.attempts, error: p.error,
       decidedBy: p.decided_by, decidedAt: p.decided_at, publishedAt: p.published_at, createdAt: p.created_at,
       fresh: withFresh && p.status === 'pending' ? freshness(p) : undefined,
@@ -501,6 +638,7 @@ export function createIgContent(db, {
     const saved = (() => { try { return tokenStore()?.status?.() || null; } catch { return null; } })();
     return {
       config: cfg,
+      running: analysing,
       openai: !!openai?.enabled,
       instagram: saved?.connected ? { connected: true, account: saved.instagramAccounts?.[0]?.username || saved.userId } : { connected: false },
       publicBase: base() || null,
@@ -515,5 +653,5 @@ export function createIgContent(db, {
   /** The public image Meta downloads (unguessable key; only while the post can still be / was published). */
   const publicImage = (key) => db.prepare("SELECT image FROM ig_posts WHERE image_key = ? AND status IN ('pending', 'publishing', 'published', 'failed')").get(key)?.image || null;
 
-  return Object.freeze({ analyse, publish, reject, editCaption, redo, freshness, candidates: (c) => candidates(c || igConfig(db)), tick, start, overview, image, publicImage, expire });
+  return Object.freeze({ analyse, analyseInBackground, publish, reject, editCaption, redo, freshness, candidates: (c) => candidates(c || igConfig(db)), tick, start, overview, image, publicImage, expire });
 }

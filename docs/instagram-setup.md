@@ -81,3 +81,15 @@ Meta requirements: the Unified Login configuration must grant **instagram_basic*
 for the connected professional account; Meta accepts JPEG images only and allows about 100 API-published posts per
 24 hours (checked with `content_publishing_limit` before each publish). Gambling content must follow Meta's rules
 (18+ audience; paid gambling ads need Meta's written permission).
+
+### Stories 9:16 (default format)
+
+Each post is a 1080×1920 Story (`renderStory` in `server/igbanner.js`): an OpenAI-generated scene (two fictional
+players in the teams' kit colours; the prompt forbids text, numbers, badges and real people), both club badges
+(the same sources as the site's game cards, downloaded server-side), the date and time in Lisbon, the 1X2 odds and
+real GOAL API stats — last five results, table position and points, head-to-head — each shown only when GOAL API
+has it. Every word and number on the image is drawn by the server from that data; the scene decides nothing.
+If the image generation fails, the stadium background is used and the analysis says why. Stories are published with
+`media_type=STORIES` (Stories have no caption; the caption is kept only as a record). The format, the AI scene and
+the image model (default `gpt-image-1`) are set in the panel's Configuração tab. No news is added: the project has
+no source of confirmed news.

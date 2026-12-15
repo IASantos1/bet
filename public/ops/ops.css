@@ -315,3 +315,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .ig-pre { white-space: pre-wrap; max-width: 520px; }
 .ig-post .row-actions { margin-top: auto; padding-top: 6px; flex-wrap: wrap; }
 @media (max-width: 640px) { .ig-post { grid-template-columns: 1fr; } .ig-img { max-width: 320px; } }
+.ig-post.story { grid-template-columns: 220px minmax(0, 1fr); }
+.ig-post.story .ig-img { aspect-ratio: 9 / 16; }
+.ig-stats { display: flex; flex-direction: column; gap: 2px; color: var(--text-2); }
+.notice.blue svg { flex: none; }
