@@ -71,12 +71,23 @@ test('in the panel: the site figures reach OpenAI as totals only (no player e-ma
     assert.equal(r.text, 'Registos hoje: 1. Depósitos: 25 €.');
     assert.deepEqual(r.used, ['estatisticas_site']);
     const sent = seen.map((x) => x.body).join('\n');
+    assert.doesNotMatch(sent, /MODO CONVERSA/); // typed questions keep the written style
     assert.ok(!sent.includes('maria.privada') && !sent.includes('Maria Privada'), 'no personal data goes to OpenAI');
     // Voice: the recording becomes the question's text; an answer can be read aloud.
     const t = await (await post('/api/admin/assistant/transcribe', { audio: Buffer.from('fake-webm-audio-bytes').toString('base64'), mime: 'audio/webm;codecs=opus' })).json();
     assert.equal(t.text, 'quantos registos houve hoje');
     const speech = await post('/api/admin/assistant/speak', { text: 'Olá' });
     assert.equal(speech.headers.get('content-type'), 'audio/mpeg');
+    // A conversation by voice: what was said → a short spoken answer (voice-mode instructions) → its audio, in one trip.
+    seen.length = 0;
+    const talk = await (await post('/api/admin/assistant/talk', { audio: Buffer.from('fake-webm-audio-bytes').toString('base64'), mime: 'audio/webm', messages: [] })).json();
+    assert.equal(talk.heard, 'quantos registos houve hoje');
+    assert.equal(talk.text, 'Registos hoje: 1. Depósitos: 25 €.');
+    assert.equal(Buffer.from(talk.audio, 'base64').toString(), 'ID3fake');
+    const asked = JSON.parse(seen.find((x) => x.url.endsWith('/v1/responses')).body);
+    assert.match(asked.instructions, /MODO CONVERSA POR VOZ/);
+    const tts = JSON.parse(seen.find((x) => x.url.endsWith('/v1/audio/speech')).body);
+    assert.match(tts.instructions, /português de Portugal/);
     // Not logged in: no assistant.
     assert.equal((await realFetch(`${base}/api/admin/assistant/ask`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
   } finally {

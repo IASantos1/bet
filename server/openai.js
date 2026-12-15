@@ -7,6 +7,9 @@ const RESPONSES = 'https://api.openai.com/v1/responses';
 const TRANSCRIBE = 'https://api.openai.com/v1/audio/transcriptions';
 const SPEECH = 'https://api.openai.com/v1/audio/speech';
 // Speech to text: the first model the account has (OpenAI is replacing the older ones).
+export const SPEECH_VOICE = 'coral';
+export const SPEECH_STYLE = 'Fala em português de Portugal (pronúncia europeia, não brasileira), num tom caloroso, natural e descontraído, '
+  + 'como numa conversa ao telefone com um colega. Ritmo ligeiramente rápido, sem soar a leitura.';
 export const TRANSCRIBE_MODELS = ['gpt-4o-mini-transcribe', 'gpt-transcribe', 'whisper-1'];
 export const DEFAULT_OPENAI_MODEL = 'gpt-4.1-mini';
 export const DEFAULT_IMAGE_MODEL = 'gpt-image-1';
@@ -64,10 +67,12 @@ export function createOpenAI({ apiKey, model = DEFAULT_OPENAI_MODEL, fetchImpl =
       }
       throw last || new Error('Transcrição indisponível.');
     },
-    /** Text to speech (an mp3 Buffer), for answers read aloud. */
-    async speech({ text, voice = 'alloy', model: use = 'gpt-4o-mini-tts' }) {
+    /** Text to speech (an mp3 Buffer), for answers read aloud — a natural European-Portuguese voice. */
+    async speech({ text, voice = SPEECH_VOICE, model: use = 'gpt-4o-mini-tts', instructions = SPEECH_STYLE }) {
+      const body = { model: use, voice, input: String(text || '').slice(0, 3800), response_format: 'mp3' };
+      if (instructions && /gpt-4o.*tts/.test(use)) body.instructions = instructions; // older tts models take no style
       const res = await call(SPEECH, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: use, voice, input: String(text || '').slice(0, 3800), response_format: 'mp3' }) }, { label: 'OpenAI voz' });
+        body: JSON.stringify(body) }, { label: 'OpenAI voz' });
       return Buffer.from(await res.arrayBuffer());
     },
     /**

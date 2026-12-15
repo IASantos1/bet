@@ -22,6 +22,14 @@ Como trabalhas:
   para preparar os rascunhos. Nunca sugiras comprar seguidores, bots ou interações falsas. Publicidade de jogo: só para maiores
   de 18 e com as regras da Meta (anúncios pagos de jogo precisam de autorização escrita da Meta) e do SRIJ.`;
 
+// Conversation by voice: the answer is spoken, so it must sound like a person talking.
+export const VOICE_INSTRUCTIONS = `
+MODO CONVERSA POR VOZ: a tua resposta vai ser dita em voz alta, numa conversa falada com a pessoa.
+- Responde como uma pessoa ao telefone: frases curtas e naturais, normalmente 1 a 3 frases (até ~60 palavras), a não ser que peçam detalhe.
+- Sem listas, títulos, emojis, markdown, links ou URLs. Não leias fontes em voz alta (diz só, se importar, "segundo o site X").
+- Números ditos de forma natural (por exemplo "cerca de mil e duzentos euros"). Se precisares de esclarecer algo, faz uma pergunta curta.
+- A transcrição do que a pessoa disse pode ter pequenos erros: interpreta com bom senso.`;
+
 const lisbonNow = (ms) => new Intl.DateTimeFormat('pt-PT', { timeZone: 'Europe/Lisbon', dateStyle: 'full', timeStyle: 'short' }).format(new Date(ms));
 
 /** The answer's text and the web sources it cites (url_citation annotations), from a Responses API output. */
@@ -51,7 +59,8 @@ export function createOpsAssistant({ openai = null, tools = {}, model = () => ''
     ...Object.entries(tools).map(([name, t]) => ({ type: 'function', name, description: t.description, parameters: t.parameters || { type: 'object', properties: {}, additionalProperties: false } })),
   ];
 
-  async function ask({ messages = [], actor = null, staff = 'ops' } = {}) {
+  async function ask({ messages = [], actor = null, staff = 'ops', voice = false } = {}) {
+    const instructions = voice ? ASSISTANT_INSTRUCTIONS + VOICE_INSTRUCTIONS : ASSISTANT_INSTRUCTIONS;
     if (!openai?.enabled) throw Object.assign(new Error('OPENAI_API_KEY em falta no Railway.'), { status: 409 });
     const convo = (Array.isArray(messages) ? messages : []).filter((m) => m && ['user', 'assistant'].includes(m.role) && typeof m.content === 'string' && m.content.trim())
       .slice(-16).map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
@@ -61,7 +70,7 @@ export function createOpsAssistant({ openai = null, tools = {}, model = () => ''
     const used = [];
     const actions = [];
     for (let round = 0; round < 6; round++) {
-      const body = await openai.responses({ instructions: ASSISTANT_INSTRUCTIONS, input, tools: defs, model: model() || openai.model || DEFAULT_OPENAI_MODEL });
+      const body = await openai.responses({ instructions, input, tools: defs, model: model() || openai.model || DEFAULT_OPENAI_MODEL });
       const calls = (Array.isArray(body?.output) ? body.output : []).filter((o) => o?.type === 'function_call');
       if (body?.output?.some((o) => o?.type === 'web_search_call') && !used.includes('pesquisa na web')) used.push('pesquisa na web');
       if (!calls.length) {

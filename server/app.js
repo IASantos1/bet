@@ -545,7 +545,7 @@ export function createApp(db, {
   app.use('/api/admin/skins', express.json({ limit: '16mb' }));
   app.use('/api/admin/banners', express.json({ limit: '36mb' }));
   // The assistant's voice messages (a few seconds of audio, base64).
-  app.use('/api/admin/assistant/transcribe', express.json({ limit: '12mb' }));
+  app.use(['/api/admin/assistant/transcribe', '/api/admin/assistant/talk'], express.json({ limit: '12mb' }));
   app.use('/api/admin/spotlights', express.json({ limit: '36mb' }));
   app.use('/api', express.json({ limit: '32kb' }));
   // API answers are live data: never kept by the browser, a proxy or the installed app (PWA).
@@ -603,7 +603,7 @@ export function createApp(db, {
     'users(?:/\\d+(?:/(?:balance|ban|freebet|free-spins|kyc|promo-block))?)?', 'kyc/\\d+(?:/file)?',
     '(?:bonuses|freebets)/\\d+/cancel', 'free-spins/\\d+/(?:cancel|audit)', 'events/\\d+/(?:result|cancel|special)',
     'withdrawals(?:/\\d+/[a-z-]+)?', 'promotions(?:/config)?', 'fs-promotions(?:/[\\w/-]+)?',
-    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', 'assistant/(?:ask|transcribe|speak)', '2fa(?:/[\\w-]+)?',
+    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', 'assistant/(?:ask|transcribe|speak|talk)', '2fa(?:/[\\w-]+)?',
   ].join('|') + ')/?$');
   const requireAdmin = (req, _res, next) => {
     if (!req.user) return next(new HttpError(401, 'Inicie sessão para continuar.'));
@@ -3282,12 +3282,24 @@ export function createApp(db, {
   admin.post('/assistant/ask', igWrap(async (req, res) => {
     res.json(await assistant.ask({ messages: req.body?.messages, actor: who(req), staff: req.user.admin_scope === 'ops' ? 'ops' : 'full' }));
   }));
-  admin.post('/assistant/transcribe', igWrap(async (req, res) => {
-    const b64 = String(req.body?.audio || '');
+  const voiceIn = (body) => {
+    const b64 = String(body?.audio || '');
     if (!b64 || b64.length > 11_000_000) throw new HttpError(400, 'Áudio em falta ou longo demais (máx. ~1 minuto).');
-    const mime = /^audio\/[\w.+-]+$/.test(String(req.body?.mime || '').split(';')[0]) ? String(req.body.mime).split(';')[0] : 'audio/webm';
-    const r = await igcOpenAI.transcribe({ audio: Buffer.from(b64, 'base64'), mime });
-    res.json({ text: r.text });
+    const mime = /^audio\/[\w.+-]+$/.test(String(body?.mime || '').split(';')[0]) ? String(body.mime).split(';')[0] : 'audio/webm';
+    return igcOpenAI.transcribe({ audio: Buffer.from(b64, 'base64'), mime });
+  };
+  admin.post('/assistant/transcribe', igWrap(async (req, res) => {
+    res.json({ text: (await voiceIn(req.body)).text });
+  }));
+  // Conversation by voice, one round trip: what was said → the answer (short, spoken style) → the answer's audio.
+  admin.post('/assistant/talk', igWrap(async (req, res) => {
+    const heard = (await voiceIn(req.body)).text;
+    if (!heard || heard.replace(/[\s.,!?…]/g, '').length < 2) return res.json({ heard: '' }); // silence or noise
+    const history = (Array.isArray(req.body?.messages) ? req.body.messages : []).slice(-15);
+    const r = await assistant.ask({ messages: [...history, { role: 'user', content: heard }], actor: who(req), staff: req.user.admin_scope === 'ops' ? 'ops' : 'full', voice: true });
+    let audio = '';
+    try { audio = Buffer.from(await igcOpenAI.speech({ text: r.text.replace(/https?:\/\/\S+/g, '') })).toString('base64'); } catch (err) { console.warn(`[assistente] voz: ${err.message}`); }
+    res.json({ heard, ...r, audio });
   }));
   admin.post('/assistant/speak', igWrap(async (req, res) => {
     const text = String(req.body?.text || '').replace(/https?:\/\/\S+/g, '').slice(0, 3800);
@@ -3316,7 +3328,7 @@ export function createApp(db, {
   };
   admin.use((req, _res, next) => {
     // Reads sent as POST (counting a campaign's recipients, simulating commissions) are not changes.
-    if (req.method !== 'GET' && req.method !== 'HEAD' && !/\/2fa(\/|$)/.test(req.path) && !/^\/(?:campaigns\/count|affiliates\/revshare\/simulate|assistant\/(?:ask|transcribe|speak))$/.test(req.path)) {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && !/\/2fa(\/|$)/.test(req.path) && !/^\/(?:campaigns\/count|affiliates\/revshare\/simulate|assistant\/(?:ask|transcribe|speak|talk))$/.test(req.path)) {
       try {
         db.prepare('INSERT INTO admin_audit (admin_id, admin_email, method, path, detail, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(req.user.id, req.user.email, req.method, req.path, auditDetail(req.body), req.ip || null, nowIso());

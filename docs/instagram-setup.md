@@ -129,4 +129,8 @@ site), `instagram_conta` (followers, posts) — plus two draft actions: `criar_p
 posts wait for approval) and `criar_imagem_promocao` (a request to the AI studio). It never publishes, approves,
 moves money, changes settings or sees a player's personal data. Voice: the panel records the microphone, OpenAI
 transcribes it (`gpt-4o-mini-transcribe`, then `gpt-transcribe` / `whisper-1`) and an answer can be read aloud
-(`gpt-4o-mini-tts`). Uses the same OPENAI_API_KEY; the text model is the one in the Instagram configuration.
+(`gpt-4o-mini-tts`, voice "coral", told to speak European Portuguese). **Conversar** opens a hands-free voice
+conversation: the microphone stays open, the browser detects when the person stops talking (~1.1 s of silence), and
+`POST /api/admin/assistant/talk` transcribes it, asks the assistant in voice mode (short spoken answers, no lists or
+links) and returns the answer's audio in the same reply; the panel plays it and listens again. Talking over the answer
+(or tapping the circle) interrupts it. Nothing is sent while nobody talks. Uses the same OPENAI_API_KEY; the text model is the one in the Instagram configuration.

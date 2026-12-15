@@ -62,6 +62,8 @@ const PATHS = {
   mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
   share: '<circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="m8.7 10.6 6.6-3.2m-6.6 6 6.6 3.2"/>',
   send: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>',
+  phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
+  micoff: '<path d="M3 3l18 18M9 9v2a3 3 0 0 0 5.1 2.1M15 9.3V6a3 3 0 0 0-5.9-.7"/><path d="M19 11a7 7 0 0 1-1.1 3.8M5 11a7 7 0 0 0 10.6 6M12 18v3"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   insta: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/>',
   logout: '<path d="M10 17l5-5-5-5m5 5H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/>',
@@ -270,6 +272,7 @@ function renderAi() {
   box.classList.toggle('hidden', !S.ai.open);
   $('.ai-fab')?.classList.toggle('hidden', S.ai.open);
   if (!S.ai.open) return;
+  if (S.call) { renderCall(box); return; }
   const msgs = S.ai.messages.map((m, i) => (m.role === 'user' ? `<div class="ai-msg me">${aiFormat(m.content)}</div>`
     : `<div class="ai-msg bot${m.error ? ' err' : ''}">${aiFormat(m.content)}
         ${m.used?.length ? `<div class="ai-used">${m.used.map((u) => `<span>${esc(AI_TOOL[u] || u)}</span>`).join('')}</div>` : ''}
@@ -277,10 +280,11 @@ function renderAi() {
         ${(m.actions || []).map((a, j) => `<button class="btn sm" data-act="ai-action" data-i="${i}" data-j="${j}">${esc(a.texto || 'Abrir')}</button>`).join('')}
         ${m.error ? '' : `<button class="ai-say" data-act="ai-say" data-i="${i}" title="Ouvir" aria-label="Ouvir">${ic('pulse', 14)}</button>`}</div>`)).join('');
   box.innerHTML = `<div class="ai-head">${ic('bolt', 17)}<b class="grow">Assistente IA</b>
+      <button class="btn sm primary ai-call-btn" data-act="call-start" title="Conversar por voz, como ao telefone">${ic('phone', 15)} Conversar</button>
       <label class="check small" title="Ler as respostas em voz alta"><span class="switch"><input type="checkbox" data-ai-speak${S.ai.speak ? ' checked' : ''}><i></i></span> Voz</label>
       <button class="btn icon ghost sm" data-act="ai-clear" title="Nova conversa" aria-label="Nova conversa">${ic('refresh', 16)}</button>
       <button class="btn icon ghost sm" data-act="ai-close" title="Fechar" aria-label="Fechar">${ic('x', 17)}</button></div>
-    <div class="ai-msgs" id="aiMsgs">${msgs || `<div class="ai-hello"><p>Pergunte o que quiser: números do site, jogos e notícias (pesquiso na internet), ideias para o Instagram… Pode também <b>falar</b> no microfone.</p>
+    <div class="ai-msgs" id="aiMsgs">${msgs || `<div class="ai-hello"><p>Pergunte o que quiser: números do site, jogos e notícias (pesquiso na internet), ideias para o Instagram… Toque em <b>Conversar</b> para falarmos por voz, como ao telefone.</p>
         <div class="ai-sugs">${AI_SUGGEST.map((t) => `<button class="btn sm" data-act="ai-suggest" data-text="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`}
       ${S.ai.busy ? `<div class="ai-msg bot"><span class="ai-typing">${S.ai.busy === 'voice' ? 'A ouvir o áudio…' : 'A pensar…'}</span></div>` : ''}</div>
     <form class="ai-input" data-form="ai-send"><textarea id="aiInput" name="text" rows="1" maxlength="4000" placeholder="${S.ai.rec ? 'A gravar… toque no microfone para parar' : 'Escreva ou fale…'}"${S.ai.busy ? ' disabled' : ''}></textarea>
@@ -341,6 +345,125 @@ async function aiMic() {
   S.ai.recTimer = setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, 60_000);
   renderAi();
 }
+// ---------- conversation by voice: hands-free, both ways, like a phone call ----------
+// The microphone stays open; when the person stops talking (≈1.1 s of silence) the recording goes to the server, which
+// turns it into text, asks the assistant (short, spoken answers) and sends back the answer's voice. Talking while the
+// assistant speaks interrupts it. Nothing is recorded when nobody talks.
+const CALL_STATE = { listen: 'A ouvir…', think: 'A pensar…', speak: 'A falar…', muted: 'Microfone desligado' };
+const CALL_TICK = 50;
+function silentWav() { // a tiny silent clip played inside the tap, so the phone lets us play the answers later
+  const b = new DataView(new ArrayBuffer(44 + 800));
+  const w = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); b.setUint32(4, 36 + 800, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, 8000, true); b.setUint32(28, 16000, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, 800, true);
+  return URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }));
+}
+function renderCall(box) {
+  const c = S.call;
+  box.innerHTML = `<div class="ai-head">${ic('phone', 17)}<b class="grow">Conversa por voz</b>
+      <button class="btn icon ghost sm" data-act="call-end" title="Terminar" aria-label="Terminar">${ic('x', 17)}</button></div>
+    <div class="call">
+      <button class="call-orb is-${c.state}" id="callOrb" data-act="call-orb" aria-label="${c.state === 'speak' ? 'Interromper' : CALL_STATE[c.state]}"><i></i><span>${ic(c.state === 'muted' ? 'micoff' : c.state === 'speak' ? 'pulse' : c.state === 'think' ? 'bolt' : 'mic', 34)}</span></button>
+      <p class="call-state">${CALL_STATE[c.state]}</p>
+      <p class="call-hint">${c.state === 'speak' ? 'Pode interromper: basta falar (ou tocar no círculo).' : c.state === 'think' ? (c.heard ? '' : 'A perceber o que disse…') : c.state === 'muted' ? 'Toque no microfone para continuar.' : 'Fale à vontade. Quando parar, eu respondo.'}</p>
+      <div class="call-lines">${c.heard ? `<p class="you"><b>Você</b>${esc(c.heard)}</p>` : ''}${c.said ? `<p class="bot"><b>IA</b>${esc(c.said)}</p>` : ''}</div>
+    </div>
+    <div class="call-ctl">
+      <button class="btn icon call-mute${c.state === 'muted' ? ' on' : ''}" data-act="call-mute" title="${c.state === 'muted' ? 'Ligar microfone' : 'Desligar microfone'}" aria-label="Microfone">${ic(c.state === 'muted' ? 'micoff' : 'mic', 20)}</button>
+      <button class="btn call-end" data-act="call-end">${ic('phone', 17)} Terminar</button>
+    </div>`;
+}
+function callSet(state) { if (!S.call) return; S.call.state = state; S.call.speech = false; S.call.loud = 0; renderAi(); }
+async function callStart() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined' || !AC) { toast('Conversa por voz', 'Este browser não permite usar o microfone aqui.', true); return; }
+  const player = new Audio(); player.playsInline = true; player.setAttribute('playsinline', '');
+  player.src = silentWav(); player.play().catch(() => {}); // unlocked inside the tap (iPhone)
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch { toast('Conversa por voz', 'Sem acesso ao microfone: autorize-o nas definições do browser.', true); return; }
+  const ctx = new AC();
+  try { await ctx.resume(); } catch { /* resumes on its own */ }
+  const an = ctx.createAnalyser(); an.fftSize = 1024;
+  ctx.createMediaStreamSource(stream).connect(an);
+  S.call = { stream, ctx, an, player, state: 'listen', heard: '', said: '', noise: 0.008, loud: 0, speech: false, timer: 0, rec: null };
+  if (S.ai.rec) S.ai.rec.stop();
+  aiAudio?.pause();
+  S.call.timer = setInterval(callTick, CALL_TICK);
+  renderAi();
+  callRecord();
+}
+function callEnd() {
+  const c = S.call; if (!c) return;
+  S.call = null;
+  clearInterval(c.timer);
+  if (c.rec && c.rec.state !== 'inactive') { c.rec.discard = true; c.rec.stop(); }
+  c.player.pause();
+  c.stream.getTracks().forEach((t) => t.stop());
+  c.ctx.close?.().catch?.(() => {});
+  renderAi();
+}
+function callLevel(an) {
+  const a = new Uint8Array(an.fftSize); an.getByteTimeDomainData(a);
+  let sum = 0; for (const v of a) { const x = (v - 128) / 128; sum += x * x; }
+  return Math.sqrt(sum / a.length);
+}
+function callRecord() { // a fresh recording for the next thing the person says
+  const c = S.call; if (!c) return;
+  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((t) => MediaRecorder.isTypeSupported?.(t)) || '';
+  const rec = new MediaRecorder(c.stream, type ? { mimeType: type } : undefined);
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+  rec.onstop = () => { if (!rec.discard && S.call === c) callSend(new Blob(chunks, { type: rec.mimeType || type || 'audio/webm' })); };
+  rec.started = Date.now();
+  rec.start();
+  c.rec = rec; c.speech = false; c.voiceAt = 0; c.loud = 0;
+}
+function callTick() {
+  const c = S.call; if (!c) return;
+  const lvl = callLevel(c.an);
+  const orb = $('#callOrb');
+  if (orb) orb.style.setProperty('--lvl', String(Math.min(1, lvl * 9).toFixed(3)));
+  const thr = Math.max(0.018, c.noise * 3);
+  if (c.state === 'listen' && c.rec) {
+    if (!c.speech) c.noise = c.noise * 0.97 + Math.min(lvl, 0.05) * 0.03; // learn the room's noise
+    if (lvl > thr) { c.loud += 1; c.voiceAt = Date.now(); } else c.loud = 0;
+    if (!c.speech && c.loud >= 3) c.speech = true; // ≥150 ms of voice
+    const age = Date.now() - c.rec.started;
+    if (c.speech && (Date.now() - c.voiceAt > 1100 || age > 45_000)) { c.state = 'think'; c.heard = ''; c.said = ''; c.rec.stop(); renderAi(); return; }
+    if (!c.speech && age > 20_000) { c.rec.discard = true; c.rec.stop(); callRecord(); } // nothing said: start over (keeps it small)
+  } else if (c.state === 'speak') {
+    // Interrupting: clearly louder than the echo of our own voice, for ~300 ms.
+    if (lvl > Math.max(0.06, thr * 2.5)) c.loud += 1; else c.loud = Math.max(0, c.loud - 1);
+    if (c.loud >= 6) { c.player.pause(); callSet('listen'); callRecord(); }
+  }
+}
+async function callSend(blob) {
+  const c = S.call; if (!c) return;
+  if (blob.size < 1500) { callSet('listen'); callRecord(); return; }
+  try {
+    const b64 = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1] || ''); fr.onerror = ko; fr.readAsDataURL(blob); });
+    const history = S.ai.messages.filter((m) => !m.error).slice(-14).map((m) => ({ role: m.role, content: m.content }));
+    const r = await api(A('/assistant/talk'), { method: 'POST', body: { audio: b64, mime: blob.type, messages: history } });
+    if (S.call !== c) return; // the call ended meanwhile
+    if (!r.heard) { callSet('listen'); callRecord(); return; }
+    S.ai.messages.push({ role: 'user', content: r.heard });
+    S.ai.messages.push({ role: 'assistant', content: r.text, sources: r.sources || [], used: r.used || [], actions: r.actions || [] });
+    aiSave();
+    c.heard = r.heard; c.said = r.text;
+    if (!r.audio) { callSet('listen'); callRecord(); return; }
+    const bytes = Uint8Array.from(atob(r.audio), (ch) => ch.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
+    c.player.onended = () => { URL.revokeObjectURL(url); if (S.call === c && c.state === 'speak') { callSet('listen'); callRecord(); } };
+    c.player.src = url;
+    callSet('speak');
+    await c.player.play().catch(() => { if (S.call === c) { callSet('listen'); callRecord(); } });
+  } catch (err) {
+    if (S.call !== c) return;
+    c.said = `Não foi possível: ${err.message}`;
+    callSet('listen'); callRecord();
+  }
+}
+
 document.addEventListener('keydown', (e) => {
   if (e.target?.id === 'aiInput' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const t = e.target.value; e.target.value = ''; aiAsk(t); }
 });
@@ -1234,7 +1357,16 @@ const ACTS = {
   },
   menu() { $('.ops')?.classList.toggle('menu-open'); },
   'ai-open'() { S.ai.open = true; renderAi(); $('#aiInput')?.focus(); },
-  'ai-close'() { S.ai.open = false; if (S.ai.rec) S.ai.rec.stop(); renderAi(); },
+  'ai-close'() { S.ai.open = false; if (S.ai.rec) S.ai.rec.stop(); callEnd(); renderAi(); },
+  'call-start'() { callStart(); },
+  'call-end'() { callEnd(); },
+  'call-orb'() { const c = S.call; if (c?.state === 'speak') { c.player.pause(); callSet('listen'); callRecord(); } else if (c?.state === 'muted') ACTS['call-mute'](); },
+  'call-mute'() {
+    const c = S.call; if (!c) return;
+    if (c.state === 'muted') { callSet('listen'); callRecord(); return; }
+    if (c.rec && c.rec.state !== 'inactive') { c.rec.discard = true; c.rec.stop(); }
+    c.player.pause(); callSet('muted');
+  },
   'ai-clear'() { S.ai.messages = []; aiSave(); renderAi(); },
   'ai-suggest'(el) { aiAsk(el.dataset.text); },
   'ai-mic'() { aiMic(); },
