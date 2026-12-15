@@ -93,3 +93,15 @@ If the image generation fails, the stadium background is used and the analysis s
 `media_type=STORIES` (Stories have no caption; the caption is kept only as a record). The format, the AI scene and
 the image model (default `gpt-image-1`) are set in the panel's Configuração tab. No news is added: the project has
 no source of confirmed news.
+
+### AI-drawn poster (default design)
+
+With "Desenho do Story: Cartaz gerado pela IA" (the default), OpenAI draws the whole poster (`gpt-image-1`,
+quality high, 1024×1536, placed whole on the 1080×1920 Story): fictional players in the teams' colours, the
+competition name in text (no official logos), both club crests passed as reference images (when both are
+available; otherwise no crests are asked for), team names, date and time in Lisbon, the 1X2, each side's last five
+with goals scored/conceded, BET62 and 18+ — every text given to it exactly. Image models can misspell or misprint,
+so OpenAI then reads the poster back and the server compares odds, time, date, teams, form, goals and 18+ with the
+data: a mismatch is retried once; if it still does not match, the post shows the differences and **cannot be
+approved** ("Gerar outra vez" makes a new one). If OpenAI cannot generate images (no credit, organisation not
+verified for the image model…), the BET62 template is used and the analysis says why.

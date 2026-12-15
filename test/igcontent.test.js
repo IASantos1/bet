@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb, nowIso, getSetting, setSetting } from '../server/db.js';
@@ -7,8 +8,9 @@ import { renderBanner, renderStory, storySvg } from '../server/igbanner.js';
 const H = 3_600_000;
 const T0 = Date.parse('2026-12-15T11:00:00Z'); // 11:00 in Lisbon (winter, UTC+0)
 
-function setup({ now = T0, insights = null, badges = null, art = null } = {}) {
+function setup({ now = T0, insights = null, badges = null, art = null, design = 'template', read = null } = {}) {
   const db = openDb(':memory:');
+  saveIgConfig(db, { design });
   let clock = now;
   const game = (home, away, competition, inHours, odds = [141, 510, 690], fields = {}) => {
     const id = Number(db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, source, featured, created_at, updated_at)
@@ -20,9 +22,13 @@ function setup({ now = T0, insights = null, badges = null, art = null } = {}) {
   const openaiCalls = [];
   let answer = null;
   const imageCalls = [];
+  const readCalls = [];
   const openai = {
     enabled: true, model: 'test-model',
-    async json(req) { openaiCalls.push(req); if (answer instanceof Error) throw answer; return { data: typeof answer === 'function' ? answer(req) : answer, model: 'test-model' }; },
+    async json(req) {
+      if (req.name === 'poster_read') { readCalls.push(req); const r = typeof read === 'function' ? read(readCalls.length) : read; if (r instanceof Error) throw r; return { data: r, model: 'test-model' }; }
+      openaiCalls.push(req); if (answer instanceof Error) throw answer; return { data: typeof answer === 'function' ? answer(req) : answer, model: 'test-model' };
+    },
     async image(req) { imageCalls.push(req); if (art instanceof Error) throw art; return { png: Buffer.from(art || 'png-bytes'), model: 'test-image' }; },
   };
   const drawn = [];
@@ -55,7 +61,7 @@ function setup({ now = T0, insights = null, badges = null, art = null } = {}) {
     insightsOf: async () => insights, badgesOf: () => badges,
   });
   return {
-    db, igc, game, meta, openaiCalls, imageCalls, drawn,
+    db, igc, game, meta, openaiCalls, imageCalls, readCalls, drawn,
     answer: (a) => { answer = a; }, plan: (p) => { metaPlan = p; },
     tick: (ms) => { clock += ms; }, setOdds: (id, code, x100) => db.prepare("UPDATE selections SET odds_x100 = ? WHERE event_id = ? AND market = '1x2' AND code = ?").run(x100, id, code),
   };
@@ -277,9 +283,9 @@ test('Story: real stats (GOAL API) to OpenAI and on the image, both badges downl
   assert.deepEqual(g.stats, { form: { home: ['W', 'W', 'D', 'L', 'W'], away: ['L', 'L', 'D'] }, table: { home: { position: 2, points: 30 }, away: { position: 5, points: 22 } }, h2h: { total: 6, homeWins: 4, draws: 1, awayWins: 1 } });
   assert.deepEqual(g.odds, { 1: 1.41, X: 5.1, 2: 6.9 });
   // The scene prompt: the kits' colours, never text, badges or real people.
-  assert.match(imageCalls[0].prompt, /fictional footballers/);
+  assert.match(imageCalls[0].prompt, /fictional professional footballers/);
   assert.match(imageCalls[0].prompt, /no text|Absolutely no text/);
-  assert.match(imageCalls[0].prompt, /no club badges, no logos/);
+  assert.match(imageCalls[0].prompt, /no club badges, no crests, no logos/);
   const post = db.prepare('SELECT snapshot, model, format FROM ig_posts').get();
   assert.equal(post.format, 'story');
   assert.equal(post.model, 'test-model + test-image');
@@ -344,4 +350,76 @@ test('one analysis at a time; the panel starts it in the background', async () =
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(igc.overview().running, false);
   db.close();
+});
+
+// ---------- the poster OpenAI draws whole ----------
+const ICON = fs.readFileSync(new URL('../public/icon-192.png', import.meta.url));
+const goodRead = { home_team: 'SL BENFICA', away_team: 'SC BRAGA', date: 'HOJE, 15/12', time: '20:00', odds_1: '1.41', odds_x: '5.10', odds_2: '6.90', form_home: 'V V E', form_away: 'D', goals_home: '5 | 2', goals_away: '0 | 1', has_18_plus: true };
+const aiInsights = { form: { home: { games: [{ result: 'W', score: '2-0', home: true }, { result: 'W', score: '1-2', home: false }, { result: 'D', score: '1-1', home: true }] }, away: { games: [{ result: 'L', score: '0-1', home: true }] } } };
+
+test('AI poster: drawn by OpenAI with the exact data and the crests as references, read back and checked — then it can be approved', async () => {
+  const { db, igc, game, answer, imageCalls, readCalls, meta } = setup({ design: 'ai', art: ICON, read: goodRead, insights: aiInsights, badges: { home: 'https://badges.test/a.png', away: 'https://badges.test/b.png' } });
+  const id = game('SL Benfica', 'SC Braga', 'Portugal. Liga Portugal', 9);
+  answer({ analysis: 'x', posts: [{ event_id: id, reason: 'r', caption: caption('SL Benfica', 'SC Braga') }] });
+  const run = await igc.analyse();
+  assert.equal(run.created, 1, run.analysis);
+  const prompt = imageCalls[0].prompt;
+  for (const t of ['"LIGA PORTUGAL"', '"SL BENFICA"', '"SC BRAGA"', '"HOJE, 15/12"', '"20:00"', '"1.41"', '"5.10"', '"6.90"', '"V", "V", "E"', 'Golos: 5 | Sofridos: 2', '"APOSTAS COM RESPONSABILIDADE"', '"18+"', 'fictional footballers']) {
+    assert.ok(prompt.includes(t), `prompt has ${t}`);
+  }
+  assert.match(prompt, /copied faithfully from the reference images/);
+  assert.equal(imageCalls[0].references.length, 2);
+  assert.equal(imageCalls[0].quality, 'high');
+  assert.equal(readCalls.length, 1);
+  assert.equal(readCalls[0].user[1].type, 'image_url');
+  const post = db.prepare('SELECT id, verify, image FROM ig_posts').get();
+  assert.deepEqual(JSON.parse(post.verify), { ok: true, problems: [], attempts: 1, design: 'ai' });
+  const jpg = Buffer.from(post.image);
+  const sof = jpg.indexOf(Buffer.from([0xff, 0xc0]));
+  assert.equal(jpg.readUInt16BE(sof + 5), 1920); // placed whole on a 9:16 Story
+  const done = await igc.publish(post.id);
+  assert.equal(done.status, 'published');
+  assert.ok(meta.some((m) => m.path.endsWith('/media_publish')));
+  db.close();
+});
+
+test('AI poster with a wrong number: tried twice, kept with its problems, approval refused, can be redone', async () => {
+  const wrong = { ...goodRead, odds_1: '1.44' };
+  const { db, igc, game, answer, imageCalls, meta } = setup({ design: 'ai', art: ICON, read: wrong, insights: aiInsights });
+  const id = game('SL Benfica', 'SC Braga', 'Portugal. Liga Portugal', 9);
+  answer({ analysis: 'x', posts: [{ event_id: id, reason: 'r', caption: caption('SL Benfica', 'SC Braga') }] });
+  const run = await igc.analyse();
+  assert.equal(imageCalls.length, 2);
+  assert.match(run.analysis, /tentativa 2\) não confere — odd 1: mostra "1\.44" em vez de 1\.41/);
+  assert.match(imageCalls[0].prompt, /no club crests/); // no badges: no crests asked for (never invented)
+  const post = db.prepare('SELECT id, verify FROM ig_posts').get();
+  assert.equal(JSON.parse(post.verify).ok, false);
+  await assert.rejects(igc.publish(post.id), /não confere com os dados \(odd 1/);
+  assert.equal(meta.length, 0);
+  const again = await igc.redo(post.id);
+  assert.equal(again.status, 'pending');
+  assert.equal(db.prepare('SELECT status FROM ig_posts WHERE id = ?').get(post.id).status, 'stale');
+  db.close();
+});
+
+test('AI poster unavailable (no credit / no model access): our BET62 layout is used and the run says why', async () => {
+  const { db, igc, game, answer, drawn } = setup({ design: 'ai', art: new Error('OpenAI imagem 403: organization must be verified'), read: goodRead });
+  const id = game('SL Benfica', 'SC Braga', 'Portugal. Liga Portugal', 9);
+  answer({ analysis: 'x', posts: [{ event_id: id, reason: 'r', caption: caption('SL Benfica', 'SC Braga') }] });
+  const run = await igc.analyse();
+  assert.match(run.analysis, /cartaz IA indisponível \(OpenAI imagem 403: organization must be verified\) — usado o modelo BET62/);
+  assert.equal(drawn.length, 1);
+  assert.equal(JSON.parse(db.prepare('SELECT verify FROM ig_posts').get().verify).design, 'template');
+  db.close();
+});
+
+test('poster check: odds, time, date, teams, form, goals and 18+ must all match', async () => {
+  const { checkPoster, posterFacts } = await import('../server/igcontent.js');
+  const f = { league: 'LIGA PORTUGAL', home: 'SL BENFICA', away: 'SC BRAGA', day: 'HOJE, 15/12', time: '20:00', odds: { 1: '1.41', X: '5.10', 2: '6.90' }, formHome: 'VVE', formAway: 'D', goalsHome: { for: 5, against: 2 }, goalsAway: { for: 0, against: 1 } };
+  assert.deepEqual(checkPoster(goodRead, f), { ok: true, problems: [] });
+  assert.equal(checkPoster({ ...goodRead, odds_x: '5,10' }, f).ok, true); // a comma is the same number
+  const bad = checkPoster({ ...goodRead, time: '21:00', form_away: 'V', goals_home: '4 | 2', has_18_plus: false, away_team: 'SPORTING' }, f);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.problems.length, 5);
+  assert.equal(posterFacts({ ev: { competition: 'Inglaterra. Premier League', start_time: '2026-12-15T20:00:00Z' }, home: 'Arsenal', away: 'Chelsea', odds: { 1: 2, X: 3.4, 2: 3.6 } }, null, T0).league, 'PREMIER LEAGUE');
 });

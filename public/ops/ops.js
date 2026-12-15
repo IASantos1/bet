@@ -984,6 +984,8 @@ const igCard = (p, actions = '') => `<article class="card ig-post${p.format === 
       <p class="small muted">${esc(p.game.competition)} · ${esc(p.game.kickoff)}</p>
       <div class="ig-odds">${igOdds(p.game.odds)}</div>
       ${p.game.stats ? `<div class="ig-stats small">${igStats(p.game.stats)}</div>` : ''}
+      ${p.verify?.design === 'ai' ? (p.verify.ok ? `<div class="notice blue small">${ic('check', 15)}<div><b>Cartaz gerado pela IA · confere com os dados</b> (odds, hora, data, equipas, forma e 18+ lidos na imagem${p.verify.attempts > 1 ? `, ${p.verify.attempts}.ª tentativa` : ''}).</div></div>`
+        : `<div class="notice small">${ic('alert', 15)}<div><b>O cartaz não confere com os dados — não pode ser aprovado.</b><br>${(p.verify.problems || []).map(esc).join('<br>')}<br>Use "Gerar outra vez".</div></div>`) : ''}
       ${p.fresh && !p.fresh.ok ? `<div class="notice small">${ic('alert', 15)}<div>Já não está atual: ${esc(p.fresh.reason)}. Ao aprovar fica "desatualizada" e pode refazê-la.</div></div>` : ''}
       ${p.error ? `<p class="small ig-err">${esc(p.error)}</p>` : ''}
       <pre class="ig-caption">${esc(p.caption)}</pre>${p.format === 'story' ? '<p class="small muted">Os Stories não levam legenda no Instagram: este texto fica só como registo.</p>' : ''}
@@ -1004,15 +1006,17 @@ VIEWS.instagram = async () => {
   const head = `<div class="card"><div class="card-head"><h3>${ic('insta', 17)} @${esc(d.instagram.account || '—')}</h3><span class="grow"></span>
       <span class="pill ${c.enabled ? 'green' : ''}">${c.enabled ? 'Análises ligadas' : 'Análises desligadas'}</span>
       <span class="pill ${c.mode === 'auto' ? 'red' : 'blue'}">${c.mode === 'auto' ? 'Publicação AUTOMÁTICA' : 'Aprovação obrigatória'}</span></div>
-    <p class="lead">${c.enabled ? `Análises às ${esc(c.times.join(', '))} (hora de Lisboa)` : 'As análises automáticas estão desligadas'} · ${c.format === 'story' ? `Stories 9:16${c.aiArt ? ' com imagem IA' : ''}` : 'publicações 4:5 no feed'} · até ${c.postsPerRun} por análise · jogos nas próximas ${c.hoursAhead} h.</p>
+    <p class="lead">${c.enabled ? `Análises às ${esc(c.times.join(', '))} (hora de Lisboa)` : 'As análises automáticas estão desligadas'} · ${c.format === 'story' ? `Stories 9:16 · ${c.design === 'ai' ? 'cartaz gerado pela IA' : 'modelo BET62'}` : 'publicações 4:5 no feed'} · até ${c.postsPerRun} por análise · jogos nas próximas ${c.hoursAhead} h.</p>
     ${setup.length ? `<div class="notice">${ic('alert')}<div>${setup.map(esc).join('<br>')}</div></div>` : ''}
     ${d.running ? `<div class="notice blue">${ic('refresh')}<div><b>Análise a correr…</b> A gerar as imagens com IA (1–2 min). Esta página atualiza-se sozinha.</div></div>` : ''}
     <div class="row-actions"><button class="btn primary" data-act="ig-run"${d.openai && !d.running ? '' : ' disabled'}>${ic('bolt', 16)} Analisar agora</button></div></div>`;
   clearTimeout(S.igPoll);
   if (d.running) S.igPoll = setTimeout(() => { if (S.page === 'instagram') load(); }, 8000);
   const body = {
-    fila: () => (d.pending.length ? `<div class="ig-grid">${d.pending.map((p) => igCard(p, `<button class="btn primary" data-act="ig-approve" data-id="${p.id}">${ic('check', 16)} Aprovar e publicar</button>
-        <button class="btn" data-act="ig-edit" data-id="${p.id}">Editar legenda</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
+    fila: () => (d.pending.length ? `<div class="ig-grid">${d.pending.map((p) => igCard(p, p.verify && !p.verify.ok
+        ? `<button class="btn primary" data-act="ig-redo" data-id="${p.id}">${ic('refresh', 16)} Gerar outra vez</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`
+        : `<button class="btn primary" data-act="ig-approve" data-id="${p.id}">${ic('check', 16)} Aprovar e publicar</button>
+        <button class="btn" data-act="ig-redo" data-id="${p.id}">Gerar outra vez</button><button class="btn" data-act="ig-edit" data-id="${p.id}">Editar legenda</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
       : empty('insta', 'Nada à espera de aprovação')),
     problemas: () => (d.problems.length ? `<div class="ig-grid">${d.problems.map((p) => igCard(p, p.status === 'publishing' ? '' : `${p.status === 'failed' ? `<button class="btn primary" data-act="ig-retry" data-id="${p.id}">${ic('refresh', 16)} Repetir publicação</button>` : ''}
         <button class="btn" data-act="ig-redo" data-id="${p.id}">Refazer com odds atuais</button><button class="btn danger" data-act="ig-reject" data-id="${p.id}">Rejeitar</button>`)).join('')}</div>`
@@ -1034,9 +1038,10 @@ VIEWS.instagram = async () => {
           <label class="field"><span>Não publicar a menos de (min do início)</span><input name="minLeadMinutes" type="number" min="5" max="240" value="${esc(c.minLeadMinutes)}"></label>
           <label class="field"><span>Validade de uma publicação (horas)</span><input name="maxAgeHours" type="number" min="1" max="24" value="${esc(c.maxAgeHours)}"></label>
           <label class="field"><span>Modelo OpenAI (vazio = predefinido)</span><input name="model" maxlength="60" value="${esc(c.model)}" placeholder="gpt-4.1-mini"></label>
+          <label class="field"><span>Desenho do Story</span><select name="design"><option value="ai"${c.design === 'ai' ? ' selected' : ''}>Cartaz gerado pela IA (verificado contra os dados)</option><option value="template"${c.design === 'template' ? ' selected' : ''}>Modelo BET62 (texto desenhado pelo site)</option></select></label>
           <label class="field"><span>Formato</span><select name="format"><option value="story"${c.format === 'story' ? ' selected' : ''}>Story 9:16 (emblemas, estatísticas, imagem IA)</option><option value="feed"${c.format === 'feed' ? ' selected' : ''}>Publicação no feed 4:5</option></select></label>
           <label class="field"><span>Modelo de imagem (vazio = predefinido)</span><input name="imageModel" maxlength="60" value="${esc(c.imageModel)}" placeholder="gpt-image-1"></label>
-          <label class="check"><span class="switch"><input type="checkbox" name="aiArt"${c.aiArt ? ' checked' : ''}><i></i></span> Imagem gerada por IA (dois jogadores fictícios nas cores das equipas)</label></div>
+          <label class="check"><span class="switch"><input type="checkbox" name="aiArt"${c.aiArt ? ' checked' : ''}><i></i></span> No modelo BET62: fundo gerado por IA (dois jogadores fictícios)</label></div>
         <label class="field"><span>Modo de publicação</span><select name="mode"><option value="approval"${c.mode === 'approval' ? ' selected' : ''}>Aprovação obrigatória (recomendado)</option><option value="auto"${c.mode === 'auto' ? ' selected' : ''}>Automático: publica sem aprovação (só administrador técnico)</option></select></label>
         <div class="row-actions"><button class="btn primary">Guardar</button></div></form>`,
   };
@@ -1357,7 +1362,7 @@ const ACTS = {
     toast('Legenda guardada'); load();
   },
   async 'ig-redo'(el) {
-    toast('A refazer…', 'Novo banner e nova legenda com as odds de agora.');
+    toast('A gerar outra vez…', 'Novo cartaz e nova legenda com as odds de agora (pode demorar 1–2 min).');
     await api(A(`/ig-content/posts/${el.dataset.id}/redo`), { method: 'POST', body: {} });
     toast('Refeita', 'Está no separador "Para aprovar".'); S.tab.ig = 'fila'; load();
   },
@@ -1570,7 +1575,7 @@ const FORMS = {
     await api(A('/ig-content/config'), { method: 'POST', body: {
       enabled: form.enabled.checked, mode: d.mode, times: String(d.times || '').split(/[,;\s]+/).filter(Boolean),
       postsPerRun: d.postsPerRun, hoursAhead: d.hoursAhead, minLeadMinutes: d.minLeadMinutes, maxAgeHours: d.maxAgeHours, model: d.model,
-      format: d.format, imageModel: d.imageModel, aiArt: form.aiArt.checked,
+      format: d.format, imageModel: d.imageModel, aiArt: form.aiArt.checked, design: d.design,
     } });
     toast('Configuração guardada'); load();
   },

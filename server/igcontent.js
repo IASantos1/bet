@@ -22,7 +22,7 @@ import { houseKit } from './kits.js';
 import { nationalSides } from './nations.js';
 import { readableTeam } from './teamnames.js';
 import { teamPhoto } from '../public/teamphotos.js';
-import { renderBanner, renderStory, kickoffLabel } from './igbanner.js';
+import { renderBanner, renderStory, kickoffLabel, storyWhen, badgePng, storyFromPoster } from './igbanner.js';
 import { DEFAULT_OPENAI_MODEL, DEFAULT_IMAGE_MODEL } from './openai.js';
 
 const GRAPH = 'https://graph.facebook.com/v27.0';
@@ -39,7 +39,8 @@ export const IG_DEFAULTS = Object.freeze({
   maxAgeHours: 8,
   model: '',
   format: 'story', // 'story' (9:16, Instagram Stories) | 'feed' (4:5 post)
-  aiArt: true, // the scene behind a Story drawn by OpenAI (two fictional players); off = the stadium
+  design: 'ai', // 'ai': OpenAI draws the whole poster (then checked against the data) | 'template': our layout
+  aiArt: true, // template design: the scene behind it drawn by OpenAI (two fictional players); off = the stadium
   imageModel: '',
 });
 
@@ -63,6 +64,7 @@ export function igConfig(db) {
   c.model = typeof c.model === 'string' ? c.model.trim().slice(0, 60) : '';
   c.imageModel = typeof c.imageModel === 'string' ? c.imageModel.trim().slice(0, 60) : '';
   c.format = c.format === 'feed' ? 'feed' : 'story';
+  c.design = c.design === 'template' ? 'template' : 'ai';
   c.aiArt = c.aiArt !== false;
   c.enabled = !!c.enabled;
   return c;
@@ -71,7 +73,7 @@ export function saveIgConfig(db, input, { canAuto = false } = {}) {
   const cur = igConfig(db);
   const next = { ...cur };
   for (const k of ['enabled', 'aiArt']) if (input?.[k] !== undefined) next[k] = !!input[k];
-  for (const k of ['postsPerRun', 'hoursAhead', 'minLeadMinutes', 'maxAgeHours', 'model', 'format', 'imageModel']) if (input?.[k] !== undefined) next[k] = input[k];
+  for (const k of ['postsPerRun', 'hoursAhead', 'minLeadMinutes', 'maxAgeHours', 'model', 'format', 'imageModel', 'design']) if (input?.[k] !== undefined) next[k] = input[k];
   if (Array.isArray(input?.times)) next.times = input.times;
   if (input?.mode !== undefined) {
     if (input.mode === 'auto' && cur.mode !== 'auto' && !canAuto) {
@@ -151,9 +153,22 @@ export function compactStats(ins, ev) {
   const same = (a, b) => { const x = fold(a); const y = fold(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
   const rows = Array.isArray(ins.standings?.rows) ? ins.standings.rows : [];
   const row = (name) => { const r = rows.find((t) => same(t.team, name)); return r && Number.isFinite(r.position) ? { position: r.position, points: Number.isFinite(r.points) ? r.points : null } : null; };
+  // Goals scored / conceded in those five games, from their scores ("2-1": home side first).
+  const goals = (f) => {
+    const games = Array.isArray(f?.games) ? f.games.slice(0, 5) : [];
+    let gf = 0; let ga = 0; let n = 0;
+    for (const g of games) {
+      const [a, b] = String(g.score || '').split(/\s*[-:]\s*/).map(Number);
+      if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+      gf += g.home === false ? b : a; ga += g.home === false ? a : b; n += 1;
+    }
+    return n === games.length && n > 0 ? { for: gf, against: ga } : null;
+  };
   const out = {};
   const fh = form(ins.form?.home); const fa = form(ins.form?.away);
   if (fh.length || fa.length) out.form = { home: fh, away: fa };
+  const gh = goals(ins.form?.home); const gaw = goals(ins.form?.away);
+  if (gh || gaw) out.goals = { home: gh, away: gaw };
   const th = row(ev.home); const ta = row(ev.away);
   if (th || ta) out.table = { home: th, away: ta };
   if (ins.h2h?.total) out.h2h = { total: ins.h2h.total, homeWins: ins.h2h.homeWins, draws: ins.h2h.draws, awayWins: ins.h2h.awayWins };
@@ -185,11 +200,83 @@ export function artPrompt(homeKit, awayKit) {
   const h = kitWords(homeKit) || 'a light-coloured shirt';
   const a = kitWords(awayKit) || 'a dark-coloured shirt';
   return [
-    'Cinematic photorealistic football advertising image, vertical format, night match in a huge packed stadium with dramatic floodlights, light haze and lens flares.',
-    `Two fictional footballers (invented people, not resembling any real player) fight for the ball in a dynamic duel: on the left a player wearing ${h}, on the right a player wearing ${a}.`,
-    'Plain kits with no club badges, no logos, no sponsors, no numbers, no names. Absolutely no text, letters or numbers anywhere in the image.',
-    'The players fill the upper and middle part of the frame; the lower third is darker grass and shadow. Epic, high contrast, shallow depth of field, sports-campaign look.',
+    'Premium football match-day poster artwork, vertical, photorealistic, cinematic sports-campaign style.',
+    `Two different fictional professional footballers (invented people, not resembling any real player or celebrity), heroic low-angle portraits from the chest up, standing side by side and slightly turned towards each other, confident serious expressions looking into the distance: the one on the left wears ${h}, the one on the right wears ${a}.`,
+    'Behind them a huge packed stadium at night with blue floodlights, light beams, haze, sparkles and bokeh.',
+    'Plain shirts with no club badges, no crests, no logos, no sponsors, no numbers, no names. Absolutely no text, letters, numbers or logos anywhere in the image.',
+    'The two players occupy the upper 60% of the frame; the lower 40% fades into dark stadium and grass, left clear for graphics. Dramatic rim lighting, high contrast, ultra detailed.',
   ].join(' ');
+}
+
+// ---------- the poster OpenAI draws whole ----------
+const LETTER = { W: 'V', D: 'E', L: 'D' };
+const upPt = (t) => String(t || '').toLocaleUpperCase('pt-PT');
+/** Everything the poster must show, exactly: the texts OpenAI writes and the check reads back. */
+export function posterFacts(cand, stats, now = Date.now()) {
+  const comp = String(cand.ev.competition || '');
+  const cut = comp.indexOf('. ');
+  const { day, time } = storyWhen(cand.ev.start_time, now);
+  return {
+    league: upPt(cut > 0 ? comp.slice(cut + 2) : comp), home: upPt(cand.home), away: upPt(cand.away), day, time,
+    odds: { 1: cand.odds[1].toFixed(2), X: cand.odds.X.toFixed(2), 2: cand.odds[2].toFixed(2) },
+    formHome: (stats?.form?.home || []).map((r) => LETTER[r]).join(''), formAway: (stats?.form?.away || []).map((r) => LETTER[r]).join(''),
+    goalsHome: stats?.goals?.home || null, goalsAway: stats?.goals?.away || null,
+  };
+}
+/** The prompt for the full poster (the reference pictures: 1st the home crest, 2nd the away crest, when given). */
+export function posterPrompt(f, { homeKit, awayKit, crests = false } = {}) {
+  const kitH = kitWords(homeKit) || 'a light-coloured shirt';
+  const kitA = kitWords(awayKit) || 'a dark-coloured shirt';
+  const formLine = (team, form, g) => (form ? `a card titled "ÚLTIMOS 5 JOGOS" with "${team}" under it and exactly ${form.length} round badges reading, left to right, ${form.split('').map((x) => `"${x}"`).join(', ')} (green for "V", amber for "E", red for "D")${g ? `, and below "Golos: ${g.for} | Sofridos: ${g.against}"` : ''}` : null);
+  const cards = [formLine(f.home, f.formHome, f.goalsHome), formLine(f.away, f.formAway, f.goalsAway)].filter(Boolean);
+  return [
+    'Design a premium vertical football match-day poster for the sports-betting brand BET62, for an Instagram Story (portrait 2:3). Photorealistic, cinematic, top-tier sports-campaign look: night stadium full of fans, blue floodlights, light beams, sparkles, metallic silver bold italic typography, thin gold frames.',
+    `Two fictional footballers (invented people — they must not resemble any real player or celebrity), heroic chest-up portraits in the upper half, left one wearing ${kitH}, right one wearing ${kitA}; plain shirts with no badges, sponsors or numbers.`,
+    'Layout from top to bottom, with every text written EXACTLY as given inside quotes (Portuguese, same digits, same punctuation) and no other words or numbers anywhere:',
+    `1) at the top the competition name "${f.league}" in big metallic letters (no official competition logo);`,
+    crests ? '2) in the middle the two club crests, copied faithfully from the reference images (first image = left/home club, second image = right/away club), with a large metallic "VS" between them;'
+      : '2) in the middle a large metallic "VS" between the two players (no club crests);',
+    `3) the team names in huge bold italic capitals on two lines: "${f.home}" and "${f.away}";`,
+    `4) a dark band with a calendar icon and "${f.day}", a divider, a clock icon and "${f.time}";`,
+    `5) a gold-framed odds panel with three columns labelled "1", "X", "2" showing exactly "${f.odds[1]}", "${f.odds.X}", "${f.odds[2]}";`,
+    cards.length ? `6) ${cards.join('; and ')};` : '',
+    '7) at the bottom the logo "BET62" in heavy italic letters ("BET" metallic white, "62" bright green #7CFF6B), under it "APOSTAS COM RESPONSABILIDADE", and a round "18+" badge on the right, with gold diagonal stripes in the corners.',
+    'Keep all texts large, sharp and fully inside the frame. No other logos, no sponsors, no watermarks, no extra text.',
+  ].filter(Boolean).join(' ');
+}
+
+const READ_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  required: ['home_team', 'away_team', 'date', 'time', 'odds_1', 'odds_x', 'odds_2', 'form_home', 'form_away', 'goals_home', 'goals_away', 'has_18_plus'],
+  properties: {
+    home_team: { type: 'string' }, away_team: { type: 'string' }, date: { type: 'string' }, time: { type: 'string' },
+    odds_1: { type: 'string' }, odds_x: { type: 'string' }, odds_2: { type: 'string' },
+    form_home: { type: 'string' }, form_away: { type: 'string' }, goals_home: { type: 'string' }, goals_away: { type: 'string' },
+    has_18_plus: { type: 'boolean' },
+  },
+};
+/** What the poster shows (as read back) against what it must show: { ok, problems }. */
+export function checkPoster(read, f) {
+  const problems = [];
+  const num = (v) => String(v || '').replace(',', '.').replace(/[^\d.]/g, '');
+  for (const [k, label] of [['1', 'odd 1'], ['X', 'odd X'], ['2', 'odd 2']]) {
+    const got = num(read[`odds_${k.toLowerCase()}`]);
+    if (got !== f.odds[k]) problems.push(`${label}: mostra "${read[`odds_${k.toLowerCase()}`] || '—'}" em vez de ${f.odds[k]}`);
+  }
+  if (num(read.time).replace('.', ':') !== f.time.replace(':', '') && String(read.time || '').replace(/\s/g, '').replace('h', ':') !== f.time) problems.push(`hora: "${read.time || '—'}" em vez de ${f.time}`);
+  const dm = f.day.split(', ')[1];
+  if (!String(read.date || '').includes(dm)) problems.push(`data: "${read.date || '—'}" em vez de ${f.day}`);
+  const same = (a, b) => { const x = fold(a); const y = fold(b); return !!x && (x === y || x.includes(y) || y.includes(x)); };
+  if (!same(read.home_team, f.home)) problems.push(`equipa da casa: "${read.home_team || '—'}"`);
+  if (!same(read.away_team, f.away)) problems.push(`equipa de fora: "${read.away_team || '—'}"`);
+  const letters = (v) => String(v || '').toUpperCase().replace(/[^VED]/g, '');
+  if (f.formHome && letters(read.form_home) !== f.formHome) problems.push(`forma ${f.home}: "${read.form_home || '—'}" em vez de ${f.formHome}`);
+  if (f.formAway && letters(read.form_away) !== f.formAway) problems.push(`forma ${f.away}: "${read.form_away || '—'}" em vez de ${f.formAway}`);
+  const goals = (v) => (String(v || '').match(/\d+/g) || []).join('-');
+  if (f.goalsHome && goals(read.goals_home) !== `${f.goalsHome.for}-${f.goalsHome.against}`) problems.push(`golos ${f.home}: "${read.goals_home || '—'}"`);
+  if (f.goalsAway && goals(read.goals_away) !== `${f.goalsAway.for}-${f.goalsAway.against}`) problems.push(`golos ${f.away}: "${read.goals_away || '—'}"`);
+  if (!read.has_18_plus) problems.push('falta o 18+');
+  return { ok: problems.length === 0, problems };
 }
 
 /** A badge URL (https) downloaded and turned into a data: URI the banner can embed, or null. */
@@ -294,6 +381,38 @@ export function createIgContent(db, {
     if (cfg.format === 'feed') return { image: render(base, { now: now() }), artModel: null };
     const badges = badgesOf(cand.ev) || {};
     const [homeLogo, awayLogo, stats] = await Promise.all([badgeData(badges.home, fetchImpl), badgeData(badges.away, fetchImpl), statsOf(cand)]);
+    // The whole poster drawn by OpenAI, then read back and checked against the data (2 tries).
+    if (cfg.design === 'ai' && openai?.image) {
+      const facts = posterFacts(cand, stats, now());
+      const refs = [badgePng(homeLogo), badgePng(awayLogo)];
+      const crests = !!(refs[0] && refs[1]);
+      const prompt = posterPrompt(facts, { homeKit, awayKit, crests });
+      let last = null;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const r = await openai.image({ prompt, model: cfg.imageModel || DEFAULT_IMAGE_MODEL, quality: 'high',
+            references: crests ? [{ png: refs[0], name: 'home-crest.png' }, { png: refs[1], name: 'away-crest.png' }] : [] });
+          let verify;
+          try {
+            const { data } = await openai.json({
+              system: 'You read posters. Transcribe exactly what is written on this football poster; never correct or guess — if something is not visible, answer an empty string.',
+              user: [{ type: 'text', text: 'Read the poster: home team (left/first), away team, the date text, the time, the three odds under "1", "X", "2", the five form letters of each team in order (V/E/D), each team\'s "Golos | Sofridos" numbers, and whether "18+" is shown.' },
+                { type: 'image_url', image_url: { url: `data:image/png;base64,${r.png.toString('base64')}` } }],
+              schema: READ_SCHEMA, name: 'poster_read', model: cfg.model || openai.model || DEFAULT_OPENAI_MODEL,
+            });
+            verify = checkPoster(data, facts);
+          } catch (err) { verify = { ok: false, problems: [`não foi possível verificar o cartaz (${String(err?.message || err).slice(0, 120)})`] }; }
+          last = { image: storyFromPoster(r.png), artModel: r.model, verify: { ...verify, attempts: attempt, design: 'ai' } };
+          if (verify.ok) return last;
+          notes.push(`${cand.home} - ${cand.away}: cartaz IA (tentativa ${attempt}) não confere — ${verify.problems.join('; ')}`);
+        } catch (err) {
+          notes.push(`${cand.home} - ${cand.away}: cartaz IA indisponível (${String(err?.message || err).slice(0, 160)}) — usado o modelo BET62`);
+          break;
+        }
+      }
+      if (last) return last; // shown with its problems; approval is blocked until it is redone
+      return { image: renderStoryImpl({ ...base, homeLogo, awayLogo, stats }, { now: now() }), artModel: null, verify: { ok: true, design: 'template', problems: [] } };
+    }
     let art = null; let artModel = null;
     if (cfg.aiArt && openai?.image) {
       try {
@@ -302,17 +421,17 @@ export function createIgContent(db, {
       } catch (err) { notes.push(`${cand.home} - ${cand.away}: imagem IA indisponível (${String(err?.message || err).slice(0, 160)}) — usado o fundo do estádio`); }
     }
     if (!homeLogo || !awayLogo) notes.push(`${cand.home} - ${cand.away}: ${!homeLogo && !awayLogo ? 'sem emblemas' : 'sem emblema de uma equipa'} (mostrada a camisola)`);
-    return { image: renderStoryImpl({ ...base, art, homeLogo, awayLogo, stats }, { now: now() }), artModel };
+    return { image: renderStoryImpl({ ...base, art, homeLogo, awayLogo, stats }, { now: now() }), artModel, verify: { ok: true, design: 'template', problems: [] } };
   }
 
   async function makePost({ runId, cand, caption, reason, model, notes = [] }) {
     const cfg = igConfig(db);
-    const { image, artModel } = await drawPost(cand, cfg, notes);
+    const { image, artModel, verify = null } = await drawPost(cand, cfg, notes);
     const snap = snapshotOf(cand);
     try {
-      const { lastInsertRowid } = db.prepare(`INSERT INTO ig_posts (run_id, event_id, dedupe_key, status, caption, reason, model, snapshot, image, image_key, format, created_at, updated_at)
-        VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(runId, cand.ev.id, cand.key, caption, reason || null, [model, artModel].filter(Boolean).join(' + ') || null,
-        JSON.stringify(snap), image, randomBytes(18).toString('hex'), cfg.format, at(), at());
+      const { lastInsertRowid } = db.prepare(`INSERT INTO ig_posts (run_id, event_id, dedupe_key, status, caption, reason, model, snapshot, image, image_key, format, verify, created_at, updated_at)
+        VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(runId, cand.ev.id, cand.key, caption, reason || null, [model, artModel].filter(Boolean).join(' + ') || null,
+        JSON.stringify(snap), image, randomBytes(18).toString('hex'), cfg.format, verify ? JSON.stringify(verify) : null, at(), at());
       const id = Number(lastInsertRowid);
       note('criada', { run: runId, post: id, detail: `${cand.home} - ${cand.away}` });
       return id;
@@ -442,6 +561,9 @@ export function createIgContent(db, {
     const post = postRow(id);
     if (!post) throw Object.assign(new Error('Publicação não encontrada.'), { status: 404 });
     if (!['pending', 'failed'].includes(post.status)) throw Object.assign(new Error(`Esta publicação está "${post.status}".`), { status: 409 });
+    // A poster OpenAI drew that did not match the data (an odd, the time, a team…) is never published.
+    const verify = post.verify ? JSON.parse(post.verify) : null;
+    if (verify && !verify.ok) throw Object.assign(new Error(`O cartaz não confere com os dados (${(verify.problems || []).join('; ')}). Refaça-o.`), { status: 409 });
     const fresh = freshness(post);
     if (!fresh.ok) {
       setPost(id, { status: 'stale', error: fresh.reason });
@@ -561,8 +683,9 @@ export function createIgContent(db, {
   /** An outdated / failed post redone with today's prices: a new analysis for that game alone (fresh banner + caption). */
   async function redo(id, { actor = null } = {}) {
     const post = postRow(id);
-    if (!post || !['stale', 'failed'].includes(post.status)) throw Object.assign(new Error('Só se refaz uma publicação desatualizada ou falhada.'), { status: 409 });
-    if (post.status === 'failed') { setPost(id, { status: 'stale' }); }
+    const badCheck = post?.status === 'pending' && post.verify && !JSON.parse(post.verify).ok;
+    if (!post || (!['stale', 'failed'].includes(post.status) && !badCheck)) throw Object.assign(new Error('Só se refaz uma publicação desatualizada, falhada ou com o cartaz errado.'), { status: 409 });
+    if (post.status !== 'stale') { setPost(id, { status: 'stale', error: badCheck ? 'Cartaz refeito (não conferia com os dados).' : post.error }); }
     const cfg = igConfig(db);
     const cand = candidates({ ...cfg, minLeadMinutes: Math.max(0, cfg.minLeadMinutes - 30) }).find((c) => c.ev.id === post.event_id);
     if (!cand) throw Object.assign(new Error('O jogo já não pode ser publicado (começou, mudou ou o 1X2 está fechado).'), { status: 409 });
@@ -631,6 +754,7 @@ export function createIgContent(db, {
       image: `/api/admin/ig-content/posts/${p.id}/image`, permalink: p.permalink, mediaId: p.media_id, attempts: p.attempts, error: p.error,
       decidedBy: p.decided_by, decidedAt: p.decided_at, publishedAt: p.published_at, createdAt: p.created_at,
       fresh: withFresh && p.status === 'pending' ? freshness(p) : undefined,
+      verify: p.verify ? JSON.parse(p.verify) : null,
     };
   };
   function overview() {

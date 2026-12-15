@@ -2,6 +2,7 @@
 // answered as JSON that must match the given schema (structured outputs), so the caller gets data, not prose.
 const API = 'https://api.openai.com/v1/chat/completions';
 const IMAGES = 'https://api.openai.com/v1/images/generations';
+const EDITS = 'https://api.openai.com/v1/images/edits';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4.1-mini';
 export const DEFAULT_IMAGE_MODEL = 'gpt-image-1';
 
@@ -10,7 +11,10 @@ export function createOpenAI({ apiKey, model = DEFAULT_OPENAI_MODEL, fetchImpl =
   return Object.freeze({
     enabled: !!key,
     model,
-    /** { data, model } — `schema` is a JSON schema for the answer; throws with OpenAI's own message on failure. */
+    /**
+     * { data, model } — `schema` is a JSON schema for the answer; throws with OpenAI's own message on failure. `user` is
+     * the text, or a list of content parts ({ type: 'text' } / { type: 'image_url' }) to have a picture read.
+     */
     async json({ system, user, schema, name = 'answer', model: use = model }) {
       if (!key) throw new Error('OPENAI_API_KEY em falta no Railway.');
       const ctl = new AbortController();
@@ -38,13 +42,19 @@ export function createOpenAI({ apiKey, model = DEFAULT_OPENAI_MODEL, fetchImpl =
       try { return { data: JSON.parse(msg?.content || ''), model: body.model || use }; } catch { throw new Error('A OpenAI devolveu uma resposta que não é JSON.'); }
     },
     /** One generated picture: { png: Buffer, model }. Vertical 1024×1536 by default. */
-    async image({ prompt, model: use = DEFAULT_IMAGE_MODEL, size = '1024x1536', quality = 'medium' }) {
+    async image({ prompt, model: use = DEFAULT_IMAGE_MODEL, size = '1024x1536', quality = 'medium', references = [] }) {
       if (!key) throw new Error('OPENAI_API_KEY em falta no Railway.');
       const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), Math.max(timeoutMs, 150_000));
+      const timer = setTimeout(() => ctl.abort(), Math.max(timeoutMs, 240_000));
       let res;
       try {
-        res = await fetchImpl(IMAGES, {
+        // With reference pictures (the clubs' badges) the edits endpoint takes them as image[] files.
+        if (references.length) {
+          const form = new FormData();
+          form.append('model', use); form.append('prompt', prompt); form.append('size', size); form.append('quality', quality); form.append('n', '1');
+          references.forEach((r, i) => form.append('image[]', new Blob([r.png], { type: 'image/png' }), r.name || `ref-${i}.png`));
+          res = await fetchImpl(EDITS, { method: 'POST', signal: ctl.signal, headers: { Authorization: `Bearer ${key}` }, body: form });
+        } else res = await fetchImpl(IMAGES, {
           method: 'POST',
           signal: ctl.signal,
           headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },

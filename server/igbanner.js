@@ -134,10 +134,25 @@ const ordinal = (n) => `${n}.º`;
 /** An image given as a data: URI (generated art, a downloaded badge); anything else is ignored. */
 const dataUri = (u) => (typeof u === 'string' && /^data:image\/(png|jpeg|svg\+xml|gif);base64,[A-Za-z0-9+/=]+$/.test(u) ? u : null);
 
+/** "HOJE, 21/04" / "AMANHÃ, 22/04" / "SÁB., 25/04" and "21:00", in Lisbon time. */
+export function storyWhen(iso, now = Date.now()) {
+  const tz = 'Europe/Lisbon';
+  const day = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+  const t = new Date(iso).getTime();
+  const dm = new Intl.DateTimeFormat('pt-PT', { timeZone: tz, day: '2-digit', month: '2-digit' }).format(new Date(t));
+  const hm = new Intl.DateTimeFormat('pt-PT', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(t));
+  const word = day(t) === day(now) ? 'HOJE' : day(t) === day(now + 86_400_000) ? 'AMANHÃ'
+    : new Intl.DateTimeFormat('pt-PT', { timeZone: tz, weekday: 'short' }).format(new Date(t)).toUpperCase();
+  return { day: `${word}, ${dm}`, time: hm };
+}
+
 /**
- * The Story SVG. `game` as for the feed banner, plus: art (data: URI of the generated scene), homeLogo / awayLogo
- * (data: URIs), stats { form: { home: ['W','D',…], away }, table: { home: { position, points }, away }, h2h: { total,
- * homeWins, draws, awayWins } } — each part drawn only when it is there. Every word and number comes from `game`.
+ * The Story SVG — a match-day poster: the generated scene full-bleed (two fictional players), the competition,
+ * both club badges with a metallic VS, the names in big italic capitals, date and time, the 1X2 in a gold frame,
+ * each side's last five (with goals scored / conceded) and the table / head-to-head, then BET62 and 18+.
+ * `game`: competition, home, away, startTime, odds { 1, X, 2 }, art / homeLogo / awayLogo (data: URIs),
+ * homeKit / awayKit, stats { form, goals, table, h2h }. Each part is drawn only with its data; every word and number
+ * comes from `game`.
  */
 export function storySvg(game, { now = Date.now() } = {}) {
   const W = STORY_W; const H = STORY_H;
@@ -145,78 +160,127 @@ export function storySvg(game, { now = Date.now() } = {}) {
   const bg = art || pictureUri(game.photo) || pictureUri('img/banner-stadium.jpg');
   const home = String(game.home || ''); const away = String(game.away || '');
   const st = game.stats || {};
-  const logo = (uri, cx, cy, kit, id) => (dataUri(uri)
-    ? `<circle cx="${cx}" cy="${cy}" r="96" fill="#ffffff" fill-opacity=".96"/><image href="${dataUri(uri)}" x="${cx - 70}" y="${cy - 70}" width="140" height="140" preserveAspectRatio="xMidYMid meet"/>`
-    : shirt(id, kit, cx - 95, cy - 92, 0.95));
-  const nameSize = (t) => Math.max(34, Math.min(58, Math.floor(430 / (0.56 * Math.max(1, t.length)))));
+  const up = (t) => String(t).toLocaleUpperCase('pt-PT');
+  // Competition: "Portugal. Liga Portugal" → a small country line and the league in big letters.
+  const comp = String(game.competition || '');
+  const cut = comp.indexOf('. ');
+  const country = cut > 0 ? comp.slice(0, cut) : '';
+  const league = cut > 0 ? comp.slice(cut + 2) : comp;
+  const fitSize = (text, max, width, k = 0.62) => Math.max(40, Math.min(max, Math.floor(width / (k * Math.max(1, String(text).length)))));
+  const { day, time } = storyWhen(game.startTime, now);
+  const metal = 'url(#metal)';
+  const italic = (x, y, inner) => `<g transform="translate(${x} ${y}) skewX(-9)">${inner}</g>`;
+  const bigText = (x, y, text, size, fill = metal, anchor = 'middle', extra = '') => italic(x, y,
+    `<text x="0" y="0" text-anchor="${anchor}" font-family="Fredoka" font-weight="700" font-size="${size}" fill="${fill}" stroke="#0a0f18" stroke-opacity=".55" stroke-width="${Math.max(2, size / 26)}" paint-order="stroke"${extra}>${esc(text)}</text>`);
+  const crest = (uri, cx, cy, kit, id) => (dataUri(uri)
+    ? `<circle cx="${cx}" cy="${cy}" r="132" fill="url(#halo)"/><image href="${dataUri(uri)}" x="${cx - 105}" y="${cy - 105}" width="210" height="210" preserveAspectRatio="xMidYMid meet"/>`
+    : `<circle cx="${cx}" cy="${cy}" r="132" fill="url(#halo)"/>${shirt(id, kit, cx - 100, cy - 98, 1)}`);
+  // Odds: one gold frame, three columns.
   const odds = [['1', game.odds?.['1']], ['X', game.odds?.X], ['2', game.odds?.['2']]];
-  const oddBox = (i, [code, o]) => {
-    const x = 70 + i * 320;
-    return `<rect x="${x}" y="1100" width="300" height="140" rx="28" fill="#0b1018" fill-opacity=".92" stroke="#7cff6b" stroke-opacity="${code === 'X' ? '.18' : '.35'}" stroke-width="2"/>
-      <text x="${x + 150}" y="1145" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="28" fill="#aab4c0">${code === 'X' ? 'Empate' : code === '1' ? esc(home.length > 14 ? '1' : home) : esc(away.length > 14 ? '2' : away)}</text>
-      <text x="${x + 150}" y="1215" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="64" fill="#ffc83d">${esc(fmtOdds(o))}</text>`;
+  const oddsY = 1162;
+  const oddsSvg = `<rect x="60" y="${oddsY}" width="${W - 120}" height="150" rx="26" fill="#070b12" fill-opacity=".86" stroke="url(#gold)" stroke-width="4"/>
+    <path d="M${60 + (W - 120) / 3} ${oddsY + 18}v114M${60 + (2 * (W - 120)) / 3} ${oddsY + 18}v114" stroke="#f5c542" stroke-opacity=".55" stroke-width="2"/>
+    ${odds.map(([c, o], i) => {
+      const cx = 60 + ((W - 120) / 3) * (i + 0.5);
+      return `<text x="${cx}" y="${oddsY + 46}" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="36" fill="#f5c542">${c}</text>${bigText(cx, oddsY + 124, fmtOdds(o), 80)}`;
+    }).join('')}`;
+  // Last five, one card per side.
+  const FORM_FILL = { W: '#1fae55', D: '#e8a317', L: '#d3263f' };
+  const card = (x, side, name) => {
+    const list = Array.isArray(st.form?.[side]) ? st.form[side].slice(0, 5) : [];
+    if (!list.length) return '';
+    const g = st.goals?.[side];
+    const w = (W - 120 - 24) / 2;
+    const short = up(name).length > 16 ? up(name).slice(0, 15) + '…' : up(name);
+    const startX = x + w / 2 - ((list.length - 1) * 66) / 2;
+    return `<rect x="${x}" y="1330" width="${w}" height="${g ? 196 : 162}" rx="24" fill="#070b12" fill-opacity=".86" stroke="url(#gold)" stroke-width="3"/>
+      <text x="${x + w / 2}" y="1372" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="27" fill="#ffffff">ÚLTIMOS 5 JOGOS</text>
+      <text x="${x + w / 2}" y="1406" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="29" fill="#f5c542">${esc(short)}</text>
+      ${list.map((r, i) => `<circle cx="${startX + i * 66}" cy="1452" r="26" fill="${FORM_FILL[r] || '#5b6470'}" stroke="#ffffff" stroke-opacity=".35" stroke-width="2"/>
+        <text x="${startX + i * 66}" y="1463" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="29" fill="#ffffff">${FORM_LETTER[r] || '?'}</text>`).join('')}
+      ${g ? `<text x="${x + w / 2}" y="1510" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="26" fill="#e6ebf1">Golos: ${g.for}  |  Sofridos: ${g.against}</text>` : ''}`;
   };
-  // Stats rows (only those with data).
-  const rows = [];
-  const form = (list, x) => (Array.isArray(list) ? list.slice(0, 5) : []).map((r, i) => `<circle cx="${x + i * 46}" cy="0" r="19" fill="${FORM_COLOUR[r] || '#5b6470'}"/>
-      <text x="${x + i * 46}" y="9" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="22" fill="#0b1018">${FORM_LETTER[r] || '?'}</text>`).join('');
-  if (st.form?.home?.length || st.form?.away?.length) {
-    rows.push(['Últimos 5 jogos', `<g>${form(st.form.home, 112)}</g>`, `<g>${form(st.form.away, W - 112 - 4 * 46)}</g>`]);
-  }
-  if (st.table?.home || st.table?.away) {
-    const t = (r) => (r ? `${ordinal(r.position)}${Number.isFinite(r.points) ? ` · ${r.points} pts` : ''}` : '—');
-    rows.push(['Classificação', `<text x="90" y="11" font-family="Fredoka" font-weight="700" font-size="34" fill="#ffffff">${esc(t(st.table.home))}</text>`,
-      `<text x="${W - 90}" y="11" text-anchor="end" font-family="Fredoka" font-weight="700" font-size="34" fill="#ffffff">${esc(t(st.table.away))}</text>`]);
-  }
-  if (st.h2h?.total) {
-    rows.push([`Confronto direto (${st.h2h.total} jogos)`,
-      `<text x="90" y="11" font-family="Fredoka" font-weight="700" font-size="34" fill="#ffffff">${st.h2h.homeWins} V</text>`,
-      `<text x="${W - 90}" y="11" text-anchor="end" font-family="Fredoka" font-weight="700" font-size="34" fill="#ffffff">${st.h2h.awayWins} V</text>
-       <text x="${W / 2}" y="11" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="34" fill="#cfd6df">${st.h2h.draws} E</text>`]);
-  }
-  const statsTop = 1270;
-  const statsH = rows.length ? 34 + rows.length * 96 : 0;
-  const statsSvg = rows.length ? `<rect x="50" y="${statsTop}" width="${W - 100}" height="${statsH}" rx="28" fill="#0b1018" fill-opacity=".9" stroke="#ffffff" stroke-opacity=".1" stroke-width="2"/>
-    ${rows.map(([label, left, right], i) => {
-      const y = statsTop + 52 + i * 96;
-      return `<text x="${W / 2}" y="${y}" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="22" fill="#7cff6b" letter-spacing="1">${esc(label.toUpperCase())}</text>
-        <g transform="translate(0 ${y + 38})">${left}${right}</g>`;
-    }).join('')}` : '';
-  const footY = Math.max(1290, statsTop + statsH + 44);
+  const cards = `${card(60, 'home', home)}${card(60 + (W - 120 - 24) / 2 + 24, 'away', away)}`;
+  const cardsBottom = st.form?.home?.length || st.form?.away?.length ? (st.goals ? 1526 : 1492) : 1312;
+  // Table and head-to-head (real data only), where the example has its news.
+  const facts = [];
+  const pos = (r) => (r ? `${r.position}.º${Number.isFinite(r.points) ? ` (${r.points} pts)` : ''}` : '—');
+  if (st.table?.home || st.table?.away) facts.push(['CLASSIFICAÇÃO', `${home} ${pos(st.table.home)}  ·  ${away} ${pos(st.table.away)}`]);
+  if (st.h2h?.total) facts.push([`CONFRONTO DIRETO (${st.h2h.total} JOGOS)`, `${home} ${st.h2h.homeWins} V  ·  ${st.h2h.draws} E  ·  ${away} ${st.h2h.awayWins} V`]);
+  const factsY = cardsBottom + 18;
+  const factsSvg = facts.length ? `<rect x="60" y="${factsY}" width="${W - 120}" height="${22 + facts.length * 72}" rx="22" fill="#070b12" fill-opacity=".86" stroke="url(#gold)" stroke-width="3"/>
+    ${facts.map(([label, text], i) => `<text x="96" y="${factsY + 40 + i * 72}" font-family="Fredoka" font-weight="700" font-size="23" fill="#f5c542">${esc(label)}</text>
+      <text x="96" y="${factsY + 78 + i * 72}" font-family="Roboto" font-weight="700" font-size="${fitSize(text, 27, W - 192, 0.52)}" fill="#ffffff">${esc(text)}</text>`).join('')}` : '';
+  const nameMax = Math.min(fitSize(up(home), 98, W - 120, 0.66), fitSize(up(away), 98, W - 120, 0.66));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
   <defs>
     <linearGradient id="shade" x1="0" x2="0" y1="0" y2="1">
-      <stop offset="0" stop-color="#05080d" stop-opacity=".55"/><stop offset=".18" stop-color="#05080d" stop-opacity=".05"/>
-      <stop offset=".42" stop-color="#05080d" stop-opacity=".2"/><stop offset=".58" stop-color="#05080d" stop-opacity=".85"/>
-      <stop offset="1" stop-color="#05080d" stop-opacity=".98"/></linearGradient>
-    <linearGradient id="bar" x1="0" x2="1"><stop offset="0" stop-color="#14792d"/><stop offset="1" stop-color="#1f9a3c"/></linearGradient>
-    <linearGradient id="glow" x1="0" x2="1"><stop offset="0" stop-color="#7cff6b" stop-opacity="0"/><stop offset=".5" stop-color="#7cff6b" stop-opacity=".9"/><stop offset="1" stop-color="#7cff6b" stop-opacity="0"/></linearGradient>
+      <stop offset="0" stop-color="#04070d" stop-opacity=".7"/><stop offset=".14" stop-color="#04070d" stop-opacity=".05"/>
+      <stop offset=".36" stop-color="#04070d" stop-opacity=".05"/><stop offset=".5" stop-color="#04070d" stop-opacity=".55"/>
+      <stop offset=".62" stop-color="#04070d" stop-opacity=".82"/><stop offset="1" stop-color="#04070d" stop-opacity=".96"/></linearGradient>
+    <linearGradient id="metal" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#e3e8ee"/><stop offset="1" stop-color="#9aa6b2"/></linearGradient>
+    <linearGradient id="gold" x1="0" x2="1"><stop offset="0" stop-color="#b8860b"/><stop offset=".5" stop-color="#ffd45a"/><stop offset="1" stop-color="#b8860b"/></linearGradient>
+    <linearGradient id="vs" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#cfd6de"/><stop offset=".52" stop-color="#8d98a4"/><stop offset="1" stop-color="#e7ecf1"/></linearGradient>
+    <radialGradient id="halo"><stop offset="0" stop-color="#ffffff" stop-opacity=".28"/><stop offset=".6" stop-color="#7cc4ff" stop-opacity=".12"/><stop offset="1" stop-color="#000000" stop-opacity="0"/></radialGradient>
+    <linearGradient id="band" x1="0" x2="1"><stop offset="0" stop-color="#04070d" stop-opacity="0"/><stop offset=".12" stop-color="#04070d" stop-opacity=".85"/><stop offset=".88" stop-color="#04070d" stop-opacity=".85"/><stop offset="1" stop-color="#04070d" stop-opacity="0"/></linearGradient>
   </defs>
   <rect width="${W}" height="${H}" fill="#070a10"/>
-  ${bg ? `<image href="${bg}" x="0" y="0" width="${W}" height="${art ? 1300 : H}" preserveAspectRatio="xMidYMid slice"/>` : ''}
+  ${bg ? `<image href="${bg}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="xMidYMid slice"/>` : ''}
   <rect width="${W}" height="${H}" fill="url(#shade)"/>
-  <rect width="${W}" height="210" fill="url(#bar)"/>
-  <g transform="translate(64 168) skewX(-10)"><text font-family="Fredoka" font-weight="700" font-size="86" fill="#ffffff">BET<tspan fill="#7cff6b">62</tspan></text></g>
-  <text x="${W - 64}" y="160" text-anchor="end" font-family="Roboto" font-weight="700" font-size="32" fill="#ffffff" fill-opacity=".92">bet62.plus</text>
-  <rect x="0" y="210" width="${W}" height="6" fill="url(#glow)"/>
-  <rect x="${(W - Math.min(W - 120, 80 + String(game.competition || '').length * 19)) / 2}" y="262" width="${Math.min(W - 120, 80 + String(game.competition || '').length * 19)}" height="64" rx="32" fill="#070a10" fill-opacity=".74"/>
-  <text x="${W / 2}" y="305" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="32" fill="#ffffff">${esc(game.competition || '')}</text>
-  ${logo(game.homeLogo, 250, 850, game.homeKit, 'sh')}${logo(game.awayLogo, W - 250, 850, game.awayKit, 'sa')}
-  <text x="${W / 2}" y="872" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="76" fill="#7cff6b">VS</text>
-  <text x="250" y="1000" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="${nameSize(home)}" fill="#ffffff">${esc(home)}</text>
-  <text x="${W - 250}" y="1000" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="${nameSize(away)}" fill="#ffffff">${esc(away)}</text>
-  <rect x="${W / 2 - 190}" y="1026" width="380" height="54" rx="27" fill="#7cff6b"/>
-  <text x="${W / 2}" y="1064" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="32" fill="#0b1a0a">${esc(kickoffLabel(game.startTime, now))}</text>
-  ${odds.map((o, i) => oddBox(i, o)).join('')}
-  ${statsSvg}
-  <text x="${W / 2}" y="${footY}" text-anchor="middle" font-family="Roboto" font-weight="400" font-size="26" fill="#cfd6df">Odds no momento da publicação · podem mudar</text>
-  <text x="${W / 2}" y="${footY + 46}" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="30" fill="#ffffff">18+ · Jogue com responsabilidade</text>
-  <rect x="0" y="${H - 180}" width="${W}" height="180" fill="#05080d"/>
-  <text x="${W / 2}" y="${H - 80}" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="40" fill="#7cff6b">bet62.plus</text>
+  ${country ? `<text x="${W / 2}" y="112" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="30" fill="#ffffff" fill-opacity=".85" letter-spacing="4">${esc(up(country))}</text>` : ''}
+  ${bigText(W / 2, 192, up(league), fitSize(up(league), 74, W - 160, 0.64))}
+  ${crest(game.homeLogo, 270, 730, game.homeKit, 'sh')}${crest(game.awayLogo, W - 270, 730, game.awayKit, 'sa')}
+  ${bigText(W / 2, 772, 'VS', 120, 'url(#vs)')}
+  ${bigText(W / 2, 950, up(home), nameMax)}
+  ${bigText(W / 2, 950 + Math.round(nameMax * 0.95), up(away), nameMax)}
+  <rect x="0" y="1066" width="${W}" height="80" fill="url(#band)"/>
+  <g transform="translate(250 1083)" fill="none" stroke="#ffffff" stroke-width="4"><rect x="0" y="6" width="44" height="40" rx="6"/><path d="M0 18h44M11 0v12M33 0v12"/></g>
+  <text x="312" y="1123" font-family="Fredoka" font-weight="700" font-size="44" fill="#ffffff">${esc(day)}</text>
+  <path d="M${W / 2 + 150} 1080v52" stroke="#ffffff" stroke-opacity=".45" stroke-width="3"/>
+  <g transform="translate(${W / 2 + 190} 1085)" fill="none" stroke="#ffffff" stroke-width="4"><circle cx="21" cy="21" r="21"/><path d="M21 9v13l9 6"/></g>
+  <text x="${W / 2 + 248}" y="1123" font-family="Fredoka" font-weight="700" font-size="44" fill="#ffffff">${esc(time)}</text>
+  ${oddsSvg}
+  ${cards}
+  ${factsSvg}
+  <path d="M-20 ${H} L130 1716 L186 1716 L36 ${H} Z M56 ${H} L206 1716 L234 1716 L84 ${H} Z" fill="#f5c542" fill-opacity=".9"/>
+  <path d="M${W + 20} ${H} L${W - 130} 1716 L${W - 186} 1716 L${W - 36} ${H} Z M${W - 56} ${H} L${W - 206} 1716 L${W - 234} 1716 L${W - 84} ${H} Z" fill="#f5c542" fill-opacity=".9"/>
+  ${italic(W / 2, 1832, `<text x="0" y="0" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="138" fill="url(#metal)" stroke="#0a0f18" stroke-opacity=".6" stroke-width="5" paint-order="stroke">BET<tspan fill="#7cff6b">62</tspan></text>`)}
+  <text x="${W / 2}" y="1874" text-anchor="middle" font-family="Roboto" font-weight="700" font-size="25" fill="#ffffff" letter-spacing="3">APOSTAS COM RESPONSABILIDADE</text>
+  <text x="${W / 2}" y="1905" text-anchor="middle" font-family="Roboto" font-weight="400" font-size="19" fill="#cfd6df">Odds no momento da publicação · sujeitas a alteração · bet62.plus</text>
+  <circle cx="${W - 96}" cy="1778" r="42" fill="#04070d" stroke="#ffffff" stroke-width="5"/>
+  <text x="${W - 96}" y="1791" text-anchor="middle" font-family="Fredoka" font-weight="700" font-size="36" fill="#ffffff">18+</text>
 </svg>`;
 }
 
 /** The Story as a JPEG Buffer (1080×1920). */
 export function renderStory(game, { now = Date.now(), quality = 86 } = {}) {
   return toJpeg(storySvg(game, { now }), STORY_W, quality);
+}
+
+/** A badge (data: URI) as a 512×512 PNG Buffer — the reference picture OpenAI takes — or null. */
+export function badgePng(uri) {
+  const src = dataUri(uri);
+  if (!src || !Resvg) return null;
+  try {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><image href="${src}" x="16" y="16" width="480" height="480" preserveAspectRatio="xMidYMid meet"/></svg>`;
+    return Buffer.from(new Resvg(svg, { fitTo: { mode: 'width', value: 512 }, background: 'rgba(255,255,255,0)' }).render().asPng());
+  } catch { return null; }
+}
+
+/**
+ * A poster OpenAI generated (2:3, e.g. 1024×1536) placed whole on a 1080×1920 Story: nothing of it is cut — it fills
+ * the width, centred, over the same picture enlarged and blurred. JPEG Buffer.
+ */
+export function storyFromPoster(png, { quality = 90 } = {}) {
+  const uri = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
+  const ph = Math.round(STORY_W * 1.5);
+  const y = Math.round((STORY_H - ph) / 2);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${STORY_W}" height="${STORY_H}" viewBox="0 0 ${STORY_W} ${STORY_H}">
+    <defs><filter id="b" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="28"/></filter></defs>
+    <rect width="${STORY_W}" height="${STORY_H}" fill="#05080d"/>
+    <image href="${uri}" x="-80" y="-80" width="${STORY_W + 160}" height="${STORY_H + 160}" preserveAspectRatio="xMidYMid slice" filter="url(#b)" opacity=".75"/>
+    <rect width="${STORY_W}" height="${STORY_H}" fill="#05080d" fill-opacity=".35"/>
+    <image href="${uri}" x="0" y="${y}" width="${STORY_W}" height="${ph}" preserveAspectRatio="xMidYMid meet"/>
+  </svg>`;
+  return toJpeg(svg, STORY_W, quality);
 }

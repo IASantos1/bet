@@ -508,6 +508,7 @@ CREATE TABLE IF NOT EXISTS ig_posts (
   image            BLOB,
   image_key        TEXT    NOT NULL UNIQUE,
   format           TEXT    NOT NULL DEFAULT 'feed',
+  verify           TEXT,
   container_id     TEXT,
   media_id         TEXT,
   permalink        TEXT,
@@ -816,6 +817,8 @@ function migrate(db) {
   // Instagram content: each post's format ('feed' 4:5 post, 'story' 9:16) — posts made before it were feed posts.
   const igCols = new Set(db.prepare('PRAGMA table_info(ig_posts)').all().map((c) => c.name));
   if (!igCols.has('format')) db.exec("ALTER TABLE ig_posts ADD COLUMN format TEXT NOT NULL DEFAULT 'feed'");
+  // The check of a poster OpenAI drew: { ok, problems, attempts, design } — not ok blocks its approval.
+  if (!igCols.has('verify')) db.exec('ALTER TABLE ig_posts ADD COLUMN verify TEXT');
   // An Early Win pick (its own, lower price): paid as won once its team leads by this many goals. Open tickets
   // from before it (Early Win on the plain 1X2 price, the goals kept on the bet) carry it over to their legs.
   if (!legCols.has('early_goals')) {
