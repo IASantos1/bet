@@ -49,7 +49,7 @@ export function createInstagramOAuth({ appId, appSecret, configId, redirectUri, 
   }
 
   async function graphGet(path, params = {}) {
-    const url = new URL(`${GRAPH_BASE}/${path.replace(/^\\//, '')}`);
+    const url = new URL(`${GRAPH_BASE}/${path.replace(/^\//, '')}`);
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null) url.searchParams.set(key, String(value));
     }
