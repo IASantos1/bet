@@ -11,6 +11,20 @@ export const INSTAGRAM_PUBLISH_SCOPES = Object.freeze([
   'instagram_business_content_publish',
 ]);
 
+// Meta's JSON, with the long numeric ids (Instagram user ids have 17 digits, past JavaScript's exact integers)
+// read as strings so no digit is lost.
+async function metaJson(response) {
+  const text = await response.text().catch(() => '');
+  try {
+    return JSON.parse(text.replace(/"(user_id|id)"\s*:\s*(\d{15,})/g, '"$1":"$2"'));
+  } catch {
+    return {};
+  }
+}
+
+/** Meta's own error text (never a token): `error_message`, `error.message` or `error_description`. */
+export const metaError = (data) => String(data?.error_message || data?.error?.message || data?.error_description || '').slice(0, 300);
+
 function required(value, name) {
   if (typeof value !== 'string' || !value.trim()) throw new Error(`Configuração Instagram em falta: ${name}`);
   return value.trim();
@@ -85,11 +99,13 @@ export function createInstagramOAuth({ appId, appSecret, redirectUri, fetchImpl 
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body,
       });
-      const data = await response.json().catch(() => ({}));
+      const raw = await metaJson(response);
+      // Instagram Login for business answers { data: [{ access_token, user_id, permissions }] }; the older shape is flat.
+      const data = Array.isArray(raw.data) ? raw.data[0] || {} : raw;
       if (!response.ok || !data.access_token || !data.user_id) {
-        throw new Error(data.error_message || data.error?.message || 'A Meta não devolveu um token de acesso válido.');
+        throw new Error(metaError(raw) || 'A Meta não devolveu um token de acesso válido.');
       }
-      return data;
+      return { ...data, user_id: String(data.user_id) };
     },
 
     async exchangeLongLivedToken(shortLivedToken) {
@@ -99,9 +115,9 @@ export function createInstagramOAuth({ appId, appSecret, redirectUri, fetchImpl 
       url.searchParams.set('client_secret', clientSecret);
       url.searchParams.set('access_token', token);
       const response = await fetchImpl(url);
-      const data = await response.json().catch(() => ({}));
+      const data = await metaJson(response);
       if (!response.ok || !data.access_token) {
-        throw new Error(data.error?.message || 'Não foi possível obter o token de longa duração.');
+        throw new Error(metaError(data) || 'Não foi possível obter o token de longa duração.');
       }
       return data;
     },
@@ -113,8 +129,8 @@ export function createInstagramOAuth({ appId, appSecret, redirectUri, fetchImpl 
       url.searchParams.set('fields', 'user_id,username');
       url.searchParams.set('access_token', token);
       const response = await fetchImpl(url);
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || data.error) throw new Error(data.error?.message || 'Não foi possível ler a conta do Instagram.');
+      const data = await metaJson(response);
+      if (!response.ok || data.error) throw new Error(metaError(data) || 'Não foi possível ler a conta do Instagram.');
       return data;
     },
 
@@ -124,9 +140,9 @@ export function createInstagramOAuth({ appId, appSecret, redirectUri, fetchImpl 
       url.searchParams.set('grant_type', 'ig_refresh_token');
       url.searchParams.set('access_token', token);
       const response = await fetchImpl(url);
-      const data = await response.json().catch(() => ({}));
+      const data = await metaJson(response);
       if (!response.ok || !data.access_token) {
-        throw new Error(data.error?.message || 'Não foi possível renovar o token do Instagram.');
+        throw new Error(metaError(data) || 'Não foi possível renovar o token do Instagram.');
       }
       return data;
     },

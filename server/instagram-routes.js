@@ -78,13 +78,18 @@ export function mountInstagramRoutes({
     const code = typeof req.query?.code === 'string' ? req.query.code : '';
     if (!code || code.length > 2048) return plain(res, 400, 'A Meta não devolveu um código de autorização válido.');
 
+    // Which step failed is shown (with Meta's own error text, never a code or token), so the setup can be fixed.
+    let step = 'configuração do servidor (variáveis INSTAGRAM_*)';
     try {
       const oauth = oauthFromEnv(env, fetchImpl);
+      step = 'troca do código pelo token (Instagram app ID / app secret / redirect URI)';
       const shortLived = await oauth.exchangeCode(code);
+      step = 'token de longa duração (Instagram app secret)';
       const longLived = await oauth.exchangeLongLivedToken(shortLived.access_token);
       // The account's @name (only to show it; the connection does not depend on it).
       const profile = await oauth.getProfile(longLived.access_token).catch(() => null);
       const username = typeof profile?.username === 'string' ? profile.username.slice(0, 60) : '';
+      step = 'guardar o token (INSTAGRAM_TOKEN_ENCRYPTION_KEY: 32 bytes em base64)';
       const store = createInstagramTokenStore(db, { key: env.INSTAGRAM_TOKEN_ENCRYPTION_KEY });
       const saved = store.save({
         accessToken: longLived.access_token,
@@ -95,9 +100,10 @@ export function mountInstagramRoutes({
       });
       return plain(res, 200, `Conta Instagram ${username ? `@${username}` : `ID ${saved.userId}`} ligada com sucesso. Pode fechar esta página e voltar ao painel.`);
     } catch (error) {
-      // Do not echo provider responses, authorization codes or credentials to the browser.
-      console.warn(`[instagram] falha no callback OAuth: ${error?.message || 'erro desconhecido'}`);
-      return plain(res, 502, 'Não foi possível concluir a ligação ao Instagram. Verifique a configuração do servidor e tente novamente.');
+      // Meta's error text and the step are shown; authorization codes and tokens never are.
+      const why = String(error?.message || 'erro desconhecido').replace(/[A-Za-z0-9_-]{40,}/g, '…').slice(0, 300);
+      console.warn(`[instagram] falha no callback OAuth (${step}): ${why}`);
+      return plain(res, 502, `Não foi possível concluir a ligação ao Instagram.\n\nPasso: ${step}\nResposta: ${why}\n\nCorrija e volte a iniciar a ligação no painel.`);
     }
   };
 
