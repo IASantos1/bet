@@ -1,14 +1,14 @@
 # Instagram API integration (foundation)
 
-This branch adds a small OAuth foundation for the Instagram API with Instagram Login.
+This branch adds an OAuth helper and encrypted token-storage primitives for Instagram Login.
 
 ## Callback URL
 
-Use this exact callback URL in the Meta app only after the application routes are mounted and deployed:
+Register this exact URL in the Meta app only after the Express callback is implemented, deployed and verified:
 
 `https://bet62.plus/auth/instagram/callback`
 
-The current commit adds the OAuth URL/token-exchange helper and tests. It does **not** yet expose the callback route or connect the helper to the Express application. Do not register the callback in Meta or expect it to work until that wiring is completed and deployed.
+The callback is **not yet mounted**. Do not register or test it as a working endpoint yet.
 
 ## Server environment
 
@@ -17,25 +17,31 @@ Set these variables in the hosting provider's secret/environment settings, never
 - `INSTAGRAM_APP_ID`: Instagram App ID from Meta.
 - `INSTAGRAM_APP_SECRET`: Instagram App Secret from Meta.
 - `INSTAGRAM_REDIRECT_URI`: `https://bet62.plus/auth/instagram/callback`.
+- `INSTAGRAM_TOKEN_ENCRYPTION_KEY`: base64 encoding of a cryptographically random 32-byte key.
 
-Do not put access tokens, app secrets, or authorization codes in source control, chat, logs, or screenshots.
+Generate the encryption key in a trusted terminal with:
 
-## Permissions
+```sh
+openssl rand -base64 32
+```
 
-The initial publishing scope list is intentionally limited to:
+Store the value only in the hosting provider's secret manager. Back it up securely: if it is lost, stored tokens cannot be decrypted. Never paste it into chat, commit it, or put it in logs.
 
-- `instagram_business_basic`
-- `instagram_business_content_publish`
+## Current implementation
 
-Messaging, comments, insights, and other permissions should only be added if the product actually needs them and Meta approves them.
+- `server/instagram.js`: OAuth URL, state signature and token exchange/refresh helpers.
+- `server/instagram-store.js`: AES-256-GCM token encryption and persistence through the existing SQLite `settings` table. Status responses intentionally omit the token.
+- `test/instagram.test.js`: OAuth helper tests.
+- `test/instagram-store.test.js`: encryption, tamper detection and storage tests.
+
+The storage helper is not yet connected to Express routes. No real token is being collected or stored.
 
 ## Remaining integration work
 
-1. Mount an admin-authenticated route to begin OAuth.
-2. Mount the public callback route with one-time state validation.
-3. Exchange the code and store tokens encrypted at rest (using the hosting secret/key management and persistent database).
-4. Add a status/revoke action for administrators.
-5. Add publishing endpoints only after confirming the connected Instagram professional account and Meta app permissions.
-6. Run the full test suite and deploy from a reviewed pull request.
+1. Mount an admin-authenticated route to begin OAuth and a public callback with one-time state/replay protection.
+2. Exchange the code, obtain the long-lived token, and store it using the encrypted store.
+3. Add admin status, refresh and revoke actions without returning secrets.
+4. Add publishing only after confirming the connected professional account, media requirements and Meta permissions.
+5. Run the full test suite and deploy only from a reviewed pull request.
 
-No production route, publishing action, or database migration is enabled by this foundation commit.
+No production route, publishing action, or database migration is enabled by this foundation.
