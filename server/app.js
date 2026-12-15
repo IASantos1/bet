@@ -74,6 +74,7 @@ import { VIP_TIERS, VIP_LEVELS, vipState, claimVip } from './vip.js';
 import { primarySource, feedModes } from './betbyfeed.js';
 import { raceView, racesConfig, saveRacesConfig, RACES, maskName } from './races.js';
 import { decodeJwt, maskTokens } from './jwtpeek.js';
+import { mountInstagramRoutes } from './instagram-routes.js';
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -3078,6 +3079,7 @@ export function createApp(db, {
 
   const admin = express.Router();
   admin.use(requireAdmin);
+  mountInstagramRoutes({ app, admin, db });
   // Audit log: every mutating admin action (who, what, when), for internal control.
   db.exec(`CREATE TABLE IF NOT EXISTS admin_audit (
     id INTEGER PRIMARY KEY, admin_id INTEGER, admin_email TEXT, method TEXT, path TEXT, detail TEXT, ip TEXT, created_at TEXT NOT NULL)`);
