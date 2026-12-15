@@ -104,7 +104,7 @@ export function createIgStudio(db, { openai = null, igContent = null, promotions
       // The conversation so far (its last 14 turns), the images described by their brief.
       const history = db.prepare("SELECT role, text, prompt, status FROM ig_studio_msgs WHERE chat_id = ? AND id < ? AND status != 'working' ORDER BY id DESC LIMIT 14").all(chatId, replyId).reverse();
       const convo = history.map((m) => (m.role === 'user' ? `OPERADOR: ${m.text}` : `DESIGNER: ${m.text}${m.prompt ? `\n[imagem gerada com este briefing: ${m.prompt}]` : ''}`)).join('\n\n');
-      const { data } = await openai.json({
+      const { data } = await openai.json({ feature: 'estudio',
         system: `${STUDIO_SYSTEM}\n\nPromoções reais do site (JSON):\n${JSON.stringify(promotions())}`,
         user: `Conversa:\n${convo}\n\nResponde à última mensagem do operador.`,
         schema: TURN_SCHEMA, name: 'studio_turn', model: textModel(),
@@ -120,11 +120,11 @@ export function createIgStudio(db, { openai = null, igContent = null, promotions
       const prev = data.edit_previous ? db.prepare("SELECT png FROM ig_studio_msgs WHERE chat_id = ? AND id < ? AND png IS NOT NULL ORDER BY id DESC LIMIT 1").get(chatId, replyId) : null;
       let result = null;
       for (let attempt = 1; attempt <= 2; attempt++) {
-        const r = await openai.image({ prompt, model: imageModel(), quality: 'high', size: format === 'feed' ? '1024x1024' : '1024x1536',
+        const r = await openai.image({ prompt, model: imageModel(), quality: models().quality || 'high', feature: 'estudio', size: format === 'feed' ? '1024x1024' : '1024x1536',
           references: prev?.png ? [{ png: Buffer.from(prev.png), name: 'previous.png' }] : [] });
         let verify;
         try {
-          const read = await openai.json({
+          const read = await openai.json({ feature: 'verificacao',
             system: 'You read images. List every piece of text written on this image exactly as it appears (one item per line of text); never correct or guess.',
             user: [{ type: 'text', text: 'List all the text on this promotional image.' }, { type: 'image_url', image_url: { url: `data:image/png;base64,${r.png.toString('base64')}` } }],
             schema: READ_SCHEMA, name: 'studio_read', model: textModel(),

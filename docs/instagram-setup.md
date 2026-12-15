@@ -151,3 +151,17 @@ in a row open an incident (`feed_incidents`): the administrators get a push noti
 shows a red "Jarvis" bar, and with OPENAI_API_KEY a short diagnosis is written from the figures (no player data).
 Two good checks close it and a "Resolvido" push is sent. It only reads; it never changes the feed, games or bets.
 `GET /api/admin/feedwatch` returns the checks and the open/recent incidents.
+
+## OpenAI credits: usage, caps and retired models
+
+Every OpenAI call goes through `server/openai.js`, which counts it (`server/aiusage.js`, table `ai_usage`, per Lisbon
+day and feature) and checks the daily caps first. Instagram → Configuração shows the estimate for today and this
+month by feature, and sets: the quality of the AI pictures (high / medium / low — pictures are most of the cost),
+the maximum AI pictures per day (default 30) and text requests per day (default 400; 0 switches a kind off). Jarvis
+answers "how much are we spending?" with the tool `consumo_openai`. The estimate uses rough prices; the bill is on
+platform.openai.com → Usage, where a monthly budget can also be set.
+
+OpenAI retires models: if the asked model no longer exists for the account, the next one is tried and remembered —
+pictures `gpt-image-2` → `gpt-image-1.5` → `gpt-image-1` → `gpt-image-1-mini`; text `gpt-4.1-mini` → `gpt-5-mini`
+→ `gpt-4o-mini` (asked again without `temperature` when the model refuses it). A model typed in the configuration is
+tried first.

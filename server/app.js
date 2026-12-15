@@ -80,6 +80,7 @@ import { createIgContent, saveIgConfig, igConfig } from './igcontent.js';
 import { createIgStudio } from './igstudio.js';
 import { createOpsAssistant } from './opsassistant.js';
 import { createFeedWatch } from './feedwatch.js';
+import { createAiUsage } from './aiusage.js';
 import { searchGuide } from './panelguide.js';
 import { createOpenAI } from './openai.js';
 
@@ -3093,7 +3094,10 @@ export function createApp(db, {
   // ---------- Instagram content centre (igcontent.js) ----------
   // OpenAI analyses the site's own games four times a day and writes the captions; each banner waits for a
   // person's approval in the operations panel (or, in automatic mode, is published after the same checks).
-  const igcOpenAI = createOpenAI({ apiKey: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL || undefined });
+  // Every OpenAI call is counted (pictures, text, searches, voice) and stopped at the daily caps set in the panel.
+  const aiUsage = createAiUsage(db, { limits: () => { const c = igConfig(db); return { maxImagesPerDay: c.maxImagesPerDay, maxTextPerDay: c.maxTextPerDay }; } });
+  const igcOpenAI = createOpenAI({ apiKey: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL || undefined, guard: (kind) => aiUsage.guard(kind), onUsage: (u) => aiUsage.record(u) });
+  app.locals.aiUsage = aiUsage;
   const igc = igContent || createIgContent(db, {
     openai: igcOpenAI,
     tokenStore: () => { try { return createInstagramTokenStore(db, { key: process.env.INSTAGRAM_TOKEN_ENCRYPTION_KEY }); } catch { return null; } },
@@ -3143,7 +3147,7 @@ export function createApp(db, {
   // ---------- AI studio: a chat with OpenAI that makes promotion images (igstudio.js) ----------
   const studio = createIgStudio(db, {
     openai: igcOpenAI, igContent: igc,
-    models: () => { const c = igConfig(db); return { text: c.model, image: c.imageModel }; },
+    models: () => { const c = igConfig(db); return { text: c.model, image: c.imageModel, quality: c.imageQuality }; },
     // The site's real promotions, so OpenAI never invents a value (only the ones running, with their names).
     promotions: () => {
       const cfg = promoConfig(db);
@@ -3152,6 +3156,7 @@ export function createApp(db, {
     },
     log: (m) => console.warn(`[estudio-ia] ${m}`),
   });
+  admin.get('/ig-content/usage', (_req, res) => res.json(aiUsage.report()));
   admin.get('/ig-content/studio', (_req, res) => res.json({ chats: studio.chats(), openai: !!igcOpenAI.enabled }));
   admin.get('/ig-content/studio/:id', igWrap(async (req, res) => res.json(studio.chat(igId(req)))));
   admin.post('/ig-content/studio/send', igWrap(async (req, res) => {
@@ -3304,6 +3309,10 @@ export function createApp(db, {
           incidentes_abertos: r.open.map((i) => ({ problema: i.title, desde: i.startedAt, detalhe: i.detail, diagnostico: i.diagnosis })),
           resolvidos_recentes: r.recent.slice(0, 5).map((i) => ({ problema: i.title, de: i.startedAt, ate: i.endedAt })) };
       },
+    },
+    consumo_openai: {
+      description: 'Quanto a BET62 está a gastar na OpenAI (estimativa): hoje e este mês, por funcionalidade (cartazes, Estúdio, Jarvis, voz…), e os limites diários.',
+      run: () => aiUsage.report(),
     },
     ajuda_painel: {
       description: 'Onde e como se faz/configura algo nos painéis da BET62 (operação /operacao e técnico /admin): promoções, levantamentos, equipa, Instagram, ligas, manutenção, chaves… Usa ANTES da pesquisa na web para perguntas sobre o nosso painel.',

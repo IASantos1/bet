@@ -265,7 +265,8 @@ const aiSave = () => { try { sessionStorage.setItem('ops_ai', JSON.stringify(S.a
 // A little formatting for the answers: **bold**, "- " lists and line breaks (everything escaped first).
 const aiFormat = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/^\s*[-•*] (.*)$/gm, '<span class="ai-li">• $1</span>')
   .replace(/\n{2,}/g, '\n').replace(/<\/span>\n/g, '</span>').replace(/\n/g, '<br>');
-const AI_TOOL = { 'pesquisa na web': 'Pesquisa na web', estatisticas_site: 'Estatísticas do site', tarefas_pendentes: 'Tarefas pendentes', jogos_do_site: 'Jogos do site', instagram_conta: 'Conta do Instagram', criar_publicacoes_instagram: 'Análise Instagram', criar_imagem_promocao: 'Estúdio IA', ver_criacoes: 'Estado das criações', enviar_imagem_para_aprovacao: 'Enviada para aprovação', estado_fornecedores: 'Estado dos fornecedores', ajuda_painel: 'Guia do painel' };
+const usd = (v) => `${(Number(v) || 0).toFixed(2).replace('.', ',')} $`;
+const AI_TOOL = { 'pesquisa na web': 'Pesquisa na web', estatisticas_site: 'Estatísticas do site', tarefas_pendentes: 'Tarefas pendentes', jogos_do_site: 'Jogos do site', instagram_conta: 'Conta do Instagram', criar_publicacoes_instagram: 'Análise Instagram', criar_imagem_promocao: 'Estúdio IA', ver_criacoes: 'Estado das criações', enviar_imagem_para_aprovacao: 'Enviada para aprovação', estado_fornecedores: 'Estado dos fornecedores', ajuda_painel: 'Guia do painel', consumo_openai: 'Consumo da OpenAI' };
 const AI_SUGGEST = ['Os fornecedores (BETBY e WinHouse) estão a funcionar?', 'Como estão as estatísticas de hoje?', 'Quantas pessoas estão no site agora?', 'O que está pendente para tratar?', 'Que jogos grandes há hoje no futebol europeu?', 'Dá-me 5 ideias para ganhar seguidores no Instagram', 'Cria as publicações de hoje para o Instagram', 'Cria um Story da promoção de 1.º depósito'];
 function renderAi() {
   const box = $('#aiDrawer');
@@ -1346,6 +1347,7 @@ VIEWS.instagram = async () => {
   const d = await api(A('/ig-content'));
   const c = d.config;
   const tab = curTab('ig', 'fila');
+  const usage = tab === 'config' ? await api(A('/ig-content/usage')).catch(() => null) : null;
   if (tab === 'criar') {
     return `${tabsBar('ig', [['criar', 'Criar com IA'], ['fila', `Para aprovar${d.pending.length ? ` (${d.pending.length})` : ''}`], ['problemas', 'Falhas'], ['historico', 'Histórico'], ['analises', 'Análises e registo'], ['config', 'Configuração']], 'fila')}${await studioView()}`;
   }
@@ -1392,9 +1394,20 @@ VIEWS.instagram = async () => {
           <label class="field"><span>Modelo OpenAI (vazio = predefinido)</span><input name="model" maxlength="60" value="${esc(c.model)}" placeholder="gpt-4.1-mini"></label>
           <label class="field"><span>Desenho do Story</span><select name="design"><option value="ai"${c.design === 'ai' ? ' selected' : ''}>Cartaz gerado pela IA (verificado contra os dados)</option><option value="template"${c.design === 'template' ? ' selected' : ''}>Modelo BET62 (texto desenhado pelo site)</option></select></label>
           <label class="field"><span>Formato</span><select name="format"><option value="story"${c.format === 'story' ? ' selected' : ''}>Story 9:16 (emblemas, estatísticas, imagem IA)</option><option value="feed"${c.format === 'feed' ? ' selected' : ''}>Publicação no feed 4:5</option></select></label>
-          <label class="field"><span>Modelo de imagem (vazio = predefinido)</span><input name="imageModel" maxlength="60" value="${esc(c.imageModel)}" placeholder="gpt-image-1"></label>
+          <label class="field"><span>Modelo de imagem (vazio = predefinido)</span><input name="imageModel" maxlength="60" value="${esc(c.imageModel)}" placeholder="automático"></label>
           <label class="check"><span class="switch"><input type="checkbox" name="aiArt"${c.aiArt ? ' checked' : ''}><i></i></span> No modelo BET62: fundo gerado por IA (dois jogadores fictícios)</label></div>
         <label class="field"><span>Modo de publicação</span><select name="mode"><option value="approval"${c.mode === 'approval' ? ' selected' : ''}>Aprovação obrigatória (recomendado)</option><option value="auto"${c.mode === 'auto' ? ' selected' : ''}>Automático: publica sem aprovação (só administrador técnico)</option></select></label>
+        <h4 class="ig-sub">Consumo da OpenAI (créditos)</h4>
+        ${usage ? `<div class="ig-usage">
+          ${[['Hoje', usage.today], ['Este mês', usage.month]].map(([l, u]) => `<div><small>${l}</small><b>≈ ${usd(u.costUsd)}</b><span>${u.images} imagens · ${u.texts} pedidos de texto · ${u.searches} pesquisas · ${u.voiceCalls} de voz</span></div>`).join('')}
+        </div>
+        ${Object.keys(usage.month.byFeature).length ? `<div class="ig-usage-list">${Object.values(usage.month.byFeature).sort((a, b) => b.costUsd - a.costUsd).map((f) => `<span>${esc(f.label)}: <b>≈ ${usd(f.costUsd)}</b> (${f.calls})</span>`).join('')}</div>` : ''}
+        <p class="small muted">${esc(usage.note)}</p>` : ''}
+        <div class="grid-3">
+          <label class="field"><span>Qualidade das imagens IA</span><select name="imageQuality">${[['high', 'Máxima (≈ 0,20 $/imagem)'], ['medium', 'Equilibrada (≈ 0,06 $/imagem)'], ['low', 'Económica (≈ 0,02 $/imagem)']].map(([v, l]) => `<option value="${v}"${c.imageQuality === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+          <label class="field"><span>Máximo de imagens IA por dia</span><input name="maxImagesPerDay" type="number" min="0" max="500" value="${c.maxImagesPerDay}"></label>
+          <label class="field"><span>Máximo de pedidos de texto por dia</span><input name="maxTextPerDay" type="number" min="0" max="5000" value="${c.maxTextPerDay}"></label>
+        </div>
         <div class="row-actions"><button class="btn primary">Guardar</button></div></form>`,
   };
   const n = (x) => (x ? ` (${x})` : '');
@@ -1981,6 +1994,7 @@ const FORMS = {
       enabled: form.enabled.checked, mode: d.mode, times: String(d.times || '').split(/[,;\s]+/).filter(Boolean),
       postsPerRun: d.postsPerRun, hoursAhead: d.hoursAhead, minLeadMinutes: d.minLeadMinutes, maxAgeHours: d.maxAgeHours, model: d.model,
       format: d.format, imageModel: d.imageModel, aiArt: form.aiArt.checked, design: d.design,
+      imageQuality: d.imageQuality, maxImagesPerDay: d.maxImagesPerDay, maxTextPerDay: d.maxTextPerDay,
       sports: [...form.querySelectorAll('input[name="sport"]:checked')].map((x) => x.value),
     } });
     toast('Configuração guardada'); load();

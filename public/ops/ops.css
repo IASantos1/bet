@@ -487,3 +487,11 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 .feed-alert .grow { flex: 1; min-width: 0; }
 .feed-alert b { color: var(--red); }
 @media (max-width: 860px) { .feed-alert { margin: 10px 12px 0; font-size: 13px; } }
+/* OpenAI credits used (Instagram → Configuração). */
+.ig-sub { margin: 18px 0 8px; font-size: 15px; }
+.ig-usage { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.ig-usage > div { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 12px; background: var(--line); }
+.ig-usage small { color: var(--text-3); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
+.ig-usage b { font-size: 20px; }
+.ig-usage span { font-size: 12.5px; color: var(--text-2); }
+.ig-usage-list { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 13px; color: var(--text-2); }

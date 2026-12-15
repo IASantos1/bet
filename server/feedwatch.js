@@ -69,7 +69,7 @@ export function createFeedWatch(db, { sources = () => ({}), push = null, openai 
   async function diagnose(id, c, all) {
     if (!openai?.enabled) return;
     try {
-      const r = await openai.json({
+      const r = await openai.json({ feature: 'vigia',
         model: model() || undefined,
         system: 'És o Jarvis, assistente técnico da BET62 (apostas desportivas, Portugal). Os dados dos jogos vêm de fornecedores (BETBY, WinHouse). '
           + 'Com base APENAS nas verificações dadas, explica em português de Portugal, curto e claro, o que provavelmente se passa e o que a equipa deve verificar primeiro '

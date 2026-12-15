@@ -46,6 +46,10 @@ export const IG_DEFAULTS = Object.freeze({
   design: 'ai', // 'ai': OpenAI draws the whole poster (then checked against the data) | 'template': our layout
   aiArt: true, // template design: the scene behind it drawn by OpenAI (two fictional players); off = the stadium
   imageModel: '',
+  // OpenAI credits: the quality of the AI pictures (high ≈ 3–4× the cost of medium) and daily caps.
+  imageQuality: 'high',
+  maxImagesPerDay: 30,
+  maxTextPerDay: 400,
 });
 
 const fold = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -119,6 +123,9 @@ export function igConfig(db) {
   c.format = c.format === 'feed' ? 'feed' : 'story';
   c.design = c.design === 'template' ? 'template' : 'ai';
   c.aiArt = c.aiArt !== false;
+  c.imageQuality = ['low', 'medium', 'high'].includes(c.imageQuality) ? c.imageQuality : IG_DEFAULTS.imageQuality;
+  c.maxImagesPerDay = num(c.maxImagesPerDay, 0, 500, IG_DEFAULTS.maxImagesPerDay);
+  c.maxTextPerDay = num(c.maxTextPerDay, 0, 5000, IG_DEFAULTS.maxTextPerDay);
   c.enabled = !!c.enabled;
   return c;
 }
@@ -126,7 +133,7 @@ export function saveIgConfig(db, input, { canAuto = false } = {}) {
   const cur = igConfig(db);
   const next = { ...cur };
   for (const k of ['enabled', 'aiArt']) if (input?.[k] !== undefined) next[k] = !!input[k];
-  for (const k of ['postsPerRun', 'hoursAhead', 'minLeadMinutes', 'maxAgeHours', 'model', 'format', 'imageModel', 'design']) if (input?.[k] !== undefined) next[k] = input[k];
+  for (const k of ['postsPerRun', 'hoursAhead', 'minLeadMinutes', 'maxAgeHours', 'model', 'format', 'imageModel', 'design', 'imageQuality', 'maxImagesPerDay', 'maxTextPerDay']) if (input?.[k] !== undefined) next[k] = input[k];
   if (Array.isArray(input?.times)) next.times = input.times;
   if (Array.isArray(input?.sports)) next.sports = input.sports;
   if (input?.mode !== undefined) {
@@ -505,11 +512,11 @@ export function createIgContent(db, {
       let last = null;
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
-          const r = await openai.image({ prompt, model: cfg.imageModel || DEFAULT_IMAGE_MODEL, quality: 'high',
+          const r = await openai.image({ prompt, model: cfg.imageModel || DEFAULT_IMAGE_MODEL, quality: cfg.imageQuality, feature: 'cartaz',
             references: crests ? [{ png: refs[0], name: 'home-crest.png' }, { png: refs[1], name: 'away-crest.png' }, ...(leagueRef ? [{ png: leagueRef, name: 'league-emblem.png' }] : [])] : [] });
           let verify;
           try {
-            const { data } = await openai.json({
+            const { data } = await openai.json({ feature: 'verificacao',
               system: 'You read posters. Transcribe exactly what is written on this football poster; never correct or guess — if something is not visible, answer an empty string.',
               user: [{ type: 'text', text: 'Read the poster: home team (left/first), away team, the date text, the time, the three odds under "1", "X", "2", the five form letters of each team in order (V/E/D), each team\'s "Golos | Sofridos" numbers, and whether "18+" is shown.' },
                 { type: 'image_url', image_url: { url: `data:image/png;base64,${r.png.toString('base64')}` } }],
@@ -531,7 +538,7 @@ export function createIgContent(db, {
     let art = null; let artModel = null;
     if (cfg.aiArt && openai?.image) {
       try {
-        const r = await openai.image({ prompt: artPrompt(homeKit, awayKit, cand.sport || cand.ev.sport), model: cfg.imageModel || DEFAULT_IMAGE_MODEL });
+        const r = await openai.image({ prompt: artPrompt(homeKit, awayKit, cand.sport || cand.ev.sport), model: cfg.imageModel || DEFAULT_IMAGE_MODEL, quality: cfg.imageQuality === 'high' ? 'medium' : cfg.imageQuality, feature: 'arte' });
         art = `data:image/png;base64,${r.png.toString('base64')}`; artModel = r.model;
       } catch (err) { notes.push(`${cand.home} - ${cand.away}: imagem IA indisponível (${String(err?.message || err).slice(0, 160)}) — usado o fundo do estádio`); }
     }
@@ -599,7 +606,7 @@ export function createIgContent(db, {
           confronto_direto: c.stats.h2h || undefined,
         } } : {}),
       }));
-      const { data, model } = await openai.json({
+      const { data, model } = await openai.json({ feature: 'analise',
         system: SYSTEM, name: 'instagram_posts', schema: ANALYSIS_SCHEMA, model: cfg.model || openai.model || DEFAULT_OPENAI_MODEL,
         user: `Período ${win.label} (Lisboa). Escolhe UM jogo por desporto presente na lista — o mais relevante, famoso e com mais interesse
 (equipas grandes, ligas de topo) — no máximo ${cfg.postsPerRun}, e escreve a legenda e o texto do cartaz de cada um.\nJogos (JSON):\n${JSON.stringify(list)}`,
@@ -817,7 +824,7 @@ export function createIgContent(db, {
     const cand = candidates({ ...cfg, minLeadMinutes: Math.max(0, cfg.minLeadMinutes - 30) }).find((c) => c.ev.id === post.event_id);
     if (!cand) throw Object.assign(new Error('O jogo já não pode ser publicado (começou, mudou ou o 1X2 está fechado).'), { status: 409 });
     if (!openai?.enabled) throw Object.assign(new Error('OPENAI_API_KEY em falta no Railway.'), { status: 409 });
-    const { data, model } = await openai.json({
+    const { data, model } = await openai.json({ feature: 'analise',
       system: SYSTEM, name: 'instagram_posts', schema: ANALYSIS_SCHEMA, model: cfg.model || openai.model || DEFAULT_OPENAI_MODEL,
       user: `Escreve a legenda e o texto do cartaz para este jogo (só este).\nJogos (JSON):\n${JSON.stringify([{ id: cand.ev.id, competicao: cand.ev.competition, casa: cand.home, fora: cand.away, dia_hora_lisboa: kickoffLabel(cand.ev.start_time, now()), desporto: IG_SPORTS[cand.sport]?.label, odds: Object.fromEntries(Object.entries(cand.odds).map(([k, v]) => [k, v.toFixed(2)])), ...(await statsOf(cand) ? { estatisticas_reais: cand.stats } : {}) }])}`,
     });
