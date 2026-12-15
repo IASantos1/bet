@@ -346,3 +346,37 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); box-sha
 @media (max-width: 860px) { .studio { grid-template-columns: 1fr; } .studio-list { max-height: none; } .studio-msg { max-width: 100%; } .studio-img { width: 220px; } }
 .studio-input textarea { background: var(--bg, #0b0e14); border: 1px solid var(--line); color: var(--text); border-radius: 12px; padding: 10px 12px; font: inherit; font-size: 14px; }
 .studio-text { white-space: pre-wrap; }
+
+/* ---------- phone: every page fits the screen (no side scrolling), the Instagram cards stacked ---------- */
+@media (max-width: 860px) {
+  /* Tabs: one line that scrolls sideways, never words broken over three lines. */
+  .tabs { display: flex; flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: none; white-space: nowrap; }
+  .card-head { flex-wrap: wrap; }
+  /* Instagram posts: the picture on top, full width (a Story whole, 9:16), the details under it. */
+  .ig-grid { grid-template-columns: minmax(0, 1fr); }
+  .ig-post, .ig-post.story { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 14px; }
+  .ig-img, .ig-post.story .ig-img { width: 100%; max-width: 380px; margin: 0 auto; }
+  .ig-body, .ig-caption, .ig-pre { min-width: 0; max-width: 100%; }
+  .ig-odds { flex-wrap: wrap; }
+  .ig-post .row-actions .btn { flex: 1 1 auto; justify-content: center; }
+  /* AI studio: the conversation grows with the page (no small scrolling box), the pictures as wide as the screen allows. */
+  .studio-chatbox { min-height: 0; }
+  .studio-msgs { max-height: none; overflow: visible; padding: 14px; }
+  .studio-msg { max-width: 100%; }
+  .studio-img, .studio-img.sq { width: 100%; max-width: 340px; }
+  .studio-input { position: sticky; bottom: 0; background: var(--card); border-radius: 0 0 var(--radius) var(--radius); padding-bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 2; }
+  .studio-input .btn { flex: none; }
+  .studio-list { flex-direction: row; overflow-x: auto; align-items: stretch; }
+  .studio-list .btn.block { flex: none; width: auto; }
+  .studio-chat { flex: none; max-width: 220px; }
+}
+
+/* Installed app: room for the phone's notch / home bar (viewport-fit=cover), and the sidebar's install entry. */
+.top { padding-top: max(14px, env(safe-area-inset-top)); }
+.side { padding-top: max(18px, env(safe-area-inset-top)); padding-bottom: max(18px, env(safe-area-inset-bottom)); }
+.content { padding-bottom: max(28px, calc(env(safe-area-inset-bottom) + 20px)); }
+@media (max-width: 860px) { .top { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); } }
+.nav.install { color: var(--accent-2); }
+.install-hint { display: flex; gap: 8px; align-items: center; padding: 8px 10px; margin-bottom: 8px; border-radius: 10px; background: var(--accent-bg); color: var(--accent-2); }

@@ -5,7 +5,8 @@
 
 const CACHE = 'bet62-shell-v2';
 const SHELL = ['/', '/manifest.json', '/icon-192.png?v=3', '/icon-512.png?v=3'];
-const SKIP = /^\/(api|ws|admin|administrador|casino|media|r)(\/|$)/;
+// (The operations panel has its own service worker, operacao-sw.js.)
+const SKIP = /^\/(api|ws|admin|administrador|casino|media|r|operacao|ops|operacao-sw\.js)(\/|$)/;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).catch(() => {}));

@@ -211,6 +211,15 @@ async function twoFaGate() {
     <a class="alt" href="#" data-act="logout">Sair</a></div></div>`;
 }
 
+// ---------- installed app (PWA) ----------
+// The panel installs as its own app ("B62 Operação"): its service worker (scope /operacao) and, on Android / desktop
+// Chrome, the browser's install prompt kept for the sidebar's "Instalar app"; iPhone shows how to add it by hand.
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/operacao-sw.js', { scope: '/operacao' }).catch(() => {}));
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.install = e; if (S.user) shell(), load(); });
+window.addEventListener('appinstalled', () => { S.install = null; if (S.user) shell(), load(); toast('App instalada', 'O painel de operação está no ecrã principal.'); });
+
 // ---------- shell ----------
 function shell() {
   const groups = [...new Set(PAGES.map((p) => p.group))];
@@ -224,6 +233,8 @@ function shell() {
       <div class="brand"><span class="logo">B62</span><div><b>Bet62</b><small>Operação</small></div></div>
       <nav>${nav}</nav>
       <div class="side-foot">
+        ${S.install ? `<button class="nav install" data-act="install">${ic('deposit')}<span class="grow">Instalar app</span></button>` : ''}
+        ${!S.install && isIOS() && !standalone() ? `<div class="install-hint small">${ic('deposit', 15)} Instalar no iPhone: Partilhar → <b>Adicionar ao ecrã principal</b></div>` : ''}
         ${u.staff === 'full' ? `<a class="nav" href="/admin">${ic('tool')}<span class="grow">Painel técnico</span></a>` : ''}
         <div class="me"><span class="avatar">${esc(initials(u.name))}</span><div class="grow"><b>${esc(u.name)}</b><small>${u.staff === 'full' ? 'Técnico' : 'Operação'}</small></div>
           <button class="btn icon ghost sm" data-act="logout" title="Sair" aria-label="Sair">${ic('logout', 17)}</button></div>
@@ -1042,8 +1053,15 @@ async function studioView() {
     </section></div>`;
 }
 
-// The studio's conversation opens at its last message.
-AFTER.instagram = () => { const el = $('#studioMsgs'); if (el) el.scrollTop = el.scrollHeight; };
+// The studio's conversation opens at its last message (on a phone the page itself scrolls, only when a message arrived).
+AFTER.instagram = () => {
+  const el = $('#studioMsgs');
+  if (!el) return;
+  el.scrollTop = el.scrollHeight;
+  const n = el.children.length;
+  if (window.matchMedia('(max-width: 860px)').matches && S.studioSeen !== `${S.studioChat}:${n}`) el.lastElementChild?.scrollIntoView({ block: 'start' });
+  S.studioSeen = `${S.studioChat}:${n}`;
+};
 
 VIEWS.instagram = async () => {
   const d = await api(A('/ig-content'));
@@ -1115,6 +1133,13 @@ const ACTS = {
     $('#app').innerHTML = loginView();
   },
   menu() { $('.ops')?.classList.toggle('menu-open'); },
+  async install() {
+    const p = S.install;
+    if (!p) return;
+    p.prompt();
+    const r = await p.userChoice.catch(() => null);
+    if (r?.outcome === 'accepted') { S.install = null; shell(); load(); }
+  },
   reload() { load(); },
   async 'totp-setup'() { S.totp = await api(A('/2fa/setup'), { method: 'POST', body: {} }); twoFaGate(); },
   async copy(el) {
