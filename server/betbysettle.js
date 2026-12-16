@@ -314,6 +314,130 @@ function shootoutDecide(leg, r, name) {
   }
   return null;
 }
+// ---------- Football: extra time's own markets ("Prolongamento - total", "Prolongamento 1.ª parte - 1x2"…) ----------
+// The same rules as the 90 minutes', on extra time alone: its goals are the score after it minus the regular one, its
+// halves are the periods 41 / 42, its corners and cards the counts since the last tick of regular time (timeline).
+// An "over" passed wins at once, as in regular time; the rest once extra time (or its half) is over.
+const ET_ONLY = /prolongamento|extra.?time|tempo extra/;
+const ET_INCL = /inclu|incl\.|including|com prolongamento|\+ ?prolongamento/;
+const ET_OVER_MS = new Set([34, 50, 110, 120]);
+export const isExtraTimeMarket = (group) => { const n = plainName(group); return ET_ONLY.test(n) && !ET_INCL.test(n) && !/desempate|penalt|shootout/.test(n); };
+function extraTimeDecide(leg, r) {
+  if (r.sport !== 'futebol' && r.sport !== 'futsal') return undefined;
+  const group = String(leg.group || '');
+  if (!isExtraTimeMarket(group)) return undefined;
+  const name = plainName(group);
+  const o = String(leg.outcomeId);
+  const sp = specs(leg.variant);
+  if (Object.keys(sp).some((k) => !['total', 'hcp'].includes(k))) return null;
+  const ms = Number(r.matchStatus);
+  const reg = r.regular; const fin = r.final;
+  if (!reg || !fin || !r.overtime) return null; // extra time not (yet) known
+  const over = r.status === 'finished' || ET_OVER_MS.has(ms);
+  const et = Array.isArray(r.stats?.et) ? r.stats.et : [];
+  const part = partOfName(group);
+  let sc; let done;
+  if (part?.kind === 'half') {
+    const x = et[part.n - 1];
+    if (!okPair(x)) return null;
+    sc = { home: x[0], away: x[1] };
+    done = over || (part.n === 1 && (ms === 33 || ms === 42 || et.length >= 2));
+  } else if (part) return null;
+  else { sc = { home: fin.home - reg.home, away: fin.away - reg.away }; done = over; }
+  if (sc.home < 0 || sc.away < 0) return null;
+  const one = namedIn(name, r.home) || /\b(casa|home)\b/.test(name);
+  const two = namedIn(name, r.away) || /\b(fora|away|visitante)\b/.test(name);
+  if (one && two) return null;
+  const pickV = (p) => (one ? p.home : two ? p.away : p.home + p.away);
+  // Corners and cards of extra time (whole of it): from the timeline.
+  const corners = /\bcantos?\b|corner/.test(name);
+  const cards = !corners && /cartao|cartoes|booking|\bcards?\b/.test(name);
+  if (corners || cards) {
+    if (part || (o !== '12' && o !== '13') || sp.total === undefined) return null;
+    const ticks = Array.isArray(r.ticks) ? r.ticks : [];
+    const regEnd = [...ticks].reverse().find((t) => Number(t.p) < 3);
+    const key = corners ? 'c' : 'y';
+    const now = corners ? r.stats?.corners : r.stats?.yellow;
+    if (!regEnd || !Array.isArray(regEnd[key]) || !Array.isArray(now)) return null;
+    const yellowOnly = cards && /amarel|yellow/.test(name);
+    const redNow = Array.isArray(r.red) ? r.red : [0, 0]; const redReg = Array.isArray(regEnd.r) ? regEnd.r : [0, 0];
+    const v = pickV({ home: now[0] - regEnd[key][0], away: now[1] - regEnd[key][1] });
+    const reds = pickV({ home: redNow[0] - redReg[0], away: redNow[1] - redReg[1] });
+    if (v < 0) return null;
+    const line = Number(sp.total);
+    const count = cards && !yellowOnly ? v + reds : v; // a red counts at least once more; exact only with no red
+    if (count > line) return o === '12' ? 'won' : 'lost';
+    if (!done || (cards && !yellowOnly && reds > 0)) return null;
+    return lineResult(line, (l) => (o === '12' ? count - l : l - count));
+  }
+  if (/\b1\s*\.?\s*[ºo°]?\s*golo|first goal|primeiro golo/.test(name)) {
+    // Who scores extra time's first goal: none once it ended goalless; with goals, from the timeline.
+    const label = plainName(leg.label);
+    const none = /nenhum|none|sem golo|no goal/.test(label);
+    const total = sc.home + sc.away;
+    if (total === 0) return done ? (none ? 'won' : 'lost') : null;
+    const ticks = (Array.isArray(r.ticks) ? r.ticks : []).filter((t) => Number(t.p) === 3 && Array.isArray(t.s));
+    const first = ticks.find((t) => t.s[0] + t.s[1] > reg.home + reg.away);
+    const firstSide = first ? (first.s[0] > reg.home ? 'home' : 'away') : total === 1 ? (sc.home ? 'home' : 'away') : null;
+    if (!firstSide) return null;
+    if (none) return 'lost';
+    const isHome = namedIn(label, r.home) || /\b(casa|home|1)\b/.test(label);
+    const isAway = namedIn(label, r.away) || /\b(fora|away|2)\b/.test(label);
+    if (isHome === isAway) return null;
+    return (isHome ? firstSide === 'home' : firstSide === 'away') ? 'won' : 'lost';
+  }
+  if ((o === '12' || o === '13') && sp.total !== undefined) {
+    const line = Number(sp.total);
+    if (!Number.isFinite(line) || line < 0) return null;
+    const v = pickV(sc);
+    const top = quarter(line) ? line + 0.25 : line;
+    if (v > top) return o === '12' ? 'won' : 'lost'; // an "over" passed: decided at once
+    return done ? lineResult(line, (l) => (o === '12' ? v - l : l - v)) : null;
+  }
+  if ((o === '74' || o === '76') && /(ambas|both)/.test(name)) {
+    if (sc.home > 0 && sc.away > 0) return o === '74' ? 'won' : 'lost';
+    return done ? (o === '74' ? 'lost' : 'won') : null;
+  }
+  if (!done || one || two) return null;
+  if ((o === '1714' || o === '1715') && sp.hcp !== undefined && !String(sp.hcp).includes(':')) {
+    const h = Number(sp.hcp); if (!Number.isFinite(h)) return null;
+    const margin = sc.home - sc.away;
+    return o === '1714' ? lineResult(h, (l) => margin + l) : lineResult(-h, (l) => -margin + l);
+  }
+  if (['1711', '1712', '1713'].includes(o) && /^-?\d+:-?\d+$/.test(String(sp.hcp || ''))) {
+    const [a, b] = String(sp.hcp).split(':').map(Number);
+    return winner3({ home: sc.home + a, away: sc.away + b }, { 1711: '1', 1712: '2', 1713: '3' }[o]);
+  }
+  if (sp.total !== undefined || sp.hcp !== undefined) return null;
+  if (['1', '2', '3'].includes(o)) return winner3(sc, o);
+  if (['9', '10', '11'].includes(o)) {
+    const res = sc.home > sc.away ? '1' : sc.home < sc.away ? '3' : '2';
+    return { 9: ['1', '2'], 10: ['1', '3'], 11: ['2', '3'] }[o].includes(res) ? 'won' : 'lost';
+  }
+  if ((o === '70' || o === '72') && /([ií]mpar|impar|\bpar\b|odd|even)/.test(name)) return (o === '70') === ((sc.home + sc.away) % 2 === 1) ? 'won' : 'lost';
+  return null;
+}
+
+// "Qualificar-se" / to qualify: decided only when the tie was settled on the pitch today — after extra time (its
+// winner, or the shootout's). After 90 minutes alone it may be a two-legged tie: the operator.
+function qualifyDecide(leg, r) {
+  if (r.sport !== 'futebol' && r.sport !== 'futsal') return undefined;
+  const name = plainName(leg.group);
+  if (String(leg.marketId) !== '2' && !/qualific|para passar|to qualify|to advance|apura/.test(name)) return undefined;
+  if (r.status !== 'finished' || !r.overtime || !r.final) return null;
+  const p = r.stats?.pens;
+  let homeThrough;
+  if (Array.isArray(p) && Number.isInteger(p[0]) && Number.isInteger(p[1]) && p[0] !== p[1]) homeThrough = p[0] > p[1];
+  else if (r.final.home !== r.final.away) homeThrough = r.final.home > r.final.away;
+  else return null;
+  const o = String(leg.outcomeId);
+  const label = plainName(leg.label);
+  const isHome = o === '4' || o === '1' || namedIn(label, r.home);
+  const isAway = o === '5' || o === '3' || namedIn(label, r.away);
+  if (isHome === isAway) return null;
+  return (isHome ? homeThrough : !homeThrough) ? 'won' : 'lost';
+}
+
 function statDecide(leg, r) {
   if (r.sport !== 'futebol' && r.sport !== 'futsal') return undefined;
   const group = String(leg.group || '');
@@ -530,6 +654,10 @@ function timelineDecide(leg, r) {
 /** Any sport, any part: decided from the outcome id, the line and the score (null: the operator). */
 export function betbyGeneric(leg, r) {
   if (!r || r.status === 'cancelled') return null;
+  const etd = extraTimeDecide(leg, r);
+  if (etd !== undefined) return etd;
+  const q = qualifyDecide(leg, r);
+  if (q !== undefined) return q;
   const tl = timelineDecide(leg, r);
   if (tl !== undefined) return tl;
   const stat = statDecide(leg, r);

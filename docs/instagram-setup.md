@@ -212,3 +212,18 @@ by itself when no bet was settled on it; when bets were settled it stays closed 
 or American football under 4 periods, hockey under 3, volleyball with nobody on 2 sets) that have settled bets —
 `GET /api/admin/fix/early-closed`, or ask Jarvis (`jogos_liquidados_a_meio`). Those tickets are reopened in Operação →
 Apostas and settled with the real final score.
+
+## Football extra time and penalties: page and settlement
+
+In play (`betbyfeed.js phaseGone`): in extra time only extra time's markets and the whole tie's ("Qualificar-se",
+the winner) stay on the page; in the penalties only the whole tie's (and the shootout's winner). A level knockout
+tie that BETBY marks "ended" (100 / 110) while "to qualify" / shootout markets are still offered stays live, in the
+penalties phase, until 120 or BETBY's confirmation; games in extra time / penalties get the per-game market list first.
+
+Settlement (`betbysettle.js extraTimeDecide`, `qualifyDecide`): extra time's own markets ("Prolongamento - total",
+"- 1x2", "- handicap", "- hipótese dupla", "- <equipa> total", "- 1.º golo", "1ª parte - …", corners and cards of extra
+time) are read on extra time alone — goals = score after it minus the regular score, its halves = periods 41 / 42,
+corners / cards = the counts since the last tick of regular time. An "over" passed wins at once (after the VAR
+delay), the rest when extra time (or its half) is over. Markets that INCLUDE extra time keep reading the whole match.
+"Qualificar-se" is settled after extra time (its winner, or the shootout's); after 90 minutes alone (maybe a
+two-legged tie) it waits for the operator. The shootout's own markets were already settled (`shootoutDecide`).

@@ -912,3 +912,46 @@ test('a game closed at 110 that BETBY then takes to penalties reopens, even with
   assert.equal(db.prepare('SELECT status FROM events WHERE id = ?').get(id).status, 'live');
   assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(bet).status, 'won', 'the 90 minutes\' bet stays settled');
 });
+
+test('extra time\'s markets settle on extra time alone: an "over" at its first goal, the rest when it (or its half) is over', async () => {
+  const { betbyDecide: decide, betbyResult: result } = await import('../server/betbysettle.js');
+  // 1-1 after 90 minutes; in extra time 2-1 (a goal in its 1st half), corners 6-4 → 8-5, yellows 2-1 → 3-1.
+  const ticks = [{ t: 5300, p: 2, s: [1, 1], c: [6, 4], y: [2, 1], r: [0, 0] }, { t: 5900, p: 3, s: [2, 1], c: [7, 4], y: [2, 1], r: [0, 0] }, { t: 6900, p: 3, s: [2, 1], c: [8, 5], y: [3, 1], r: [0, 0] }];
+  const ev = (status, extra = {}) => ({ sport: 'futebol', status, home: 'SC Vianense', away: 'CD Mafra', home_score: 2, away_score: 1, reg_home_score: 1, reg_away_score: 1,
+    match_stats: JSON.stringify({ corners: [8, 5], yellow: [3, 1], et: [[1, 0]] }), bb_ticks: JSON.stringify(ticks), red_home: 0, red_away: 0, ...extra });
+  const leg = (marketId, group, outcomeId, variant = '', label = '') => ({ marketId, group, outcomeId, variant, label });
+  const live = result(ev('live'), 41);
+  // Over 0.5 goals in extra time: won as soon as the goal is in (in play).
+  assert.equal(decide(leg('116', 'Prolongamento - total', '12', 'total=0.5'), live, { settled: true }), 'won');
+  assert.equal(decide(leg('116', 'Prolongamento - total', '13', 'total=0.5'), live, { settled: true }), 'lost');
+  // Over 1.5: not yet (one goal so far), and not with the whole match's 3 goals.
+  assert.equal(decide(leg('116', 'Prolongamento - total', '12', 'total=1.5'), live, { settled: true }), null);
+  // 1x2 of extra time: only once it is over.
+  assert.equal(decide(leg('113', 'Prolongamento - 1x2', '1'), live, { settled: true }), null);
+  const over = result(ev('live', { match_stats: JSON.stringify({ corners: [8, 5], yellow: [3, 1], et: [[1, 0], [0, 0]] }) }), 50);
+  assert.equal(decide(leg('113', 'Prolongamento - 1x2', '1'), over, { settled: true }), 'won');
+  assert.equal(decide(leg('116', 'Prolongamento - total', '13', 'total=1.5'), over, { settled: true }), 'won');
+  assert.equal(decide(leg('117', 'Prolongamento - handicap', '1715', 'hcp=-0.5'), over, { settled: true }), 'lost');
+  assert.equal(decide(leg('463', 'Prolongamento - hipótese dupla', '9'), over, { settled: true }), 'won');
+  // Its 1st half: 1-0, decided at its break (33).
+  assert.equal(decide(leg('119', 'Prolongamento 1ª parte - 1x2', '1'), result(ev('live'), 33), { settled: true }), 'won');
+  // A team's total in extra time.
+  assert.equal(decide(leg('1266', 'Prolongamento - SC Vianense total', '12', 'total=0.5'), live, { settled: true }), 'won');
+  assert.equal(decide(leg('1267', 'Prolongamento - CD Mafra total', '13', 'total=0.5'), over, { settled: true }), 'won');
+  // Corners and cards of extra time (from the timeline): 3 corners, 1 yellow.
+  assert.equal(decide(leg('9001', 'Prolongamento - total de cantos', '12', 'total=2.5'), live, { settled: true }), 'won');
+  assert.equal(decide(leg('1283', 'Prolongamento - total de cartões', '13', 'total=1.5'), over, { settled: true }), 'won');
+  // Its first goal: the home side.
+  assert.equal(decide(leg('115', 'Prolongamento - 1.º golo', '6', '', 'SC Vianense'), live, { settled: true }), 'won');
+  assert.equal(decide(leg('115', 'Prolongamento - 1.º golo', '8', '', 'nenhum'), live, { settled: true }), 'lost');
+  // "Qualificar-se": after extra time, its winner; with a shootout, the shootout's.
+  const done = result(ev('finished'), 110);
+  assert.equal(decide(leg('2', 'Qualificar-se', '4', '', 'SC Vianense'), done), 'won');
+  const pens = result(ev('finished', { home_score: 1, away_score: 1, match_stats: JSON.stringify({ pens: [3, 4] }) }), 120);
+  assert.equal(decide(leg('2', 'Qualificar-se', '4', '', 'SC Vianense'), pens), 'lost');
+  assert.equal(decide(leg('2', 'Qualificar-se', '5', '', 'CD Mafra'), pens), 'won');
+  // 90 minutes only (maybe a two-legged tie): the operator.
+  assert.equal(decide(leg('2', 'Qualificar-se', '4', '', 'SC Vianense'), result({ sport: 'futebol', status: 'finished', home_score: 2, away_score: 0, home: 'A', away: 'B' }, 100)), null);
+  // A market that includes extra time still reads the whole match.
+  assert.equal(decide(leg('9002', 'Vencedor (inclui prolongamento)', '4'), done), 'won');
+});

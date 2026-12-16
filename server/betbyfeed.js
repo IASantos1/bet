@@ -392,12 +392,15 @@ export function scoresOf(sport, score, state) {
   // The penalty shootout's score (its own period, match status 50): for the shootout markets.
   const shoot = periods.find((p) => Number(p.match_status_code) === 50);
   const pens = shoot ? [Number(shoot.home_score), Number(shoot.away_score)] : null;
-  const stats = { corners: pairOf(st.corners), yellow: pairOf(st.yellow_cards), ...(pens ? { pens } : {}) };
+  // Extra time's halves (41 / 42), for its markets ("Prolongamento 1.ª parte - total").
+  const et = periods.filter((p) => [41, 42].includes(Number(p.match_status_code))).sort((a, b) => Number(a.match_status_code) - Number(b.match_status_code))
+    .map((p) => [Number(p.home_score), Number(p.away_score)]);
+  const stats = { corners: pairOf(st.corners), yellow: pairOf(st.yellow_cards), ...(pens ? { pens } : {}), ...(et.length ? { et } : {}) };
   const ended = statusOf(state) === 'ended';
   return {
     home, away, reg, overtime,
     periods: regular.length ? regular.map((p) => [Number(p.home_score), Number(p.away_score)]) : null,
-    stats: stats.corners || stats.yellow || stats.pens ? { ...stats, final: ended } : null,
+    stats: stats.corners || stats.yellow || stats.pens || stats.et ? { ...stats, final: ended } : null,
     red: pairOf(st.red_cards),
   };
 }
