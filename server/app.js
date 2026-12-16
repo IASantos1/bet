@@ -3381,6 +3381,20 @@ export function createApp(db, {
       description: 'Quanto a BET62 está a gastar na OpenAI (estimativa): hoje e este mês, por funcionalidade (cartazes, Estúdio, Jarvis, voz…), e os limites diários.',
       run: () => aiUsage.report(),
     },
+    procurar_no_feed: {
+      description: 'Porque é que um jogo, liga, país ou equipa não aparece no site: procura no feed da BETBY (ao vivo e pré-jogo) e diz, para cada jogo, '
+        + 'se entrou no site e, se não, porquê (liga fora da lista, feminino, formação, virtual, sem odds…). Ex.: "B. League", "PBA", "Nagasaki".',
+      parameters: { type: 'object', properties: { procura: { type: 'string' } }, required: ['procura'], additionalProperties: false },
+      run: ({ procura }) => {
+        if (!betbyFeed?.findInFeed) return { erro: 'Importador BETBY não iniciado.' };
+        const games = betbyFeed.findInFeed(String(procura || '').slice(0, 80));
+        if (!games.length) return { encontrados: 0, nota: 'A BETBY não está a enviar nenhum jogo com esse nome (nem ao vivo nem pré-jogo).' };
+        const byWhy = {};
+        for (const g of games) { const k = g.why || (g.ourId ? (g.status === 'live' || g.status === 'scheduled' ? (g.open ? 'no site' : 'no site mas sem odds abertas') : `no site (${g.status})`) : 'ainda não importado'); byWhy[k] = (byWhy[k] || 0) + 1; }
+        return { encontrados: games.length, resumo: byWhy,
+          jogos: games.slice(0, 12).map((g) => ({ jogo: g.game, competicao: g.competition, feed: g.feed, inicio: g.start, motivo_fora: g.why, no_site: !!g.ourId, estado: g.status, odds_abertas: g.open, mercados_no_feed: g.feedMarkets })) };
+      },
+    },
     ajuda_painel: {
       description: 'Onde e como se faz/configura algo nos painéis da BET62 (operação /operacao e técnico /admin): promoções, levantamentos, equipa, Instagram, ligas, manutenção, chaves… Usa ANTES da pesquisa na web para perguntas sobre o nosso painel.',
       parameters: { type: 'object', properties: { pergunta: { type: 'string' } }, required: ['pergunta'], additionalProperties: false },
