@@ -840,3 +840,23 @@ test('in the import: a football game in extra time hides its 90 minutes\' prices
   const gone = feed.goneOf(id);
   assert.ok(gone.has('1x2|1') && gone.has('1x2|X') && gone.has('ou|O4.5'), [...gone].join(' '));
 });
+
+test('BETBY limiting us (paused): a game in extra time still gets its full market list, one a round', async () => {
+  const db = bbDb();
+  const c = namedCollector();
+  for (const k of Object.keys(dict)) Object.assign(c.dict[k], dict[k]);
+  const et = structuredClone(liverpool); et.state = { ...et.state, match_status: 41 };
+  const normal = structuredClone(liverpool); normal.id = '99'; normal.state = { ...normal.state, match_status: 7 };
+  c.stores.live.set(et.id, et); c.stores.live.set(normal.id, normal);
+  const asked = [];
+  let answer = false;
+  c.fetchEventMarkets = async (_feed, id) => { asked.push(String(id)); return answer ? { 113: { '': { 1: { k: '2.1' }, 2: { k: '3.0' }, 3: { k: '3.4' } } } } : null; };
+  c.fetchEventDescriptions = async () => null;
+  let t = NOW;
+  const feed = createBetbyFeed(db, { betby: c, now: () => t });
+  feed.sync();
+  await feed.enrich(); // BETBY answers nothing: paused (else the next round would ask for both games)
+  asked.length = 0; answer = true; t += 30_000;
+  await feed.enrich();
+  assert.deepEqual(asked, [et.id], 'only the game in extra time, even while paused');
+});

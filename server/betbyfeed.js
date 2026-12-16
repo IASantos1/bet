@@ -993,7 +993,11 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     // Only while BETBY is the site's main source: otherwise its games are not shown.
     if (!on || enriching || !betby.fetchEventMarkets || primarySource(db) !== 'betby') return 0;
     const paused = now() < pace.pauseUntil;
-    if (paused && !viewed.size) return 0;
+    // A game in extra time or penalties: its markets are all new (the 90 minutes' close, extra time's open) and
+    // the live index carries only one or two of them — its full list is asked for even while BETBY limits us.
+    const decisive = (ev) => { const ms = Number(ev?.state?.match_status); return EXTRA_PHASE.has(ms) || PEN_PHASE.has(ms); };
+    const hot = paused ? [...betby.stores.live.values()].filter((ev) => decisive(ev) && Number(ev.state?.status) === 1) : [];
+    if (paused && !viewed.size && !hot.length) return 0;
     enriching = true;
     try {
       const t = now();
@@ -1027,7 +1031,11 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       const farShare = Math.min(far.length, Math.ceil(reserve / 2));
       const rest = [...new Set([...far.slice(0, farShare), ...pre, ...outr, ...far])];
       const liveRoom = Math.max(0, max - pick.length - Math.min(rest.length, reserve));
-      const ids = paused ? pick.slice(0, 1) : [...new Set([...pick, ...live.slice(0, liveRoom), ...rest, ...live])].slice(0, max);
+      // Paused: one request a round — a game someone is watching, else the game in extra time / penalties waiting longest.
+      const hotIds = hot.filter((ev) => age(ev.id) > 20_000 && isWanted(ev, dict, t)).sort((a, b) => age(b.id) - age(a.id)).map((ev) => ev.id);
+      // Not paused: the games in extra time / penalties right after the ones being watched.
+      const liveFirst = [...live.filter((id) => decisive(betby.stores.live.get(id))), ...live];
+      const ids = paused ? [...pick, ...hotIds].slice(0, 1) : [...new Set([...pick, ...liveFirst.slice(0, liveRoom), ...rest, ...liveFirst])].slice(0, max);
       if (!ids.length) return 0;
       const t0 = Date.now(); const t0Now = now();
       // A batch that gets nothing back (BETBY refusing: rate limit) ends the round at once, so we stop asking.
