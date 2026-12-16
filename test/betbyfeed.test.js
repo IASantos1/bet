@@ -760,3 +760,50 @@ test('the admin search finds a game in the BETBY feed and says whether it comes 
   assert.equal(found.find((g) => g.betbyId === 'ru1').why, 'liga fora da lista');
   assert.deepEqual(feed.findInFeed('ab'), []);
 });
+
+test('a break between periods (301–303) is not the end; a game closed in one comes back live, unless bets were settled on it', async () => {
+  const { endedStatus } = await import('../server/betbysettle.js');
+  assert.equal(endedStatus(100), true);
+  assert.equal(endedStatus(110), true);
+  for (const ms of [301, 302, 303, 31, 7]) assert.equal(endedStatus(ms), false, String(ms));
+  const db = bbDb();
+  let t = NOW;
+  const a = structuredClone(liverpool);
+  a.state = { ...a.state, match_status: 302 }; // in a break
+  const feed = createBetbyFeed(db, { betby: fakeBetby([a]), now: () => t });
+  feed.sync();
+  const row = () => db.prepare("SELECT id, status FROM events WHERE source = 'betby' AND external_id = ?").get(a.id);
+  t += 120_000; a.updatedAt = 9; feed.sync();
+  assert.equal(row().status, 'live', 'still in play after the grace minute');
+  // Closed by the old rule: comes back live at the next round.
+  db.prepare("UPDATE events SET status = 'finished', clock = 'Final', updated_at = ? WHERE id = ?").run(new Date().toISOString(), row().id);
+  a.state = { ...a.state, match_status: 15 }; a.updatedAt = 10; feed.sync();
+  assert.equal(row().status, 'live');
+  // Closed with a bet already settled on it: left finished and listed for the operator.
+  db.prepare("UPDATE events SET status = 'finished', updated_at = ? WHERE id = ?").run(new Date().toISOString(), row().id);
+  const uid = Number(db.prepare("INSERT INTO users (email, name, birthdate, password_hash, created_at) VALUES ('x@y.pt', 'X', '1990-01-01', 'x', ?)").run(new Date().toISOString()).lastInsertRowid);
+  const sel = db.prepare('SELECT id FROM selections WHERE event_id = ? LIMIT 1').get(row().id).id;
+  const bet = Number(db.prepare("INSERT INTO bets (user_id, type, stake_cents, total_odds, potential_cents, status, payout_cents, created_at) VALUES (?, 'single', 100, 2, 200, 'won', 200, ?)").run(uid, new Date().toISOString()).lastInsertRowid);
+  db.prepare("INSERT INTO bet_legs (bet_id, event_id, selection_id, market, code, odds_x100, status) VALUES (?, ?, ?, '1x2', '1', 200, 'won')").run(bet, row().id, sel);
+  a.updatedAt = 11; feed.sync();
+  assert.equal(row().status, 'finished');
+  assert.equal(feed.closedEarly()[0].id, row().id);
+});
+
+test('settled games that look closed early (basketball under 4 quarters…) are listed for review', async () => {
+  const { earlyClosed, earlyReason } = await import('../server/earlyclose.js');
+  assert.match(earlyReason({ status: 'finished', sport: 'basquetebol', period_scores: '[[20,18],[22,25]]' }), /só 2 de 4/);
+  assert.equal(earlyReason({ status: 'finished', sport: 'basquetebol', period_scores: '[[20,18],[22,25],[20,20],[19,30]]' }), null);
+  assert.match(earlyReason({ status: 'finished', sport: 'voleibol', home_score: 1, away_score: 1 }), /ninguém ganhou/);
+  assert.equal(earlyReason({ status: 'finished', sport: 'hoquei', period_scores: null }), null);
+  const db = bbDb();
+  const ev = Number(db.prepare(`INSERT INTO events (sport, competition, home, away, start_time, status, source, home_score, away_score, period_scores, created_at, updated_at)
+    VALUES ('basquetebol', 'Japan. B.League Premier', 'Osaka', 'Toyama', ?, 'finished', 'betby', 48, 43, '[[21,17],[27,26]]', ?, ?)`).run(new Date().toISOString(), new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+  const uid = Number(db.prepare("INSERT INTO users (email, name, birthdate, password_hash, created_at) VALUES ('x@y.pt', 'X', '1990-01-01', 'x', ?)").run(new Date().toISOString()).lastInsertRowid);
+  const sel = Number(db.prepare("INSERT INTO selections (event_id, market, code, odds_x100, active) VALUES (?, 'ml', '1', 147, 0)").run(ev).lastInsertRowid);
+  const bet = Number(db.prepare("INSERT INTO bets (user_id, type, stake_cents, total_odds, potential_cents, status, payout_cents, created_at) VALUES (?, 'single', 1000, 1.47, 1470, 'won', 1470, ?)").run(uid, new Date().toISOString()).lastInsertRowid);
+  db.prepare("INSERT INTO bet_legs (bet_id, event_id, selection_id, market, code, odds_x100, status) VALUES (?, ?, ?, 'ml', '1', 147, 'won')").run(bet, ev, sel);
+  const list = earlyClosed(db);
+  assert.equal(list.length, 1);
+  assert.deepEqual([list[0].jogo, list[0].placar_guardado, list[0].apostas_liquidadas, list[0].pago_eur], ['Osaka - Toyama', '48-43', 1, 14.7]);
+});

@@ -516,8 +516,10 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   const lastStatus = new Map(); // BETBY id → our status the feed last gave ('live', 'ended'…)
   const matchStatus = new Map(); // BETBY id → the Betradar match status last seen
   const state = { lastSyncAt: null, events: 0, selections: 0, finished: 0, skipped: 0, error: null, bySport: {} };
+  // Games closed and settled while BETBY still had them in play (for the operator to review): our id → details.
+  const closedEarly = new Map();
 
-  const findEvent = db.prepare('SELECT id, status, home_score, away_score, ht_home FROM events WHERE source = ? AND external_id = ?');
+  const findEvent = db.prepare('SELECT id, status, home_score, away_score, ht_home, updated_at FROM events WHERE source = ? AND external_id = ?');
   const setScoreAt = db.prepare('UPDATE events SET score_at = ? WHERE id = ?');
   const setHalfTime = db.prepare('UPDATE events SET ht_home = ?, ht_away = ? WHERE id = ? AND ht_home IS NULL');
   const setOvertime = db.prepare('UPDATE events SET wh_overtime = 1 WHERE id = ? AND wh_overtime = 0');
@@ -639,6 +641,21 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     } else endedSince.delete(ev.id);
     const sc = scoresOf(info.sport, ev.score, ev.state);
     const row = findEvent.get(SOURCE, ev.id);
+    // Closed while BETBY still has it in play (a break between periods was once read as the end): back to live, unless
+    // bets were already settled on it — those wait for the operator (closedEarly), never reopened by themselves.
+    if (row && row.status === 'finished' && st === 'live' && Date.now() - Date.parse(row.updated_at || 0) < 8 * 3_600_000) {
+      const settledLegs = db.prepare("SELECT COUNT(*) AS n FROM bet_legs WHERE event_id = ? AND status <> 'open'").get(row.id).n;
+      if (!settledLegs) {
+        db.prepare("UPDATE events SET status = 'live', clock = NULL, review_reason = NULL, updated_at = ? WHERE id = ? AND status = 'finished'").run(nowIso(), row.id);
+        row.status = 'live';
+        written.delete(row.id);
+        closedEarly.delete(row.id);
+        log(`BETBY: ${info.home} - ${info.away} reaberto (estava fechado mas continua a decorrer)`);
+      } else if (!closedEarly.has(row.id)) {
+        closedEarly.set(row.id, { id: row.id, game: `${info.home} - ${info.away}`, competition: info.competition, sport: info.sport, settledLegs, at: nowIso() });
+        log(`BETBY: ${info.home} - ${info.away} foi liquidado a meio (${settledLegs} seleção(ões)) — rever em Operação → Apostas`);
+      }
+    }
     if (row && (row.status === 'finished' || row.status === 'cancelled')) return 'skip';
     if (!status) status = row?.status || 'scheduled';
     const live = status === 'live';
@@ -1184,5 +1201,5 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     return out.sort((a, b) => String(a.start).localeCompare(String(b.start)));
   }
 
-  return { on, sync, enrich, touch, trackerOf, hides, findInFeed, marketCount, goneOf, status, fullSample, gameReport, liveMaxAge: () => fullFreshLive() / 1000 };
+  return { on, sync, enrich, touch, trackerOf, hides, closedEarly: () => [...closedEarly.values()], findInFeed, marketCount, goneOf, status, fullSample, gameReport, liveMaxAge: () => fullFreshLive() / 1000 };
 }

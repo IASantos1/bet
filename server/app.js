@@ -82,6 +82,7 @@ import { createOpsAssistant } from './opsassistant.js';
 import { createFeedWatch } from './feedwatch.js';
 import { createAiUsage } from './aiusage.js';
 import { stuckReport, fixStuck } from './stuckfix.js';
+import { earlyClosed } from './earlyclose.js';
 import { searchGuide } from './panelguide.js';
 import { createOpenAI } from './openai.js';
 
@@ -607,7 +608,7 @@ export function createApp(db, {
     'users(?:/\\d+(?:/(?:balance|ban|freebet|free-spins|kyc|promo-block))?)?', 'kyc/\\d+(?:/file)?',
     '(?:bonuses|freebets)/\\d+/cancel', 'free-spins/\\d+/(?:cancel|audit)', 'events/\\d+/(?:result|cancel|special)',
     'withdrawals(?:/\\d+/[a-z-]+)?', 'promotions(?:/config)?', 'fs-promotions(?:/[\\w/-]+)?',
-    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', 'assistant/(?:ask|transcribe|speak|talk)', 'feedwatch', 'fix/stuck', '2fa(?:/[\\w-]+)?',
+    'campaigns(?:/[\\w-]+)?', 'affiliates(?:/[\\w/-]+)?', 'telegram(?:/[\\w/-]+)?', 'ig-content(?:/[\\w/-]+)?', 'assistant/(?:ask|transcribe|speak|talk)', 'feedwatch', 'fix/(?:stuck|early-closed)', '2fa(?:/[\\w-]+)?',
   ].join('|') + ')/?$');
   const requireAdmin = (req, _res, next) => {
     if (!req.user) return next(new HttpError(401, 'Inicie sessão para continuar.'));
@@ -3184,6 +3185,8 @@ export function createApp(db, {
   });
   // Games stuck "live" (stuckfix.js): what there is, and closing those without open bets.
   admin.get('/fix/stuck', (_req, res) => res.json(stuckReport(db)));
+  // Games closed in a break between periods (basketball, hockey, volleyball…) with bets settled on them: to review.
+  admin.get('/fix/early-closed', (_req, res) => res.json({ games: earlyClosed(db), stillLive: betbyFeed?.closedEarly?.() || [] }));
   admin.post('/fix/stuck', (_req, res) => res.json({ ...fixStuck(db), settlement: settlement.runOnce() }));
   admin.get('/ig-content/usage', (_req, res) => res.json(aiUsage.report()));
   admin.get('/ig-content/studio', (_req, res) => res.json({ chats: studio.chats(), openai: !!igcOpenAI.enabled }));
@@ -3380,6 +3383,18 @@ export function createApp(db, {
     consumo_openai: {
       description: 'Quanto a BET62 está a gastar na OpenAI (estimativa): hoje e este mês, por funcionalidade (cartazes, Estúdio, Jarvis, voz…), e os limites diários.',
       run: () => aiUsage.report(),
+    },
+    jogos_liquidados_a_meio: {
+      description: 'Jogos de basquetebol, hóquei, voleibol e futebol americano da BETBY que foram fechados num intervalo entre períodos (erro já corrigido) '
+        + 'e têm apostas liquidadas com o placar desse momento. Para cada um: placar guardado, porquê parece incompleto, apostas e valor pago. '
+        + 'Não muda nada: a correção (reabrir os bilhetes e liquidar com o resultado real) faz-se em Operação → Apostas.',
+      run: () => {
+        const games = earlyClosed(db);
+        const live = betbyFeed?.closedEarly?.() || [];
+        return { jogos: games.slice(0, 30), total: games.length, ainda_a_decorrer_na_betby: live.slice(0, 20),
+          nota: games.length || live.length ? 'Rever cada bilhete em Operação → Apostas (Reabrir) e liquidar com o resultado final real.' : 'Nenhum jogo com apostas fechado a meio nos últimos 30 dias.',
+          ...(games.length || live.length ? { acao: { pagina: 'apostas', texto: 'Abrir Apostas' } } : {}) };
+      },
     },
     procurar_no_feed: {
       description: 'Porque é que um jogo, liga, país ou equipa não aparece no site: procura no feed da BETBY (ao vivo e pré-jogo) e diz, para cada jogo, '

@@ -200,3 +200,15 @@ stadium/arena and the two crests large (or the team names when there are no cres
 crowd or silhouette. A post waiting for approval has a "Só emblemas" button (redone with crests only), and Jarvis
 accepts the style for one run (`criar_publicacoes_instagram` with `estilo`) or redoes the waiting posters
 (`refazer_cartazes`).
+
+## BETBY: breaks between periods are not the end (fixed)
+
+Betradar's match statuses 301–303 are the breaks between periods (basketball quarters, ice hockey intermissions,
+volleyball sets, American football quarters). The importer used to read every status of 100 and up as "ended", so
+those games were closed at their first break — they left the live list and any bets on them were settled on the score
+at that moment. `endedStatus` is now 100–199 only. A game closed that way that BETBY still has in play comes back live
+by itself when no bet was settled on it; when bets were settled it stays closed and is listed for review
+(`betbyFeed.closedEarly()`), together with the finished games that look incomplete (`server/earlyclose.js`: basketball
+or American football under 4 periods, hockey under 3, volleyball with nobody on 2 sets) that have settled bets —
+`GET /api/admin/fix/early-closed`, or ask Jarvis (`jogos_liquidados_a_meio`). Those tickets are reopened in Operação →
+Apostas and settled with the real final score.

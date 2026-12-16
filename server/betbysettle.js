@@ -602,5 +602,9 @@ export function betbyGeneric(leg, r) {
 
 /** Betradar match statuses: cancelled (70) and abandoned / walkover / retired… (90–99): void. */
 export const cancelledStatus = (ms) => ms === 70 || (ms >= 90 && ms < 100);
-/** Over: ended, after extra time, after penalties… (100 and up). */
-export const endedStatus = (ms) => Number.isFinite(ms) && ms >= 100;
+/**
+ * Over: ended, after extra time, after penalties, after golden set… (100–199). NOT the breaks between periods
+ * (301–306: basketball quarters, ice hockey intermissions, volleyball sets, American football…): a game in a break
+ * is still in play.
+ */
+export const endedStatus = (ms) => Number.isFinite(ms) && ms >= 100 && ms < 300;
