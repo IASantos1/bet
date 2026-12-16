@@ -813,7 +813,7 @@ test('football: in extra time the 90 minutes\' markets leave the page; in the pe
   const x = (name) => ({ market: 'x', code: `18~${name}~Mais de 0.5`, ids: ['18', '', '12'] });
   // Second half: nothing leaves for this reason.
   for (const p of [{ market: '1x2', code: '1' }, x('Total'), x('Prolongamento - Total')]) assert.equal(phaseGone('futebol', 7, p), false);
-  // Extra time (41): regular markets out; extra time's, penalties' and the whole tie's stay.
+  // Extra time (41): only extra time's and the whole tie's stay.
   assert.equal(phaseGone('futebol', 41, { market: '1x2', code: 'X' }), true);
   assert.equal(phaseGone('futebol', 41, { market: 'ou', code: 'O2.5' }), true);
   assert.equal(phaseGone('futebol', 41, x('Total')), true);
@@ -821,10 +821,14 @@ test('football: in extra time the 90 minutes\' markets leave the page; in the pe
   assert.equal(phaseGone('futebol', 41, x('Prolongamento - 1x2')), false);
   assert.equal(phaseGone('futebol', 33, x('1.ª parte do prolongamento - Total')), false);
   assert.equal(phaseGone('futebol', 41, x('Para passar à próxima fase')), false);
-  assert.equal(phaseGone('futebol', 32, x('Desempate por grandes penalidades - Vencedor')), false);
-  // Penalties (50): extra time's out too; the shootout's and the whole tie's stay.
+  assert.equal(phaseGone('futebol', 41, x('Desempate por penáltis - total')), true);
+  // Penalties (50): only the whole tie's ("Qualificar-se", the winner) stay.
   assert.equal(phaseGone('futebol', 50, x('Prolongamento - 1x2')), true);
+  assert.equal(phaseGone('futebol', 50, x('Desempate por penáltis - total')), true);
+  assert.equal(phaseGone('futebol', 50, x('Desempate por penáltis - ímpar/par')), true);
+  assert.equal(phaseGone('futebol', 50, x('Qualificar-se')), false);
   assert.equal(phaseGone('futebol', 50, x('Desempate por grandes penalidades - Vencedor')), false);
+  assert.equal(phaseGone('futebol', 41, x('Desempate por grandes penalidades - Vencedor')), true);
   assert.equal(phaseGone('futebol', 50, x('Vencedor (inclui prolongamento e penáltis)')), false);
   // Other sports untouched (basketball overtime counts in its markets).
   assert.equal(phaseGone('basquetebol', 40, { market: 'ml', code: '1' }), false);

@@ -278,8 +278,8 @@ const ET_NAME = /prolongamento|extra.?time|overtime|tempo extra/i;
 // About the whole tie, extra time and penalties included: stays until it is decided.
 const WHOLE_NAME = /qualifica|para passar|passa[r ]|apura|avan[cç]a|to qualify|to advance|incl|inclui|incluindo|vencedor da eliminat|vencedor do jogo \(|winner \(incl/i;
 /**
- * In extra time, the regular-time (90 minutes) markets leave the page — only extra time's, the penalties' and the
- * whole tie's stay; once the penalties start, extra time's leave too. Football and futsal only.
+ * In extra time only extra time's markets (as BETBY sends them) and the whole tie's ("Qualificar-se", winner) stay;
+ * in the penalties only the whole tie's stay. Football and futsal only.
  */
 export function phaseGone(sport, matchStatus, p) {
   if (!ET_SPORTS.has(sport) || !p) return false;
@@ -289,7 +289,8 @@ export function phaseGone(sport, matchStatus, p) {
   if (p.market !== 'x') return true; // our own markets (1X2, totals, both score, handicaps…) are the 90 minutes'
   const code = String(p.code || ''); const i = code.indexOf('~'); const j = code.indexOf('~', i + 1);
   const name = i >= 0 ? code.slice(i + 1, j > i ? j : undefined) : code;
-  if (WHOLE_NAME.test(name) || PEN_NAME.test(name)) return false;
+  if (WHOLE_NAME.test(name)) return false;
+  if (PEN_NAME.test(name)) return !(pens && /vencedor|winner/i.test(name)); // the shootout's winner = who goes through
   if (ET_NAME.test(name)) return pens;
   return true;
 }
