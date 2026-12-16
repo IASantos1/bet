@@ -123,7 +123,7 @@ test('in the panel: asked to create, it acts — the studio tools (new, change t
     const r = await (await realFetch(`${base}/api/admin/assistant/ask`, { method: 'POST', headers: { Cookie, 'Content-Type': 'application/json' }, body: JSON.stringify({ messages: [{ role: 'user', content: 'Já está pronta? Manda para aprovação.' }] }) })).json();
     assert.equal(r.text, 'estudio:0 | Ainda não há imagens no Estúdio.');
     const names = asked[0].tools.filter((t) => t.type === 'function').map((t) => t.name);
-    for (const n of ['criar_imagem_promocao', 'ver_criacoes', 'enviar_imagem_para_aprovacao']) assert.ok(names.includes(n), n);
+    for (const n of ['criar_imagem_promocao', 'ver_criacoes', 'enviar_imagem_para_aprovacao', 'mercados_do_jogo', 'procurar_no_feed', 'jogos_liquidados_a_meio']) assert.ok(names.includes(n), n);
     assert.ok(asked[0].tools.find((t) => t.name === 'criar_imagem_promocao').parameters.properties.alterar_ultima);
     assert.match(asked[0].instructions, /FAZ logo/);
   } finally {

@@ -3396,6 +3396,35 @@ export function createApp(db, {
           ...(games.length || live.length ? { acao: { pagina: 'apostas', texto: 'Abrir Apostas' } } : {}) };
       },
     },
+    mercados_do_jogo: {
+      description: 'Os mercados que a BETBY manda para UM jogo e porque estão abertos, com cadeado ou fora do site (BETBY bloqueou, sem odd, lista completa velha, '
+        + 'já não vem, decidido / período acabado…), com o estado do jogo na BETBY (ex.: prolongamento). jogo = número do jogo (#/jogo/N) ou o nome de uma equipa. '
+        + 'filtro (opcional) mostra só os mercados cujo nome o contém (ex.: "prolongamento", "penáltis").',
+      parameters: { type: 'object', properties: { jogo: { type: 'string' }, filtro: { type: 'string' } }, required: ['jogo'], additionalProperties: false },
+      run: ({ jogo, filtro }) => {
+        if (!betbyFeed?.gameReport) return { erro: 'Importador BETBY não iniciado.' };
+        const q = String(jogo || '').trim().replace(/^.*jogo\//, '');
+        let ref = /^\d+$/.test(q) ? q : null;
+        if (!ref) {
+          const like = `%${q.replace(/[%_]/g, '')}%`;
+          const row = db.prepare(`SELECT id FROM events WHERE source = 'betby' AND (home LIKE ? OR away LIKE ?)
+            ORDER BY (status = 'live') DESC, ABS(julianday(start_time) - julianday('now')) LIMIT 1`).get(like, like);
+          if (!row) return { erro: `Nenhum jogo BETBY com "${q}".` };
+          ref = String(row.id);
+        }
+        const r = betbyFeed.gameReport(ref);
+        if (r.error) return { erro: r.error };
+        const f = String(filtro || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const keep = (m) => !f || String(m.name || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').includes(f);
+        const ESTADO = { 31: 'intervalo', 32: 'à espera do prolongamento', 33: 'intervalo do prolongamento', 41: '1.ª parte do prolongamento', 42: '2.ª parte do prolongamento', 34: 'à espera dos penáltis', 50: 'penáltis', 6: '1.ª parte', 7: '2.ª parte', 100: 'terminado', 110: 'terminado após prolongamento', 120: 'terminado após penáltis' };
+        const ms = Number(String(r.betbyStatus || '').split('/')[1]);
+        return { jogo: r.game, numero: r.id, estado_no_site: r.status, no_feed_betby: r.inFeed, estado_betby: ESTADO[ms] || r.betbyStatus,
+          lista_completa: r.full ? `${r.full.markets} mercados, recebida há ${r.full.ageS ?? '?'} s, ${r.full.fresh ? 'válida' : 'VELHA'}` : 'ainda não pedida',
+          pedidos_a_betby: r.pace ? `${r.pace.got}/${r.pace.asked} responderam no último ciclo${r.pace.pausedUntil ? `, em pausa até ${r.pace.pausedUntil}` : ''}` : null,
+          mercados_no_site: r.markets.filter(keep).map((m) => ({ mercado: m.name, abertas: `${m.open}/${m.n}`, origem: m.source, motivos: m.reasons })),
+          enviados_mas_fora_do_site: (r.notShown || []).filter(keep).map((m) => ({ mercado: m.name || `(id ${m.id})`, porque: m.why })) };
+      },
+    },
     procurar_no_feed: {
       description: 'Porque é que um jogo, liga, país ou equipa não aparece no site: procura no feed da BETBY (ao vivo e pré-jogo) e diz, para cada jogo, '
         + 'se entrou no site e, se não, porquê (liga fora da lista, feminino, formação, virtual, sem odds…). Ex.: "B. League", "PBA", "Nagasaki".',
