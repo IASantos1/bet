@@ -955,3 +955,29 @@ test('extra time\'s markets settle on extra time alone: an "over" at its first g
   // A market that includes extra time still reads the whole match.
   assert.equal(decide(leg('9002', 'Vencedor (inclui prolongamento)', '4'), done), 'won');
 });
+
+test('straight to penalties with BETBY still on "2nd half": inferred from the closed 1X2 and the open "Qualificar-se" (or a shootout period)', () => {
+  const db = bbDb();
+  const a = structuredClone(liverpool);
+  a.score = { ...a.score, home_score: '1', away_score: '1' };
+  a.state = { status: 1, match_status: 7, clock: { match_time: '90:00', stopped: true, timestamp: NOW } };
+  a.markets = { 1: { '': { 1: { k: '2.5', b: 1 }, 2: { k: '3.0', b: 1 }, 3: { k: '2.9', b: 1 } } }, 18: a.markets[18], 2: { '': { 4: { k: '3.5' }, 5: { k: '1.3' } } } };
+  const feed = createBetbyFeed(db, { betby: fakeBetby([a]), now: () => NOW });
+  feed.sync();
+  const id = db.prepare("SELECT id FROM events WHERE source = 'betby'").get().id;
+  const gone = feed.goneOf(id);
+  assert.ok(gone.has('1x2|1') && gone.has('ou|O4.5'), [...gone].join(' '));
+  // Same moment in a 2nd half still going (1X2 open): nothing hidden for this reason.
+  const db2 = bbDb();
+  const b = structuredClone(a); b.markets[1] = { '': { 1: { k: '2.5' }, 2: { k: '3.0' }, 3: { k: '2.9' } } };
+  const f2 = createBetbyFeed(db2, { betby: fakeBetby([b]), now: () => NOW });
+  f2.sync();
+  const id2 = db2.prepare("SELECT id FROM events WHERE source = 'betby'").get().id;
+  assert.ok(!f2.goneOf(id2)?.has('1x2|1'));
+  // A shootout period in the score: penalties.
+  const db3 = bbDb();
+  const c = structuredClone(b); c.score.period_scores = [...c.score.period_scores, { match_status_code: 50, number: 5, home_score: 2, away_score: 1 }];
+  const f3 = createBetbyFeed(db3, { betby: fakeBetby([c]), now: () => NOW });
+  f3.sync();
+  assert.ok(f3.goneOf(db3.prepare("SELECT id FROM events WHERE source = 'betby'").get().id).has('1x2|1'));
+});

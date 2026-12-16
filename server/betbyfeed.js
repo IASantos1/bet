@@ -656,6 +656,26 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   }
 
   /** Writes one feed event (when it changed since the last sync). Returns 'skip' | 'ok' | 'finished'. */
+  const phaseNoted = new Set();
+  const openOutcome = (variants) => Object.values(variants || {}).some((o) => Object.values(o || {}).some((x) => Number(x?.k) > 1 && x?.b !== 1));
+  /** Extra time (41) or penalties (50 / 34) read from the score and the markets, or null. */
+  function inferPhase(ev, info, t) {
+    const periods = Array.isArray(ev.score?.period_scores) ? ev.score.period_scores : [];
+    if (periods.some((p) => Number(p?.match_status_code) === 50)) return 50;
+    const h = Number(ev.score?.home_score); const a = Number(ev.score?.away_score);
+    if (!Number.isFinite(h) || h !== a) return null;
+    const secs = clockSecs(ev.state, t);
+    if (!(secs >= 90 * 60) || [6, 31].includes(Number(ev.state?.match_status))) return null;
+    const markets = { ...(full.get(ev.id)?.markets || {}), ...(ev.markets || {}) };
+    if (openOutcome(markets['1']) || !openOutcome(markets['2'])) return null; // 90 minutes' 1X2 open, or no "Qualificar-se"
+    const etOpen = Object.entries(markets).some(([mid, variants]) => {
+      const variant = Object.keys(variants || {})[0] ?? '';
+      const name = betby.namedMarket?.(ev, mid, variant)?.name || '';
+      return /prolongamento|extra.?time/i.test(name) && !/p[eê]nalt|desempate/i.test(name) && openOutcome(variants);
+    });
+    return etOpen ? 41 : 34;
+  }
+
   /** Football level after regular / extra time, with "to qualify" or penalty shootout markets still offered. */
   function penaltiesPending(ev, info) {
     if (!ET_SPORTS.has(info.sport)) return false;
@@ -678,7 +698,17 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     // A knockout tie level after 90 / 120 minutes with a shootout still to come: BETBY sends "ended" (100 / 110) in
     // the gap before the penalties. Kept in play, in the penalties phase, until the shootout is over (120) or BETBY
     // confirms the end (4).
-    if (Number(ev.state?.status) === 1 && (ms === 100 || ms === 110) && penaltiesPending(ev, info)) ms = 34;
+    if ((ms === 100 || ms === 110) && statusOf(ev.state) === 'live' && penaltiesPending(ev, info)) ms = 34;
+    // The phase also when BETBY's match status does not say it (some competitions go from the 2nd half straight to the
+    // shootout): a shootout period in the score; or, level after 90 minutes, the 90 minutes' 1X2 closed while
+    // "Qualificar-se" is still open — extra time if its markets are open, else the penalties.
+    else if (ET_SPORTS.has(info.sport) && statusOf(ev.state) === 'live' && !EXTRA_PHASE.has(ms) && !PEN_PHASE.has(ms)) {
+      const inferred = inferPhase(ev, info, t);
+      if (inferred) {
+        if (!phaseNoted.has(ev.id)) { phaseNoted.add(ev.id); log(`BETBY: ${info.home} - ${info.away} em ${inferred === 50 || inferred === 34 ? 'penáltis' : 'prolongamento'} (estado BETBY ${ev.state?.status}/${ev.state?.match_status ?? '-'})`); }
+        ms = inferred;
+      }
+    }
     const st = cancelledStatus(ms) ? 'cancelled' : Number(ev.state?.status) === 1 && endedStatus(ms) ? 'ended' : statusOf(ev.state);
     matchStatus.set(ev.id, Number.isFinite(ms) ? ms : null);
     lastStatus.set(ev.id, st);
