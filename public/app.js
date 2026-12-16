@@ -1793,6 +1793,13 @@ function livePage() {
       <div class="live-grid grid">${list.map(liveCard).join('')}</div></section>`;
   }).join('');
   const empty = state.liveTv ? 'Nenhum jogo com transmissão ao vivo neste momento.' : 'Não há eventos ao vivo neste momento.';
+  // Under the games in play: those starting in the next 30 minutes (every sport, or the one chosen), so the page is
+  // never short of games. Shown once the live list is all on screen (or right away when it is short).
+  const soonUntil = Date.now() + 30 * 60_000;
+  const soon = state.liveTv ? [] : state.events.filter((e) => e.status === 'scheduled' && (!state.liveSport || e.sport === state.liveSport)
+    && Date.parse(e.startTime) > Date.now() && Date.parse(e.startTime) <= soonUntil && e.selections?.some((x) => x.active));
+  const soonBlock = soon.length && !moreLive ? `<section class="section live-soon"><div class="section-head"><h2>⏱ A começar nos próximos 30 min <small class="muted">${soon.length}</small></h2></div>
+      ${groupByCompetition(soon.sort((a, b) => a.startTime.localeCompare(b.startTime)))}</section>` : '';
   // The live data provider is down: its games are hidden (they would show a frozen clock) until it is back.
   const down = state.config?.liveDown
     ? '<div class="panel live-down">⏳ <b>Jogos ao vivo temporariamente indisponíveis.</b> Estamos a receber os dados novamente — os jogos voltam a aparecer aqui em breve. As suas apostas estão guardadas.</div>' : '';
@@ -1801,6 +1808,7 @@ function livePage() {
     ${down}
     ${all.length ? strip : ''}
     ${live.length ? blocks : `<div class="panel empty">${state.eventsLoaded ? empty : 'A carregar…'}</div>`}
+    ${soonBlock}
     ${moreLive ? '<div class="sports-more" id="liveMore"><div class="loading">A carregar mais jogos…</div></div>' : footer()}`;
 }
 
