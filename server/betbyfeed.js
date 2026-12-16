@@ -652,10 +652,29 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
   }
 
   /** Writes one feed event (when it changed since the last sync). Returns 'skip' | 'ok' | 'finished'. */
+  /** Football level after regular / extra time, with "to qualify" or penalty shootout markets still offered. */
+  function penaltiesPending(ev, info) {
+    if (!ET_SPORTS.has(info.sport)) return false;
+    const h = Number(ev.score?.home_score); const a = Number(ev.score?.away_score);
+    if (!Number.isFinite(h) || h !== a) return false;
+    const markets = { ...(full.get(ev.id)?.markets || {}), ...(ev.markets || {}) };
+    for (const [mid, variants] of Object.entries(markets)) {
+      if (String(mid) === '2') return true; // "Qualificar-se" (to qualify)
+      const variant = Object.keys(variants || {})[0] ?? '';
+      const name = betby.namedMarket?.(ev, mid, variant)?.name || '';
+      if (/qualific|para passar|p[eê]nalt|penalt|desempate|shoot.?out/i.test(name)) return true;
+    }
+    return false;
+  }
+
   function writeOne(ev, info, t) {
     // BETBY can leave an ended game "in play" with its match status at Ended / AET / AP (100 / 110 / 120).
     // Betradar's match status first: cancelled (70) / abandoned… (90–99) voids, 100 and up is over.
-    const ms = Number(ev.state?.match_status);
+    let ms = Number(ev.state?.match_status);
+    // A knockout tie level after 90 / 120 minutes with a shootout still to come: BETBY sends "ended" (100 / 110) in
+    // the gap before the penalties. Kept in play, in the penalties phase, until the shootout is over (120) or BETBY
+    // confirms the end (4).
+    if (Number(ev.state?.status) === 1 && (ms === 100 || ms === 110) && penaltiesPending(ev, info)) ms = 34;
     const st = cancelledStatus(ms) ? 'cancelled' : Number(ev.state?.status) === 1 && endedStatus(ms) ? 'ended' : statusOf(ev.state);
     matchStatus.set(ev.id, Number.isFinite(ms) ? ms : null);
     lastStatus.set(ev.id, st);
@@ -671,7 +690,10 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
     // bets were already settled on it — those wait for the operator (closedEarly), never reopened by themselves.
     if (row && row.status === 'finished' && st === 'live' && Date.now() - Date.parse(row.updated_at || 0) < 8 * 3_600_000) {
       const settledLegs = db.prepare("SELECT COUNT(*) AS n FROM bet_legs WHERE event_id = ? AND status <> 'open'").get(row.id).n;
-      if (!settledLegs) {
+      // Football closed at the end of regular / extra time and now in extra time or penalties: what was settled is the
+      // 90 minutes' (or extra time's) markets — right; it reopens for the rest (penalties, to qualify).
+      const laterPhase = ET_SPORTS.has(info.sport) && (EXTRA_PHASE.has(ms) || PEN_PHASE.has(ms));
+      if (!settledLegs || laterPhase) {
         db.prepare("UPDATE events SET status = 'live', clock = NULL, review_reason = NULL, updated_at = ? WHERE id = ? AND status = 'finished'").run(nowIso(), row.id);
         row.status = 'live';
         written.delete(row.id);

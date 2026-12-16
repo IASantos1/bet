@@ -860,3 +860,51 @@ test('BETBY limiting us (paused): a game in extra time still gets its full marke
   await feed.enrich();
   assert.deepEqual(asked, [et.id], 'only the game in extra time, even while paused');
 });
+
+test('a level knockout tie: "ended after extra time" (110) before the penalties keeps the game live, in the penalties phase', () => {
+  const db = bbDb();
+  let t = NOW;
+  const a = structuredClone(liverpool);
+  a.score = { ...a.score, home_score: '1', away_score: '1' };
+  a.state = { ...a.state, match_status: 110 };
+  a.markets = { 1: a.markets[1], 2: { '': { 4: { k: '1.8' }, 5: { k: '2.0' } } } }; // "Qualificar-se" still offered
+  const feed = createBetbyFeed(db, { betby: fakeBetby([a]), now: () => t });
+  feed.sync();
+  const row = () => db.prepare("SELECT id, status FROM events WHERE source = 'betby' AND external_id = ?").get(a.id);
+  t += 120_000; a.updatedAt = 9; feed.sync();
+  assert.equal(row().status, 'live', 'not closed before the shootout');
+  assert.ok(feed.goneOf(row().id).has('1x2|1'), 'the 90 minutes\' 1X2 is off the page (penalties phase)');
+  // Penalties, then over after penalties (120): finished.
+  a.state = { ...a.state, match_status: 50 }; a.updatedAt = 10; t += 60_000; feed.sync();
+  assert.equal(row().status, 'live');
+  a.state = { ...a.state, match_status: 120 }; a.updatedAt = 11; t += 61_000; feed.sync(); t += 61_000; a.updatedAt = 12; feed.sync();
+  assert.equal(row().status, 'finished');
+  // Not level (a winner after extra time): 110 ends it as before.
+  const db2 = bbDb();
+  const b = structuredClone(liverpool);
+  b.score = { ...b.score, home_score: '2', away_score: '1' };
+  b.state = { ...b.state, match_status: 110 };
+  b.markets = { 2: { '': { 4: { k: '1.01' } } } };
+  let t2 = NOW;
+  const f2 = createBetbyFeed(db2, { betby: fakeBetby([b]), now: () => t2 });
+  f2.sync(); t2 += 61_000; b.updatedAt = 9; f2.sync();
+  assert.equal(db2.prepare("SELECT status FROM events WHERE source = 'betby'").get().status, 'finished');
+});
+
+test('a game closed at 110 that BETBY then takes to penalties reopens, even with its 90 minutes\' bets settled', () => {
+  const db = bbDb();
+  const a = structuredClone(liverpool);
+  a.score = { ...a.score, home_score: '1', away_score: '1' };
+  a.state = { ...a.state, match_status: 41 };
+  const feed = createBetbyFeed(db, { betby: fakeBetby([a]), now: () => NOW });
+  feed.sync();
+  const id = db.prepare("SELECT id FROM events WHERE source = 'betby'").get().id;
+  db.prepare("UPDATE events SET status = 'finished', updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+  const uid = Number(db.prepare("INSERT INTO users (email, name, birthdate, password_hash, created_at) VALUES ('p@y.pt', 'P', '1990-01-01', 'x', ?)").run(new Date().toISOString()).lastInsertRowid);
+  const sel = db.prepare('SELECT id FROM selections WHERE event_id = ? LIMIT 1').get(id).id;
+  const bet = Number(db.prepare("INSERT INTO bets (user_id, type, stake_cents, total_odds, potential_cents, status, payout_cents, created_at) VALUES (?, 'single', 100, 3, 300, 'won', 300, ?)").run(uid, new Date().toISOString()).lastInsertRowid);
+  db.prepare("INSERT INTO bet_legs (bet_id, event_id, selection_id, market, code, odds_x100, status) VALUES (?, ?, ?, '1x2', 'X', 300, 'won')").run(bet, id, sel);
+  a.state = { ...a.state, match_status: 50 }; a.updatedAt = 9; feed.sync();
+  assert.equal(db.prepare('SELECT status FROM events WHERE id = ?').get(id).status, 'live');
+  assert.equal(db.prepare('SELECT status FROM bets WHERE id = ?').get(bet).status, 'won', 'the 90 minutes\' bet stays settled');
+});
