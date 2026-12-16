@@ -268,6 +268,32 @@ export function periodOver(p, cur, sport, periods, half = 0) {
   return false;
 }
 
+// Football (and futsal) past regular time: Betradar 32 awaiting extra time, 41 / 33 / 42 extra time and its break,
+// 40 overtime; 34 awaiting penalties, 50 penalties.
+const EXTRA_PHASE = new Set([32, 33, 40, 41, 42]);
+const PEN_PHASE = new Set([34, 50]);
+const ET_SPORTS = new Set(['futebol', 'futsal']);
+const PEN_NAME = /p[eê]nalt|penalidades|shoot.?out|desempate/i;
+const ET_NAME = /prolongamento|extra.?time|overtime|tempo extra/i;
+// About the whole tie, extra time and penalties included: stays until it is decided.
+const WHOLE_NAME = /qualifica|para passar|passa[r ]|apura|avan[cç]a|to qualify|to advance|incl|inclui|incluindo|vencedor da eliminat|vencedor do jogo \(|winner \(incl/i;
+/**
+ * In extra time, the regular-time (90 minutes) markets leave the page — only extra time's, the penalties' and the
+ * whole tie's stay; once the penalties start, extra time's leave too. Football and futsal only.
+ */
+export function phaseGone(sport, matchStatus, p) {
+  if (!ET_SPORTS.has(sport) || !p) return false;
+  const ms = Number(matchStatus);
+  const pens = PEN_PHASE.has(ms);
+  if (!pens && !EXTRA_PHASE.has(ms)) return false;
+  if (p.market !== 'x') return true; // our own markets (1X2, totals, both score, handicaps…) are the 90 minutes'
+  const code = String(p.code || ''); const i = code.indexOf('~'); const j = code.indexOf('~', i + 1);
+  const name = i >= 0 ? code.slice(i + 1, j > i ? j : undefined) : code;
+  if (WHOLE_NAME.test(name) || PEN_NAME.test(name)) return false;
+  if (ET_NAME.test(name)) return pens;
+  return true;
+}
+
 export function decidedBy(sport, sc, matchStatus) {
   if (!Number.isInteger(sc?.home) || !Number.isInteger(sc?.away)) return null;
   const sets = Array.isArray(sc.periods) ? sc.periods : [];
@@ -759,12 +785,12 @@ export function createBetbyFeed(db, { betby, log = () => {}, now = () => Date.no
       const gone = new Set();
       for (const [key, val] of cur) {
         const market = key.slice(0, key.indexOf('|'));
-        if (market === '1x2' || market === 'ml') continue;
+        if ((market === '1x2' || market === 'ml') && !phaseGone(info.sport, ms, { market })) continue;
         const p = priced.get(key);
         // Decided already goes at once, in every market — a finished period (also when BETBY already took the
         // market away), a line the score has passed (over 2.5 at 3-0), a correct score no longer possible…
         const q = p || priceOf(id, key);
-        if (decided(q)) { gone.add(key); continue; }
+        if (decided(q) || phaseGone(info.sport, ms, q)) { gone.add(key); continue; }
         if (val.endsWith('|1')) { since.delete(key); continue; }
         // Closed only because our copy of the full list is old (BETBY slow to answer / limiting us): it stays
         // on the page with the padlock until the list comes again — only BETBY's own closing takes it away.

@@ -807,3 +807,36 @@ test('settled games that look closed early (basketball under 4 quarters…) are 
   assert.equal(list.length, 1);
   assert.deepEqual([list[0].jogo, list[0].placar_guardado, list[0].apostas_liquidadas, list[0].pago_eur], ['Osaka - Toyama', '48-43', 1, 14.7]);
 });
+
+test('football: in extra time the 90 minutes\' markets leave the page; in the penalties extra time\'s leave too', async () => {
+  const { phaseGone } = await import('../server/betbyfeed.js');
+  const x = (name) => ({ market: 'x', code: `18~${name}~Mais de 0.5`, ids: ['18', '', '12'] });
+  // Second half: nothing leaves for this reason.
+  for (const p of [{ market: '1x2', code: '1' }, x('Total'), x('Prolongamento - Total')]) assert.equal(phaseGone('futebol', 7, p), false);
+  // Extra time (41): regular markets out; extra time's, penalties' and the whole tie's stay.
+  assert.equal(phaseGone('futebol', 41, { market: '1x2', code: 'X' }), true);
+  assert.equal(phaseGone('futebol', 41, { market: 'ou', code: 'O2.5' }), true);
+  assert.equal(phaseGone('futebol', 41, x('Total')), true);
+  assert.equal(phaseGone('futebol', 41, x('Ambas as equipas marcam')), true);
+  assert.equal(phaseGone('futebol', 41, x('Prolongamento - 1x2')), false);
+  assert.equal(phaseGone('futebol', 33, x('1.ª parte do prolongamento - Total')), false);
+  assert.equal(phaseGone('futebol', 41, x('Para passar à próxima fase')), false);
+  assert.equal(phaseGone('futebol', 32, x('Desempate por grandes penalidades - Vencedor')), false);
+  // Penalties (50): extra time's out too; the shootout's and the whole tie's stay.
+  assert.equal(phaseGone('futebol', 50, x('Prolongamento - 1x2')), true);
+  assert.equal(phaseGone('futebol', 50, x('Desempate por grandes penalidades - Vencedor')), false);
+  assert.equal(phaseGone('futebol', 50, x('Vencedor (inclui prolongamento e penáltis)')), false);
+  // Other sports untouched (basketball overtime counts in its markets).
+  assert.equal(phaseGone('basquetebol', 40, { market: 'ml', code: '1' }), false);
+});
+
+test('in the import: a football game in extra time hides its 90 minutes\' prices from the page', () => {
+  const db = bbDb();
+  const a = structuredClone(liverpool);
+  a.state = { ...a.state, match_status: 41 };
+  const feed = createBetbyFeed(db, { betby: fakeBetby([a]), now: () => NOW });
+  feed.sync();
+  const id = db.prepare("SELECT id FROM events WHERE source = 'betby' AND external_id = ?").get(a.id).id;
+  const gone = feed.goneOf(id);
+  assert.ok(gone.has('1x2|1') && gone.has('1x2|X') && gone.has('ou|O4.5'), [...gone].join(' '));
+});
