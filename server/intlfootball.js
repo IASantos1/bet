@@ -15,6 +15,8 @@ const RULES = [
   [/^uefasupercup/, 'UEFA Super Cup', 'Europe'],
   [/^(uefa)?euro(pean)?(championship)?(20\d\d)?(qualif|$|group|knockout|final|playoff)/, 'UEFA EURO', 'Europe'],
   [/^(fifa)?clubworldcup/, 'FIFA Club World Cup', 'World'],
+  // The clubs' Intercontinental Cup (FIFA, since 2024) and its earlier rounds (Derby of the Americas, Challenger Cup).
+  [/^(fifa)?intercontinentalcup|^fifaderbyoftheamericas|^fifachallengercup/, 'FIFA Intercontinental Cup', 'World'],
   [/^(fifa)?worldcup/, 'World Cup', 'World'],
   [/^(conmebol)?copaamerica/, 'Copa America', 'South America'],
   [/^(conmebol)?(copa)?libertadores/, 'Copa Libertadores', 'South America'],

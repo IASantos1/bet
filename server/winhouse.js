@@ -607,7 +607,7 @@ export const FOOTBALL_TREE = [
   ['Turkey', ['Turkey. SuperLiga']],
   ['United States', ['USA. MLS']],
   ['Uruguay', ['Uruguay. Primera Division']],
-  ['World', ['Club Friendlies', 'Friendlies. National Teams']],
+  ['World', ['Club Friendlies', 'FIFA Intercontinental Cup', 'Friendlies. National Teams']],
 ];
 export const FOOTBALL_LEAGUES = FOOTBALL_TREE.flatMap(([, leagues]) => leagues);
 // Basketball and tennis: only these competitions too (WINHOUSE_BASKETBALL_LEAGUES / WINHOUSE_TENNIS_LEAGUES
