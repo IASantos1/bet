@@ -5,6 +5,7 @@ import { nowIso, tx } from './db.js';
 import { HttpError } from './security.js';
 import { legOutcome, resultCode, PERIOD_MARKETS, specialOutcome, splitSpecial, splitPeriod, TENNIS_AUTO, tennisOutcome, statOutcome, lockedGoalOutcome } from './markets.js';
 import { builderConflict, builderMargin, impliedLeg } from './featured.js';
+import { builderCorrelation } from './builderprice.js';
 import { fundBet, protects, settleFunds, boostPct, boostFor, promoConfig, campaignOpen } from './promotions.js';
 import { postTransaction } from './wallet.js';
 import { checkBet } from './limits.js';
@@ -129,6 +130,7 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
     if (legs[0].status !== 'scheduled') throw new HttpError(409, 'O criador de apostas é só antes do jogo.');
     const conflict = builderConflict(legs);
     if (conflict) throw new HttpError(400, conflict);
+    if (builderCorrelation(db, legs[0].event_id, legs, { implied: impliedLeg }).impossible) throw new HttpError(400, 'Estas seleções não podem acontecer todas juntas.');
   }
   // A free bet is one selection only.
   if (freebetId && total > 1) throw new HttpError(400, 'Uma free bet vale para uma só aposta.');
@@ -136,7 +138,9 @@ export function placeBets(db, user, { mode, stakeCents, picks, freebetId = null,
   // A builder from the match page's "Melhores escolhas" (picks.js) carries its card's boost.
   const boost = mode === 'builder' && pick?.pct > 0 ? pick : null;
   // (A builder with a scorer takes the player margin on top: the legs go together, featured.js builderMargin.)
-  const factor = mode === 'builder' ? builderMargin(bbLegs.length ? [{ market: 'pl' }] : []) * (boost ? 1 + boost.pct / 100 : 1) : 1;
+  // The legs' correlation (builderprice.js, ≤ 1): legs that go together are not paid as if they were independent.
+  const corr = mode === 'builder' ? builderCorrelation(db, legs[0].event_id, legs, { implied: impliedLeg }).factor || 1 : 1;
+  const factor = mode === 'builder' ? builderMargin(bbLegs.length ? [{ market: 'pl' }] : []) * corr * (boost ? 1 + boost.pct / 100 : 1) : 1;
   // Each slip is one ticket: { wh: [selection rows], bb: [player legs] }. Singles split every leg into its own.
   const slips = mode === 'single'
     ? [...legs.map((l) => ({ wh: [l], bb: [] })), ...bbLegs.map((l) => ({ wh: [], bb: [l] }))]

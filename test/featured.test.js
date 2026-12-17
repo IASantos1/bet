@@ -6,6 +6,7 @@ import { createApp } from '../server/app.js';
 import { createFeatured, builderConflict, builderOdds, impliedLeg } from '../server/featured.js';
 import { settleEvent } from '../server/betting.js';
 import { config } from '../server/config.js';
+import { builderCorrelation } from '../server/builderprice.js';
 
 // A tiny seeded random, so draws are repeatable.
 const seeded = (n) => () => { n = (n * 16807) % 2147483647; return (n - 1) / 2147483646; };
@@ -41,26 +42,28 @@ test('builder rules: double chance only covering the result, no "both score" + u
   assert.equal(builderOdds(legs), Math.round(1.5 * 1.9 * config.builderFactor * 100) / 100);
 });
 
-test('featured: six builders (result + one more market + goals) and four-leg multiples', () => {
+test('featured: the six builder models in order, priced with their correlation, and four-leg multiples', () => {
   const db = openDb(':memory:');
   for (let i = 0; i < 8; i++) addEvent(db, { home: `Casa ${i}`, away: `Fora ${i}` });
   for (let i = 0; i < 10; i++) addEvent(db, { sport: i % 2 ? 'tenis' : 'basquetebol', home: `P${i}`, away: `Q${i}` });
   const f = createFeatured(db, { rng: seeded(7) }).get();
+  // These games have the 1X2, goals and both-score markets only: models 1 and 2, three cards each, in model order.
   assert.equal(f.builders.length, 6);
+  assert.deepEqual(f.builders.map((b) => b.model), [1, 1, 1, 2, 2, 2]);
+  assert.equal(new Set(f.builders.map((b) => b.eventId)).size, 6);
   for (const b of f.builders) {
     assert.equal(b.legs.length, 3);
-    assert.equal(b.legs[0].market, '1x2');
-    assert.ok(['dc', 'btts', 'x'].includes(b.legs[1].market), b.legs[1].market);
-    if (b.legs[1].market === 'dc') {
-      assert.ok(b.legs[1].code.includes(b.legs[0].code));
-      assert.equal(b.legs[1].implied, true);
-      assert.equal(b.odds, Math.round(b.legs[0].odds * b.legs[2].odds * config.builderFactor * 100) / 100);
-    }
-    assert.equal(b.legs[2].market, 'ou');
-    assert.equal(builderConflict(b.legs), null);
-    assert.ok(b.legs[0].odds <= 5);
     assert.equal(new Set(b.legs.map((l) => l.eventId)).size, 1);
+    assert.equal(builderConflict(b.legs), null);
+    assert.ok(b.corr > 0 && b.corr <= 1);
+    assert.equal(b.odds, builderOdds(b.legs, b.corr));
   }
+  const [one, two] = [f.builders[0], f.builders[3]];
+  assert.equal(one.title, 'Vitória da casa com golos');
+  assert.deepEqual(one.legs.map((l) => [l.marketName, l.market, l.code]), [['Resultado final', '1x2', '1'], ['Total de golos', 'ou', 'O2.5'], ['Ambas as equipas marcam', 'btts', 'Y']]);
+  assert.deepEqual(two.legs.map((l) => [l.market, l.code]), [['dc', '1X'], ['ou', 'U2.5'], ['btts', 'N']]);
+  // A home win with both teams scoring makes the goals line likelier: priced below the plain product.
+  assert.ok(one.corr < 1);
   assert.ok(f.accas.length >= 2);
   for (const a of f.accas) {
     assert.equal(a.legs.length, 4);
@@ -119,13 +122,19 @@ test('bet builder bet: one match, priced with the margin, settled with it', asyn
     const dc = await call('POST', '/api/bets', { mode: 'builder', stake: 10, selections: [legs[0], sel(ev, 'dc', '1X'), legs[2]].map(pick) });
     assert.equal(dc.status, 201, JSON.stringify(dc.body));
     const dcBet = db.prepare('SELECT * FROM bets WHERE id = ?').get(dc.body.betIds[0]);
-    assert.equal(dcBet.total_odds, Math.round(1.5 * 1.9 * config.builderFactor * 100) / 100);
+    const corrOf = (ls) => builderCorrelation(db, ev, ls, { implied: impliedLeg }).factor;
+    const dcCorr = corrOf([{ market: '1x2', code: '1' }, { market: 'dc', code: '1X' }, { market: 'ou', code: 'O2.5' }]);
+    assert.ok(dcCorr > 0 && dcCorr <= 1);
+    assert.equal(dcBet.total_odds, Math.round(1.5 * 1.9 * config.builderFactor * dcCorr * 100) / 100);
     assert.equal((await call('POST', '/api/bets', { mode: 'builder', stake: 10, selections: [pick(legs[0])] })).status, 400);
     const r = await call('POST', '/api/bets', { mode: 'builder', stake: 10, selections: legs.map(pick) });
     assert.equal(r.status, 201, JSON.stringify(r.body));
     const bet = db.prepare('SELECT * FROM bets WHERE id = ?').get(r.body.betIds[0]);
     assert.equal(bet.type, 'builder');
-    const product = 1.5 * 1.7 * 1.9;
+    // The legs' correlation: a home win with both scoring is likelier over 2.5 goals than the prices one by one say.
+    const corr = corrOf([{ market: '1x2', code: '1' }, { market: 'btts', code: 'Y' }, { market: 'ou', code: 'O2.5' }]);
+    assert.ok(corr < 1);
+    const product = 1.5 * 1.7 * 1.9 * corr;
     assert.equal(bet.total_odds, Math.round(product * config.builderFactor * 100) / 100);
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM bet_legs WHERE bet_id = ?').get(bet.id).n, 3);
     // 2-1: all three legs win; the payout keeps the margin.

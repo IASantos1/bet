@@ -16,6 +16,7 @@
 import { config } from './config.js';
 import { selectionLabel, splitSpecial } from './markets.js';
 import { builderConflict, builderMargin, impliedLeg } from './featured.js';
+import { builderCorrelation } from './builderprice.js';
 
 export const BOOST_PCT = 10;
 export const SUPER_BOOST_PCT = 20;
@@ -102,10 +103,10 @@ export function playerFamilies(players, side) {
       sel: { id: playerRef(p), market: 'pl', code: p.player, odds_x100: Math.round(p.odds * 100), player: p } }));
 }
 
-/** The builder price of these legs (implied legs at 1.00), with a boost of `pct` %; a player leg takes its own margin too. */
-export function pickOdds(legs, pct = 0) {
+/** The builder price of these legs (implied legs at 1.00), with a boost of `pct` % and their correlation `corr` (builderprice.js); a player leg takes its own margin too. */
+export function pickOdds(legs, pct = 0, corr = 1) {
   const product = legs.reduce((a, l) => a * (impliedLeg(l, legs) ? 1 : l.odds_x100 / 100), 1);
-  return Math.round(product * builderMargin(legs) * (1 + pct / 100) * 100) / 100;
+  return Math.round(product * builderMargin(legs) * corr * (1 + pct / 100) * 100) / 100;
 }
 
 /**
@@ -238,6 +239,8 @@ export function createMatchPicks(db, { ttlMs = 10 * 60_000, now = () => Date.now
       if (pls.some((p) => !p)) continue;
       const priced = [...rows, ...pls.map((p) => ({ market: 'pl', code: p.player, odds_x100: Math.round(p.odds * 100) }))];
       const key = keyOf(card.ids);
+      const corr = builderCorrelation(db, e.id, rows, { implied: impliedLeg });
+      if (corr.impossible) continue;
       let wi = 0; let pi = 0;
       out.push({
         key, pct: card.pct, super: card.pct >= SUPER_BOOST_PCT,
@@ -255,7 +258,7 @@ export function createMatchPicks(db, { ttlMs = 10 * 60_000, now = () => Date.now
             label: sp ? sp.label.replace(/\s*\(\s*([\d.]+)\s*\)\s*$/, ' $1').trim() : selectionLabel(r.market, r.code, e.home, e.away),
           };
         }),
-        odds: pickOdds(priced), boosted: pickOdds(priced, card.pct), popular: popularLabel(countOf.get(key).n),
+        corr: corr.factor, odds: pickOdds(priced, 0, corr.factor), boosted: pickOdds(priced, card.pct, corr.factor), popular: popularLabel(countOf.get(key).n),
       });
     }
     return out;

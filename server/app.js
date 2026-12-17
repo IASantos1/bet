@@ -1326,8 +1326,6 @@ export function createApp(db, {
   const featured = createFeatured(db, {
     // Fewer than six builder cards: the candidate games' pages are read now (their goal totals etc.).
     prefetch: winhouseFeed?.readPageNow ? (ids) => { for (const id of ids) winhouseFeed.readPageNow(id).catch(() => {}); } : null,
-    // The "Jogadores em destaque" scorers (below): two builder cards carry one of them.
-    scorers: () => scorersCache.list,
     shownSql: () => shownSql(),
   });
   app.get('/api/featured', (_req, res) => res.json(featured.get()));

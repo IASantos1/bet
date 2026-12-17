@@ -1455,7 +1455,7 @@ function addScorerPick(i) {
 
 function builderCard(b, i) {
   return `<div class="combo-card builder" data-ball="${esc(b.legs[0]?.sport || 'futebol')}">
-    <div class="combo-head"><div><strong>${esc(b.match)}</strong><small>${esc(shortWhen(b.startTime))}</small></div><span class="combo-icon">${ICON_SLIP}</span></div>
+    <div class="combo-head"><div>${b.title ? `<span class="combo-model">${esc(b.title)}</span>` : ''}<strong>${esc(b.match)}</strong><small>${esc(shortWhen(b.startTime))}</small></div><span class="combo-icon">${ICON_SLIP}</span></div>
     <ul class="combo-legs">${b.legs.map((l) => `<li><span>${esc(l.marketName)} - </span><b>${esc(l.label)}</b></li>`).join('')}</ul>
     <button class="combo-btn" data-builder="${i}"><strong>${fmtOdds(b.odds)}</strong><small>CRIADOR DE APOSTAS</small></button>
   </div>`;
@@ -1491,7 +1491,7 @@ function addBuilder(i) {
   if (!b) return;
   if (state.slip.length) toast('Boletim', 'O criador de apostas substituiu as seleções anteriores.');
   state.slip = [];
-  state.builder = { eventId: b.eventId, match: b.match, competition: b.competition, startTime: b.startTime, legs: b.legs.map((l) => ({ ...l })), combo: legKey(b.legs) };
+  state.builder = { eventId: b.eventId, match: b.match, competition: b.competition, startTime: b.startTime, legs: b.legs.map((l) => ({ ...l })), combo: legKey(b.legs), corr: b.corr ?? 1 };
   saveSlip(); syncSelectedButtons(); renderSlip(); setSlipOpen(true);
 }
 // The picks of a ready-made bet, to tell later whether the slip still holds exactly them.
@@ -1736,8 +1736,9 @@ async function openSharedTicket(ids) {
 const impliedLeg = (l, legs) => l.market === 'dc' && legs.some((r) => r.market === '1x2' && String(l.code).includes(r.code));
 // A card of "Melhores escolhas" carries its boost (b.boost.pct), priced as the server does.
 // A builder with a scorer (a BETBY leg) takes the player margin on top, as on the server.
+// The legs' correlation (b.corr, ≤ 1) comes with the card from the server, which prices the bet the same way.
 const builderTotal = (b) => Math.round(b.legs.reduce((p, l) => p * (impliedLeg(l, b.legs) ? 1 : l.odds), 1) * (state.config?.builderFactor ?? 1)
-  * (b.legs.some((l) => l.betby) ? state.config?.playerBuilderFactor ?? 1 : 1) * (1 + (b.boost?.pct || 0) / 100) * 100) / 100;
+  * (b.legs.some((l) => l.betby) ? state.config?.playerBuilderFactor ?? 1 : 1) * (b.corr ?? 1) * (1 + (b.boost?.pct || 0) / 100) * 100) / 100;
 
 function resultsPage() {
   setTimeout(async () => {
@@ -6536,7 +6537,7 @@ function addPick(i) {
   if (!e || !p) return;
   if (state.slip.length || state.builder) toast('Boletim', 'A melhor escolha substituiu as seleções anteriores.');
   state.slip = [];
-  state.builder = { eventId: e.id, match: `${tname(e, 'home')} × ${tname(e, 'away')}`, competition: e.competition, startTime: e.startTime, legs: p.legs.map((l) => ({ ...l })), boost: { key: p.key, pct: p.pct } };
+  state.builder = { eventId: e.id, match: `${tname(e, 'home')} × ${tname(e, 'away')}`, competition: e.competition, startTime: e.startTime, legs: p.legs.map((l) => ({ ...l })), boost: { key: p.key, pct: p.pct }, corr: p.corr ?? 1 };
   saveSlip(); syncSelectedButtons(); renderSlip(); setSlipOpen(true);
 }
 

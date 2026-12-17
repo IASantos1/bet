@@ -996,6 +996,7 @@ body.no-scroll { overflow: hidden; }
 .combo-head { display: flex; justify-content: space-between; gap: 10px; align-items: start; }
 .combo-head strong { display: block; font-size: 15px; line-height: 1.25; }
 .combo-head small { color: var(--text-3); font-size: 12px; }
+.combo-model { display: inline-block; margin-bottom: 4px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--bet-now) 16%, transparent); color: var(--bet-now); font-size: 11px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; }
 .combo-icon { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; background: #22354f; color: #9db4d3; }
 .combo-icon svg { width: 18px; height: 18px; }
 .combo-legs { list-style: none; margin: 0; padding: 0 0 0 16px; border-left: 1px solid var(--line); display: grid; gap: 12px; }

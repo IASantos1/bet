@@ -227,3 +227,19 @@ corners / cards = the counts since the last tick of regular time. An "over" pass
 delay), the rest when extra time (or its half) is over. Markets that INCLUDE extra time keep reading the whole match.
 "Qualificar-se" is settled after extra time (its winner, or the shootout's); after 90 minutes alone (maybe a
 two-legged tie) it waits for the operator. The shootout's own markets were already settled (`shootoutDecide`).
+
+## "Construa o seu ganho": six models, priced with correlation
+
+The six cards on the sports page follow six fixed models, in order (server/builderprice.js `BUILDER_MODELS`):
+1. Home win · goals over 1.5 · both teams score. 2. Home or draw · goals under 3.5 · both teams do not score.
+3. Home or draw at half time · 1st-half goals over 0.5 · 1st-half goals under 2.5. 4. Corners: total over 7.5 ·
+home over 3.5 · away over 2.5. 5. Cards: total over 2.5 · home over 0.5 · away over 0.5. 6. Shots on target: total
+over 5.5 · home over 2.5 · away over 1.5 (total shots, on and off target, are settled by no feed, so model 6 uses
+the shots on target the tracker counts; it shows only on games that have those markets).
+Each model takes the next game that has its markets (the same line, else the nearest, same direction); a model no
+game can fill is skipped and the others fill the six. These are ways of organising markets, not predictions.
+Price = legs multiplied × builder margin (admin) × correlation. The correlation (≤ 1) comes from a small model
+fitted to the game's own prices (goals: Poisson on the 1X2 and a goals line; corners / cards / shots: one count
+per side fitted to its line), = P(legs one by one) / P(legs together). Legs that cannot all happen are refused.
+The same price is used on the card, in the slip, when the bet is placed and when it is settled; "Melhores
+escolhas" builders use it too.

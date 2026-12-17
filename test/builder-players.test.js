@@ -4,7 +4,7 @@ import { openDb, nowIso, tx } from '../server/db.js';
 import { placeBets, settleEvent, settleBetbyLegs } from '../server/betting.js';
 import { gradePlayerMarket } from '../server/playermarkets.js';
 import { createMatchPicks, playerRef } from '../server/picks.js';
-import { createFeatured, builderOdds } from '../server/featured.js';
+import { builderOdds } from '../server/featured.js';
 import { config } from '../server/config.js';
 
 // Barcelona (favourite) v Man City, with each team's markets and both scoring / goals / corners.
@@ -101,24 +101,3 @@ test('bet builder with a scorer: one player, same match, priced with the player 
   assert.equal(done.payout_cents, Math.round(1000 * bet.total_odds));
 });
 
-test('"Construa o seu ganho": a card with a featured scorer (his team winning, goals, him scoring)', () => {
-  const db = openDb(':memory:');
-  const id = match(db);
-  for (let i = 0; i < 6; i++) match(db, { hours: 7 + i });
-  const scorers = [{ eventId: id, marketId: 40, kind: 'anytime_scorer', player: 'Haaland', odds: 1.9, side: 'away', live: false }];
-  let n = 7;
-  const f = createFeatured(db, { rng: () => ((n = (n * 16807) % 2147483647) - 1) / 2147483646, scorers: () => scorers });
-  const { builders } = f.get();
-  assert.equal(builders.length, 6);
-  const card = builders.find((b) => b.legs.some((l) => l.betby));
-  assert.ok(card, 'a scorer card');
-  assert.equal(card.eventId, id);
-  assert.equal(card.legs[0].market, '1x2');
-  assert.equal(card.legs[0].code, '2'); // Man City, Haaland's side
-  assert.equal(card.legs.at(-1).label, 'Haaland');
-  assert.equal(card.legs.at(-1).betby.side, 'away');
-  assert.equal(card.odds, builderOdds(card.legs));
-  // He is no longer offered: the card goes (drawn again without him).
-  scorers.length = 0;
-  assert.ok(!f.get().builders.some((b) => b.legs.some((l) => l.betby)));
-});

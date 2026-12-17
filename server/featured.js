@@ -1,7 +1,7 @@
 // Ready-made bets on the sports page, drawn at random from the pre-match board:
-//   builders  "Construa o seu ganho": one football match, three legs settled together (bet builder):
-//             the full-time result, one more market (double chance, both teams to score, cards,
-//             corners, shots on target: all settled automatically) and goals over / under 1.5–3.5.
+//   builders  "Construa o seu ganho": one football match, three legs settled together (bet builder), on the six
+//             models of builderprice.js in their order (the home win with goals, home or draw in a closed game, the
+//             first half, corners, cards, shots on target), priced with the legs' correlation.
 //             Six cards are kept: one whose match starts or whose price closes is replaced by a new one.
 //   accas     "Apostas vencedoras" on the sports page: four favourites from different matches
 //             (full-time result / winner): football of today, then of the next days; other sports
@@ -14,6 +14,7 @@
 import { MARKETS, selectionLabel, splitSpecial } from './markets.js';
 import { config } from './config.js';
 import { leagueTier } from './leagues.js';
+import { BUILDER_MODELS, builderCorrelation, lineOf, modelLegs } from './builderprice.js';
 
 // The big clubs whose wins come first in "Apostas vencedoras". A team's name is compared without
 // accents, in lower case and without "FC", "CF", "AC"… around it, to the whole names below (so
@@ -35,19 +36,6 @@ export const isBigTeam = (name) => { let n = plain(name); for (let k = 0; k < 2;
 const TZ = 'Europe/Lisbon';
 const dayOf = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(new Date(iso));
 
-// The second builder leg: markets that sit alongside a full-time result. Double chance must cover
-// the result (1 with 1X or 12): it then adds no risk, so it is priced at 1.00 (see builderOdds).
-const SECOND = [
-  { key: 'dc', name: 'Dupla hipótese', match: (s) => s.market === 'dc' },
-  { key: 'btts', name: 'Ambas as equipas marcam', match: (s) => s.market === 'btts' },
-  // The provider's statistics markets the match tracker settles (markets.js statOutcome): totals, half lines.
-  { key: 'cards', name: 'Cartões', match: (s) => statLeg(s, /^Cartões Amarelos · Total( [12])?$/i) },
-  { key: 'corners', name: 'Cantos', match: (s) => statLeg(s, /^Cantos · Total( [12])?$/i) },
-  { key: 'shots', name: 'Remates à baliza', match: (s) => statLeg(s, /^Remates à Baliza · Total( [12])?$/i) },
-];
-const statLeg = (s, re) => { const sp = s.market === 'x' ? splitSpecial(s.code) : null; return !!sp && re.test(sp.group) && /^(mais|menos) de\s*\(?\s*\d+\.5\s*\)?$/i.test(sp.label.trim()); };
-const GOAL_LINES = new Set(['O1.5', 'U1.5', 'O2.5', 'U2.5', 'O3.5', 'U3.5']);
-
 /** A double chance that covers the builder's full-time result (1 + 1X): won whenever that is, so it adds nothing. */
 export const impliedLeg = (leg, legs) => leg.market === 'dc' && legs.some((l) => l.market === '1x2' && String(leg.code).includes(l.code));
 
@@ -55,15 +43,27 @@ export const impliedLeg = (leg, legs) => leg.market === 'dc' && legs.some((l) =>
 export const builderMargin = (legs) => config.builderFactor * (legs.some((l) => l && (l.market === 'pl' || l.betby)) ? config.playerBuilderFactor : 1);
 
 /**
- * Bet builder price: the legs multiplied, less the margin for their correlation. A leg another leg
- * makes certain counts as 1.00. `legs` = [{ market, code, odds }] (or plain odds, all counted).
+ * Bet builder price: the legs multiplied, less the margin, times `corr` (builderprice.js: their correlation, ≤ 1).
+ * A leg another leg makes certain counts as 1.00. `legs` = [{ market, code, odds }] (or plain odds, all counted).
  */
-export const builderOdds = (legs) => Math.round(legs.reduce((a, l) => a * (typeof l === 'number' ? l : impliedLeg(l, legs) ? 1 : l.odds), 1) * builderMargin(legs) * 100) / 100;
+export const builderOdds = (legs, corr = 1) => Math.round(legs.reduce((a, l) => a * (typeof l === 'number' ? l : impliedLeg(l, legs) ? 1 : l.odds), 1) * builderMargin(legs) * corr * 100) / 100;
 
 /** Legs that cannot stand together in one builder (one makes the other impossible or certain). */
 export function builderConflict(legs) {
-  const markets = legs.map((l) => (l.market === 'x' ? `x${splitSpecial(l.code)?.id}` : l.market));
-  if (new Set(markets).size !== markets.length) return 'Duas seleções do mesmo mercado.';
+  const markets = legs.map((l) => (l.market === 'x' ? `x${splitSpecial(l.code)?.id}~${splitSpecial(l.code)?.group}` : l.market));
+  // Two lines of one over / under market go together only as a range ("mais de 0.5" and "menos de 2.5").
+  const seen = new Map();
+  for (let i = 0; i < legs.length; i++) {
+    if (!seen.has(markets[i])) { seen.set(markets[i], [legs[i]]); continue; }
+    seen.get(markets[i]).push(legs[i]);
+  }
+  for (const group of seen.values()) {
+    if (group.length === 1) continue;
+    const lines = group.map(lineLeg);
+    const over = lines.filter((x) => x?.over); const under = lines.filter((x) => x && !x.over);
+    if (group.length !== 2 || over.length !== 1 || under.length !== 1) return 'Duas seleções do mesmo mercado.';
+    if (over[0].line >= under[0].line) return 'Essas duas linhas do mesmo mercado não podem acontecer juntas.';
+  }
   const has = (m) => legs.find((l) => l.market === m);
   const result = has('1x2');
   const dc = has('dc');
@@ -75,19 +75,27 @@ export function builderConflict(legs) {
   return null;
 }
 
-const pick = (arr, rng) => arr[Math.floor(rng() * arr.length)];
+// An over / under leg's direction and line ("O2.5", "mais de 0.5"), or null.
+const lineLeg = (l) => {
+  if (l.market === 'ou') { const m = /^([OU])(\d+(?:\.5)?)$/.exec(l.code); return m ? { over: m[1] === 'O', line: Number(m[2]) } : null; }
+  return l.market === 'x' ? lineOf(splitSpecial(l.code)?.label) : null;
+};
+
+// A provider label as a card shows it: "mais de (7.5)" → "Mais de 7.5", "1X" → "<home> ou empate".
+const tidyLabel = (l) => {
+  if (l.market !== 'x') return l.label;
+  const t = String(l.label).replace(/\s*\(\s*([\d.,]+)\s*\)\s*$/, ' $1').trim();
+  const codes = { 1: l.home, X: 'Empate', 2: l.away, '1X': `${l.home} ou empate`, X2: `Empate ou ${l.away}`, 12: `${l.home} ou ${l.away}` };
+  return codes[t.toUpperCase()] || t.charAt(0).toUpperCase() + t.slice(1);
+};
+
 const shuffle = (arr, rng) => { const a = [...arr]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 /**
  * `prefetch(eventIds)`: asks the data feed for those games' full markets (their pages); used when the
  * board does not fill six builder cards, so the next draw (a minute later) has more to choose from.
  */
-/**
- * `scorers()`: the anytime scorers known for the next games ([{ eventId, marketId, kind, player, odds,
- * side: 'home' | 'away', live }], the "Jogadores em destaque" list); up to two builder cards then carry
- * one of them: his team winning, both score or goals, and him scoring.
- */
-export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng = Math.random, now = () => Date.now(), prefetch = null, scorers = null, shownSql = () => '1 = 1' } = {}) {
+export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng = Math.random, now = () => Date.now(), prefetch = null, shownSql = () => '1 = 1' } = {}) {
   let cache = null; // { at, builders, accas } — selection ids only; prices and labels are read fresh
 
   // (Only the games of the sources the site shows: see app.js shownSql.)
@@ -96,53 +104,43 @@ export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng 
     .all(new Date(fromMs).toISOString(), new Date(untilMs).toISOString());
   const selectionsOf = (eventId) => db.prepare('SELECT id, market, code, odds_x100 FROM selections WHERE event_id = ? AND active = 1').all(eventId);
 
+  // "Construa o seu ganho": the six models (builderprice.js BUILDER_MODELS) in their order, one match per card.
+  // Each model takes the next match (the next 48 hours first, in random order) that has its markets; when a
+  // model fits no match, the models that do fill the six cards again (still in model order).
   function drawBuilders(t) {
-    const out = [];
-    // The next 48 hours first; later games (up to 4 days) only when those do not fill six cards.
     const football = (from, until) => shuffle(upcoming(from, until).filter((e) => e.sport === 'futebol'), rng);
     const events = [...football(t + 10 * 60_000, t + 48 * 3600_000), ...football(t + 48 * 3600_000 - 1, t + 4 * 86_400_000)];
-    const lacking = []; // games with a result to bet on but without their page's markets yet
-    // Up to two cards with a scorer: his team winning, both score (or goals over 1.5 / 2.5), him scoring.
-    const withPlayer = [];
-    const known = new Map(events.map((e) => [e.id, e]));
-    for (const p of shuffle((scorers?.() || []).filter((p) => !p.live && p.kind === 'anytime_scorer' && p.odds >= 1.4 && p.odds <= 4 && known.has(p.eventId)), rng)) {
-      if (withPlayer.length >= 2) break;
-      if (withPlayer.some((c) => c.eventId === p.eventId)) continue;
-      const sels = selectionsOf(p.eventId);
-      const result = sels.find((s) => s.market === '1x2' && s.code === (p.side === 'away' ? '2' : '1') && s.odds_x100 <= 500);
-      const seconds = sels.filter((s) => (s.market === 'btts' && s.code === 'Y') || (s.market === 'ou' && (s.code === 'O1.5' || s.code === 'O2.5')));
-      if (!result || !seconds.length) continue;
-      const second = pick(seconds, rng);
-      withPlayer.push({ eventId: p.eventId, legs: [result.id, second.id], second: second.market === 'btts' ? 'Ambas as equipas marcam' : 'Golos',
-        player: { marketId: p.marketId, kind: p.kind, player: p.player, odds: p.odds, side: p.side === 'away' ? 'away' : 'home' } });
-    }
-    for (const e of events) {
-      if (out.length + withPlayer.length >= 6) break;
-      if (withPlayer.some((c) => c.eventId === e.id)) continue;
-      const sels = selectionsOf(e.id);
-      // A result that is not a long shot (the card should look like a real bet).
-      const results = sels.filter((s) => s.market === '1x2' && s.odds_x100 <= 500);
-      const goals = sels.filter((s) => s.market === 'ou' && GOAL_LINES.has(s.code));
-      const seconds = SECOND.map((m) => ({ m, sels: sels.filter(m.match) })).filter((x) => x.sels.length);
-      if (results.length && (!goals.length || !seconds.length)) lacking.push(e.id);
-      if (!results.length || !goals.length || !seconds.length) continue;
-      for (let tries = 0; tries < 6; tries++) {
-        const second = pick(seconds, rng);
-        const result = pick(results, rng);
-        // Double chance: one that covers the result picked.
-        const options = second.m.key === 'dc' ? second.sels.filter((s) => s.code.includes(result.code)) : second.sels;
-        if (!options.length) continue;
-        const legs = [result, pick(options, rng), pick(goals, rng)];
-        if (!builderConflict(legs)) { out.push({ eventId: e.id, legs: legs.map((l) => l.id), second: second.m.name }); break; }
+    const selsOfEvent = new Map();
+    const sels = (e) => { if (!selsOfEvent.has(e.id)) selsOfEvent.set(e.id, selectionsOf(e.id)); return selsOfEvent.get(e.id); };
+    const legsFor = (e, m) => {
+      const legs = modelLegs(m, sels(e), e.home, e.away);
+      if (!legs || builderConflict(legs)) return null;
+      if (builderCorrelation(db, e.id, legs, { implied: impliedLeg }).impossible) return null;
+      return legs;
+    };
+    const cards = [];
+    const used = new Set();
+    for (let progress = true; progress && cards.length < 6;) {
+      progress = false;
+      for (const m of BUILDER_MODELS) {
+        if (cards.length >= 6) break;
+        for (const e of events) {
+          if (used.has(e.id)) continue;
+          const legs = legsFor(e, m);
+          if (!legs) continue;
+          used.add(e.id);
+          cards.push({ eventId: e.id, model: m.n, title: m.title, names: m.legs.map((l) => l.name), legs: legs.map((l) => l.id) });
+          progress = true;
+          break;
+        }
       }
     }
-    if (out.length + withPlayer.length < 6 && prefetch && lacking.length) {
-      try { prefetch(lacking.slice(0, 12)); } catch { /* the next draw tries again */ }
+    // Games with a result to bet on but no page markets yet (goals, halves, corners…): their pages are asked for.
+    if (cards.length < 6 && prefetch) {
+      const lacking = events.filter((e) => !used.has(e.id) && sels(e).some((s) => s.market === '1x2') && !sels(e).some((s) => s.market === 'ou' || s.market === 'x')).map((e) => e.id);
+      if (lacking.length) { try { prefetch(lacking.slice(0, 12)); } catch { /* the next draw tries again */ } }
     }
-    // The scorer cards second and fourth.
-    const mixed = [...out];
-    withPlayer.forEach((c, i) => mixed.splice(Math.min(mixed.length, 1 + i * 2), 0, c));
-    return mixed;
+    return cards.sort((a, b) => a.model - b.model);
   }
 
   /**
@@ -218,29 +216,13 @@ export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng 
     };
   }
   const resolve = (ids) => { const legs = ids.map(legView); return legs.every(Boolean) ? legs : null; };
-  // A builder card's scorer leg at his current price, or null when he is no longer offered.
-  const playerLeg = (p, legs) => {
-    const cur = (scorers?.() || []).find((q) => q.eventId === legs[0].eventId && String(q.marketId) === String(p.marketId) && q.player === p.player && !q.live);
-    if (!cur || !(cur.odds > 1)) return null;
-    const l = legs[0];
-    return { selectionId: null, eventId: l.eventId, market: 'pl', code: p.player, odds: cur.odds, marketName: 'Marca a qualquer momento', label: p.player,
-      sport: l.sport, competition: l.competition, home: l.home, away: l.away, startTime: l.startTime,
-      betby: { eventId: l.eventId, marketId: p.marketId, kind: p.kind, player: p.player, side: p.side } };
-  };
-  const resolveBuilder = (b) => {
-    const legs = resolve(b.legs);
-    if (!legs || !b.player) return legs;
-    const pl = playerLeg(b.player, legs);
-    return pl ? [...legs, pl] : null;
-  };
-
   function get(retry = true) {
     const t = now();
     // A short draw (right after a restart the board is still filling: games' pages, with markets like
     // both teams to score, are read over the first minutes) is tried again after a minute, not kept 10.
     const full = cache && cache.builders.length >= 6 && cache.accas.length >= 6;
     if (!cache || t - cache.at > (full ? ttlMs : retryMs)) cache = { at: t, builders: drawBuilders(t), accas: drawAccas(t), topAccas: drawAccas(t, { top: true }) };
-    let builders = cache.builders.map((b) => ({ ...b, legs: resolveBuilder(b) })).filter((b) => b.legs);
+    let builders = cache.builders.map((b) => ({ ...b, legs: resolve(b.legs) })).filter((b) => b.legs);
     let accas = cache.accas.map((a) => ({ ...a, legs: resolve(a.legs) })).filter((a) => a.legs);
     let topAccas = cache.topAccas.map((a) => ({ ...a, legs: resolve(a.legs) })).filter((a) => a.legs);
     // Cards dropped (a match started, a price closed): draw again rather than show fewer.
@@ -250,8 +232,9 @@ export function createFeatured(db, { ttlMs = 10 * 60_000, retryMs = 60_000, rng 
     }
     builders = builders.map((b) => {
       const l = b.legs[0];
-      const legs = b.legs.map((x) => (impliedLeg(x, b.legs) ? { ...x, implied: true } : x));
-      return { eventId: b.eventId, match: `${l.home} × ${l.away}`, competition: l.competition, startTime: l.startTime, legs, odds: builderOdds(b.legs) };
+      const legs = b.legs.map((x, i) => ({ ...x, ...(b.names?.[i] ? { marketName: b.names[i], label: tidyLabel(x) } : {}), ...(impliedLeg(x, b.legs) ? { implied: true } : {}) }));
+      const corr = builderCorrelation(db, b.eventId, b.legs, { implied: impliedLeg }).factor || 1;
+      return { eventId: b.eventId, model: b.model, title: b.title, match: `${l.home} × ${l.away}`, competition: l.competition, startTime: l.startTime, legs, corr, odds: builderOdds(b.legs, corr) };
     });
     const accaOut = (a) => ({
       today: a.today, big: !!a.big, legs: a.legs, odds: Math.round(a.legs.reduce((p, l) => p * l.odds, 1) * 100) / 100,
