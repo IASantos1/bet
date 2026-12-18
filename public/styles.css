@@ -1858,9 +1858,8 @@ html.light {
   --strong: #111827;
 }
 html.light body { background: var(--page); color: var(--text); }
-/* The root (html) paints the notch/status-bar safe area and the over-scroll: keep it the header green in
-   the light theme so the top never shows white. The body's own background covers the page content. */
-html.light { background: #178a33; }
+/* The root (html) paints the notch/status-bar safe area and the over-scroll: the page colour, as the top bar. */
+html.light { background: var(--page); }
 /* all white: the cards stand off the page by a thin line and a soft shadow */
 html.light .match-card, html.light .comp-block, html.light .pick-card { box-shadow: 0 2px 10px rgba(17, 24, 39, .06); }
 html.light .topbar, html.light .mobile-nav { background: var(--nav); }
@@ -2562,22 +2561,10 @@ html.light .pc-state { color: #fff; }
 html.light .promo-card p, html.light .pc-terms .promo-terms { color: var(--text-2); }
 html.light .promo-card.off { opacity: .6; }
 
-/* ---------- Light theme: green gradient from the top, side menu and slip over it ---------- */
-/* A solid green top bar, and under it a band of that green fading to the light page in the first few
-   hundred pixels (it scrolls away with the page); further down the page stays light. */
-html.light body { background: #eef1f5 linear-gradient(180deg, #23a240 0, #5cc56f 120px, #a8e2ad 260px, #dcf1dc 420px, #eef1f5 620px) no-repeat; }
+/* ---------- The top bar: the page's own colour (no green, no band fading under it), both themes ---------- */
+html.light body { background: var(--page); }
 html.light .content { background: transparent; }
-/* Top to bottom (not sideways): the top edge is one solid green, which iOS copies into the status bar as a strong,
-   solid colour (with a sideways gradient it fell back to a frosted tint). */
-html:is(.light, :not(.light)) .topbar { background: #1fa33c linear-gradient(180deg, #1fa33c 0%, #178a33 100%); border-bottom-color: transparent; box-shadow: 0 6px 24px rgba(8, 80, 30, .35); }
-html:is(.light, :not(.light)) .topbar .brand-word { color: #fff; }
-html:is(.light, :not(.light)) .topbar .brand-word span { color: #b4ff2e; text-shadow: 0 1px 2px rgba(0, 60, 20, .45), 0 0 14px rgba(180, 255, 46, .45); }
-html:is(.light, :not(.light)) .topbar .topnav a { color: rgba(255, 255, 255, .82); }
-html:is(.light, :not(.light)) .topbar .topnav a:hover, html:is(.light, :not(.light)) .topbar .topnav a.active { color: #fff; border-bottom-color: #b4ff2e; }
-html:is(.light, :not(.light)) .topbar .icon-btn, html:is(.light, :not(.light)) .topbar .tickets-btn { background: rgba(255, 255, 255, .16); border-color: rgba(255, 255, 255, .35); color: #fff; }
-html:is(.light, :not(.light)) .topbar .search-btn { background: rgba(255, 255, 255, .92); border-color: transparent; color: #4b5563; }
-html:is(.light, :not(.light)) .topbar #loginBtn { background: transparent; border-color: rgba(255, 255, 255, .85); color: #fff; }
-html:is(.light, :not(.light)) .topbar #registerBtn { background: #fff; border-color: #fff; color: #14702a; box-shadow: 0 4px 14px rgba(0, 0, 0, .15); }
+html:is(.light, :not(.light)) .topbar { background: var(--page); border-bottom: 1px solid var(--border); box-shadow: none; }
 html.light .mobile-nav { background: #fff; }
 html.light .left-sidebar, html.light .betslip { background: #fff; }
 html.light .page-title p { color: #2f4a35; }
@@ -2591,10 +2578,8 @@ html.light .betslip .bet-tabs { background: rgba(255, 255, 255, .7); box-shadow:
 html.light .betslip .bet-tabs button.active { background: linear-gradient(135deg, #2fb34a, #1f9d3a); color: #fff; box-shadow: 0 3px 10px rgba(31, 157, 58, .25); }
 html.light .betslip .empty-bet div { opacity: .85; }
 
-/* ---------- Dark theme: the same BET62 green as the light one ---------- */
-/* The top bar is shared (html .topbar above); the band under it starts in the same green and fades
-   into the dark page in the first few hundred pixels (it scrolls away with the page). */
-html:not(.light) body { background: var(--page) linear-gradient(180deg, #23a240 0, #1c7a33 110px, #164a26 260px, #182a20 440px, var(--page) 640px) no-repeat; }
+/* ---------- Dark theme: the page colour under the top bar too ---------- */
+html:not(.light) body { background: var(--page); }
 html:not(.light) .content { background: transparent; }
 html:not(.light) .left-sidebar, html:not(.light) .betslip { background: var(--page); }
 html:not(.light) .page-title p { color: #c9d3cc; }
@@ -3044,7 +3029,6 @@ body.locked { overflow: hidden; }
 
 /* ---------- "Descubra os seus bónus": the VIP programme page (#/bonus) ---------- */
 .vip-top-btn svg { width: 19px; height: 19px; }
-html:is(.light, :not(.light)) .topbar .vip-top-btn { color: #eaffc9; }
 .vip-top-btn.active, .vip-top-btn:hover { box-shadow: 0 0 0 2px rgba(124, 255, 107, .5); }
 .vip-page { display: flex; flex-direction: column; gap: 6px; }
 .vip-medal { display: block; flex: none; width: 44px; height: 44px; }

@@ -8613,8 +8613,7 @@ function applyTheme() {
   const h = new Date().getHours();
   const light = h >= 7 && h < 19;
   document.documentElement.classList.toggle('light', light);
-  // As on the BETBY site: theme-color is the page colour; iOS paints the status bar from the solid top edge of
-  // the green menu bar under it (a sideways gradient there made it fall back to a frosted, darker tint).
+  // theme-color is the page colour, the same as the top bar (iOS paints the status bar from it).
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', light ? '#eceff3' : '#0a0e17');
 }
 
