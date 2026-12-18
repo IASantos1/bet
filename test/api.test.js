@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { createApp } from '../server/app.js';
+import { instantWithdrawal, lisbonDayStart } from '../server/withdrawrules.js';
 
 let server;
 let base;
@@ -309,6 +310,20 @@ test('deposit at least €10; withdrawal from €20, only with the identity veri
   assert.equal((await adm('POST', `/api/admin/withdrawals/${w.id}/reject`, {})).status, 200);
   assert.equal((await adm('POST', `/api/admin/withdrawals/${w.id}/approve`, {})).status, 409);
   assert.equal((await p('GET', '/api/wallet')).body.balance, 390);
+  // The day's total counts (the rejected €250 not): €30 + €170 = €200 still at once; one more today goes to the team.
+  r = await p('POST', '/api/wallet/withdraw', { amount: 170, iban });
+  assert.deepEqual([r.status, r.body.status, r.body.instant], [201, 'approved', true]);
+  r = await p('POST', '/api/wallet/withdraw', { amount: 20, iban });
+  assert.deepEqual([r.status, r.body.status, r.body.instant, r.body.dailyLimit], [201, 'pending', false, true]);
+  assert.equal((await p('GET', '/api/wallet')).body.balance, 200);
+});
+
+test('withdrawals: the day is Lisbon\'s (midnight there, summer and winter)', () => {
+  assert.equal(lisbonDayStart(Date.UTC(2026, 11, 18, 10)), '2026-12-18T00:00:00.000Z');
+  assert.equal(lisbonDayStart(Date.UTC(2026, 6, 18, 10)), '2026-07-17T23:00:00.000Z');
+  assert.equal(lisbonDayStart(Date.UTC(2026, 6, 17, 23, 30)), '2026-07-17T23:00:00.000Z'); // 00:30 in Lisbon
+  assert.equal(instantWithdrawal(50, 20_000, 15_000), true);
+  assert.equal(instantWithdrawal(5_001, 20_000, 15_000), false);
 });
 
 test('admin KYC: pending documents listed first, each one validated from the player detail', async () => {

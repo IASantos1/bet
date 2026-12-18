@@ -4,6 +4,8 @@
 //   3. a bet won after the last deposit — money deposited is played before it leaves (whatever the
 //      amount: €10, €20, €150…), so a deposit can never be withdrawn as it came in.
 // Up to `instantMaxCents` (€200) a withdrawal is approved at once; above it the team decides in 24–72 h.
+// The day's total counts (Lisbon day): once the withdrawals asked today pass €200, the next one goes to the
+// team too (never refused for it), so €200 cannot be taken five times a day without review.
 
 const KYC_MESSAGE = {
   pending: 'Os seus documentos estão em análise (normalmente entre 24 e 72 horas). Aguarde a aprovação para efetuar levantamentos.',
@@ -44,5 +46,23 @@ export function withdrawEligibility(db, user) {
   return { eligible: true, code: null, message: null };
 }
 
-/** A withdrawal of this amount: approved at once (up to the instant limit) or for the team (24–72 h). */
-export const instantWithdrawal = (amountCents, instantMaxCents) => amountCents <= instantMaxCents;
+/** The start of today in Lisbon, as an ISO time. */
+export function lisbonDayStart(ms = Date.now()) {
+  const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms)).split('-').map(Number);
+  const zone = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Lisbon', timeZoneName: 'shortOffset' })
+    .formatToParts(new Date(Date.UTC(y, m - 1, d, 12))).find((p) => p.type === 'timeZoneName')?.value || 'GMT';
+  const o = /^GMT([+-])(\d{1,2})(?::(\d{2}))?$/.exec(zone);
+  const offMin = o ? (o[1] === '-' ? -1 : 1) * (Number(o[2]) * 60 + Number(o[3] || 0)) : 0;
+  return new Date(Date.UTC(y, m - 1, d) - offMin * 60_000).toISOString();
+}
+
+/** What the player has withdrawn today (Lisbon day): every withdrawal asked today, except the rejected ones. */
+export const withdrawnToday = (db, userId, ms = Date.now()) => db.prepare(
+  "SELECT COALESCE(SUM(amount_cents), 0) AS c FROM withdrawals WHERE user_id = ? AND status != 'rejected' AND created_at >= ?",
+).get(userId, lisbonDayStart(ms)).c;
+
+/**
+ * A withdrawal of this amount: approved at once while the day's total (with it) stays within the instant limit,
+ * else for the team (24–72 h). `todayCents`: what was already withdrawn today.
+ */
+export const instantWithdrawal = (amountCents, instantMaxCents, todayCents = 0) => todayCents + amountCents <= instantMaxCents;

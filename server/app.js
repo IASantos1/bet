@@ -50,7 +50,7 @@ import { postTransaction } from './wallet.js';
 import { compression, staticText } from './compress.js';
 import { createAssets } from './assets.js';
 import { importNovo, connectNovo } from './importnovo.js';
-import { withdrawEligibility, instantWithdrawal } from './withdrawrules.js';
+import { withdrawEligibility, instantWithdrawal, withdrawnToday } from './withdrawrules.js';
 import { payoutState } from './revolut.js';
 import { REVOLUT_METHODS, isRevolutDeposit } from './revolutpay.js';
 import { MARKETS, MARKET_ORDER, selectionLabel, codeRank, PERIOD_MARKETS, splitPeriod, splitSpecial, TENNIS_AUTO } from './markets.js';
@@ -2597,8 +2597,10 @@ export function createApp(db, {
     }
     // Up to the instant limit it is approved at once; above it the team decides within 24–72 h.
     // With Revolut, from REVOLUT_AUTO_PAYOUT_MIN to _MAX it is also paid at once to the IBAN.
-    const autoPay = !!revolut?.autoPays(amount);
-    const instant = autoPay || instantWithdrawal(amount, config.limits.instantWithdrawCents);
+    // The day's total counts: past €200 withdrawn today (Lisbon day), the next one goes to the team as well.
+    const withinDay = instantWithdrawal(amount, config.limits.instantWithdrawCents, withdrawnToday(db, req.user.id));
+    const autoPay = withinDay && !!revolut?.autoPays(amount);
+    const instant = autoPay || withinDay;
     let id;
     const balance = tx(db, () => {
       if (running) cancelBonus(db, running.id, 'levantamento pedido com o bónus ativo');
@@ -2610,7 +2612,8 @@ export function createApp(db, {
       return postTransaction(db, req.user.id, -amount, 'withdrawal', instant ? 'Levantamento instantâneo' : 'Pedido de levantamento', `withdrawal:${lastInsertRowid}`);
     });
     const w = autoPay ? await payWithdrawal(id) : null;
-    res.status(201).json({ balance: cents(balance), status: w ? w.status : instant ? 'approved' : 'pending', instant: w ? w.status === 'approved' : instant, payout: w?.payout_status || null });
+    res.status(201).json({ balance: cents(balance), status: w ? w.status : instant ? 'approved' : 'pending', instant: w ? w.status === 'approved' : instant, payout: w?.payout_status || null,
+      dailyLimit: !instant && amount <= config.limits.instantWithdrawCents });
   }));
 
   // ---------- bets ----------

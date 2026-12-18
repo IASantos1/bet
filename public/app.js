@@ -3838,7 +3838,7 @@ function withdrawFormHtml() {
   const min = c.minWithdraw ?? 20;
   const instant = c.instantWithdraw ?? 200;
   setTimeout(withdrawGate);
-  return `<div class="pf-note warn">Mínimo €${min}. De €${min} a €${instant}: levantamento instantâneo. Acima de €${instant}: processado em 24 a 72 horas.
+  return `<div class="pf-note warn">Mínimo €${min}. Até €${instant} por dia: levantamento instantâneo. Acima de €${instant} (num pedido ou somando os do dia): processado em 24 a 72 horas.
       Transferência bancária para uma conta em seu nome. Para levantar é necessário ter a identidade verificada e vencer uma aposta depois do último depósito.</div>
     <div id="withdrawGate"></div>
     <form data-form="withdraw"><div class="form-grid">
@@ -5313,7 +5313,9 @@ const formHandlers = {
       toast('Levantamento recebido', 'O seu pedido está a ser tratado pela nossa equipa.');
     } else {
       toast(res.instant ? 'Levantamento aprovado' : 'Levantamento pedido',
-        res.instant ? 'Levantamento instantâneo: a transferência segue para o seu IBAN.' : 'Acima de €' + ((state.config || {}).instantWithdraw ?? 200) + ': processado pela equipa em 24 a 72 horas.');
+        res.instant ? 'Levantamento instantâneo: a transferência segue para o seu IBAN.'
+          : res.dailyLimit ? 'Já passou €' + ((state.config || {}).instantWithdraw ?? 200) + ' em levantamentos hoje: este é processado pela equipa em 24 a 72 horas.'
+            : 'Acima de €' + ((state.config || {}).instantWithdraw ?? 200) + ': processado pela equipa em 24 a 72 horas.');
     }
     updateHeader(); loadWallet();
   },
@@ -6184,7 +6186,7 @@ function helpTopics() {
     { id: 'verificacao', label: '📄 Documentos / Verificação', keywords: ['documento', 'verificacao', 'verificar', 'kyc', 'identidade', 'cartao de cidadao', 'comprovativo', 'iban', 'validar', 'validacao', 'conta verificada'],
       answer: () => `<b>Verificação de identidade (KYC)</b><br>Envie em <b>Perfil → Verificação</b>:<br>• <b>Documento de identificação</b> (Cartão de Cidadão ou passaporte) — frente e verso.<br>• <b>Comprovativo de IBAN</b> (documento do banco com o seu nome e IBAN) ou extrato.<br>A verificação demora normalmente <b>entre 24 e 72 horas</b>. Avisamos assim que estiver concluída.` },
     { id: 'levantamento', label: '💸 Levantamentos / Prazos', keywords: ['levantamento', 'levantar', 'saque', 'sacar', 'retirar', 'retirada', 'prazo', 'receber', 'quanto tempo', 'demora', 'pagamento'],
-      answer: () => `<b>Levantamentos</b><br>• Valor mínimo: <b>${money(c.minWithdraw ?? 20)}</b>.<br>• Até <b>${money(c.instantWithdraw ?? 200)}</b> é pago <b>na hora</b>; acima disso a equipa decide em <b>24–72 h</b>.<br>• Precisa de ter a <b>conta verificada (KYC)</b> e de ter <b>ganho uma aposta depois do último depósito</b>.<br>• Só um levantamento de cada vez.` },
+      answer: () => `<b>Levantamentos</b><br>• Valor mínimo: <b>${money(c.minWithdraw ?? 20)}</b>.<br>• Até <b>${money(c.instantWithdraw ?? 200)}</b> por dia é pago <b>na hora</b>; acima disso (num pedido ou somando os do dia) a equipa decide em <b>24–72 h</b>.<br>• Precisa de ter a <b>conta verificada (KYC)</b> e de ter <b>ganho uma aposta depois do último depósito</b>.<br>• Só um levantamento de cada vez.` },
     { id: 'deposito', label: '➕ Depósitos / Métodos', keywords: ['deposito', 'depositar', 'carregar', 'metodo', 'metodos', 'mbway', 'multibanco', 'cartao', 'pagar', 'como pago', 'apple pay', 'google pay'],
       answer: () => `<b>Depósitos</b><br>• Métodos: <b>${methods}</b>.<br>• Depósito mínimo: <b>${money(c.minDeposit ?? 10)}</b>.<br>• O saldo fica disponível assim que o pagamento é confirmado.` },
     { id: 'apostas', label: '🎯 Apostas', keywords: ['aposta', 'apostar', 'aposta minima', 'odd', 'cotacao', 'bilhete', 'boletim', 'multipla', 'simples', 'valor minimo'],
