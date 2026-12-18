@@ -4749,7 +4749,9 @@ function renderSidebar() {
   const results = $('#sportSearchResults');
   if (links) links.classList.toggle('hidden', !!query);
   if (results) results.innerHTML = query ? sideSearchResults(query) : '';
+  // Only the sports with games on the board (pre-match or live); a sport shows again once it has games.
   $('#sportLinks').innerHTML = Object.entries(SPORT_META)
+    .filter(([k]) => counts[k] > 0)
     .map(([k, v]) => {
       const tree = !!state.leagueTree?.[k];
       return `<a class="side-link" href="#/desporto" data-sport-link="${k}"${tree ? ` data-side-open="${k}"` : ''}><span>${sportBadge(k, 20)}</span> ${v.name} <b>${counts[k] || ''}</b>${tree ? `<i class="caret">${state.sideOpen[k] ? '▾' : '▸'}</i>` : ''}</a>${sideTree(k)}`;
